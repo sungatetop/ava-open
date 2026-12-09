@@ -16,9 +16,9 @@ import { Modal } from "../common/Modal";
 import { useButlerStore } from "../../store/butlerStore";
 import type { ButlerBudget } from "../../types/butler";
 
-/** 输入框统一样式（与设置页一致：细边框 + 输入底色）。 */
+/** 输入框统一样式（field-sm 原语：圆角 + 细边框 + 输入底色一次成型）。 */
 const INPUT_CLS =
-  "w-full rounded-sm border border-[var(--color-border-default)] bg-[var(--color-bg-input)] px-2 py-1 text-12 text-[var(--color-text-primary)] outline-none focus:border-[var(--color-border-focus)]";
+  "field-sm w-full px-2 py-1 text-12 text-[var(--color-text-primary)]";
 
 /** 字段标签（浅灰、不加粗）。 */
 const LABEL_CLS = "mb-1 block text-11 text-[var(--color-text-tertiary)]";

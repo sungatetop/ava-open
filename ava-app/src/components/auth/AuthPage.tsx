@@ -218,7 +218,7 @@ const TopBar: React.FC = () => {
           <p className="text-14 leading-relaxed text-[var(--color-text-secondary)]">
             团队版支持多人协作、统一管理与专属配额，并支持 Ava Square 私有化部署。如需开通团队试用，请通过邮件与我们联系，并附上团队名称、规模与使用场景。
           </p>
-          <div className="flex items-center justify-between gap-3 rounded-md border border-[var(--color-border-default)] bg-[var(--color-bg-input)] px-3.5 py-2.5">
+          <div className="field flex items-center justify-between gap-3 px-3.5 py-2.5">
             <span className="min-w-0 truncate text-14 font-medium text-[var(--color-text-primary)]">
               {TRIAL_CONTACT_EMAIL}
             </span>

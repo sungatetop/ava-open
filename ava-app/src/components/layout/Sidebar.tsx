@@ -895,7 +895,7 @@ export function Sidebar({ currentView, setCurrentView, width, setWidth, isCollap
           onChange={(e) => setWsRenameModal((m) => ({ ...m, name: e.target.value }))}
           maxLength={60}
           placeholder="输入新的工作空间名称"
-          className="w-full rounded-md border border-[var(--color-border-default)] bg-[var(--color-bg-input)] px-3 py-2 text-13 text-[var(--color-text-primary)] outline-none transition-colors focus:border-[var(--color-accent)]"
+          className="field w-full px-3 py-2 text-13 text-[var(--color-text-primary)]"
         />
       </Modal>
 

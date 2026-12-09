@@ -245,9 +245,10 @@ export function GitView({ workspacePath }: GitViewProps) {
                   type="button"
                   onClick={() => openDiffFor(c.path)}
                   disabled={!openable}
+                  // eslint-disable-next-line ava-style/no-native-title -- 文件行悬浮提示，键盘可达性另行改造
                   title={openable ? "查看该文件的差异" : undefined}
                   className={`flex w-full items-center gap-3 rounded-lg border border-[var(--color-border-default)] bg-[var(--color-bg-panel)] px-3 py-2 text-left text-12 ${
-                    openable ? "cursor-pointer transition-colors hover:border-[var(--color-accent)]" : "cursor-default"
+                    openable ? "cursor-pointer transition-colors hover:bg-[var(--color-bg-hover)]" : "cursor-default"
                   }`}
                 >
                   <span className="w-3 shrink-0 text-[var(--color-accent)]">{c.status}</span>
@@ -285,12 +286,14 @@ export function GitView({ workspacePath }: GitViewProps) {
             {commits.map((c) => (
               <div
                 key={c.hash}
+                // eslint-disable-next-line ava-style/no-native-title -- 提交主题悬浮提示，键盘可达性另行改造
                 title={c.subject}
                 className="flex items-center gap-3 rounded-lg border border-[var(--color-border-default)] bg-[var(--color-bg-panel)] px-3 py-2 text-12"
               >
                 <span className="w-2 h-2 shrink-0 rounded-full bg-[var(--color-accent)]" />
                 <button
                   type="button"
+                  // eslint-disable-next-line ava-style/no-native-title -- 操作提示，键盘可达性另行改造
                   title="点击复制完整 hash"
                   onClick={() => void navigator.clipboard.writeText(c.hash).catch(() => {})}
                   className="shrink-0 font-mono text-[var(--color-accent)] hover:underline"

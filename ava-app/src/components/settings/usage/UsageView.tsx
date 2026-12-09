@@ -419,6 +419,7 @@ export function UsageView() {
                     onClick={handleUpgrade}
                     disabled={upgrading}
                     className="btn btn-primary btn-sm"
+                    // eslint-disable-next-line ava-style/no-native-title -- 功能入口悬浮说明
                     title="权益升级（支付能力预留入口）"
                   >
                     {upgrading ? (

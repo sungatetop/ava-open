@@ -198,12 +198,14 @@ function ChangedFileRow({
         <span className="shrink-0 grid h-5 w-5 place-items-center text-[var(--color-text-tertiary)]">
           {open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
         </span>
+        {/* eslint-disable-next-line ava-style/no-native-title -- 截断路径悬浮展示完整路径 */}
         <span className="flex-1 min-w-0 truncate text-[length:var(--wl-meta-size)] text-[var(--color-text-secondary)]" title={file.path}>
           {file.display}
         </span>
         {statusBadge && (
           <span
             className={`shrink-0 px-1 rounded ${statusBadge.cls} text-[length:var(--wl-meta-size)]`}
+            // eslint-disable-next-line ava-style/no-native-title -- 状态徽标悬浮说明
             title={statusBadge.title}
           >
             {statusBadge.text}

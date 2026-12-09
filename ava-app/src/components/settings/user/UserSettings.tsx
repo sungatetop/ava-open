@@ -668,7 +668,6 @@ export function UserSettings() {
                     <button
                       onClick={() => savePrefs({ defaultWorkspace: "" })}
                       aria-label="清除工作目录"
-                      title="清除"
                       className="btn btn-ghost btn-sm shrink-0"
                     >
                       <X size={14} />

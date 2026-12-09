@@ -175,7 +175,7 @@ export function GlobalOverlay() {
             exit={{ opacity: 0, scale: 0.8 }}
             transition={spring}
             aria-label="展开管家"
-            className="pointer-events-auto fixed z-[60] flex items-center gap-2 rounded-full border border-[var(--color-border-default)] bg-[var(--color-bg-panel)] py-1.5 pl-2.5 pr-3 shadow-lg hover:border-[var(--color-border-strong)]"
+            className="pointer-events-auto fixed z-[60] flex items-center gap-2 rounded-full border border-[var(--color-border-default)] bg-[var(--color-bg-panel)] py-1.5 pl-2.5 pr-3 shadow-lg transition-colors hover:bg-[var(--color-bg-hover)]"
           >
             <ButlerAvatar className="size-5" />
             <span className="text-12 font-medium text-[var(--color-text-primary)]">管家</span>

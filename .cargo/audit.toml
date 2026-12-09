@@ -11,4 +11,19 @@ ignore = [
     "RUSTSEC-2024-0436",
     # ttf-parser via pdf-inspector(lopdf)；remove when 上游迁移 skrifa
     "RUSTSEC-2026-0192",
+    # connectrpc via a2a-rs(ava-a2a)；流式服务端 DoS 未暴露；remove when a2a-rs bumps connectrpc ≥0.8.2
+    "RUSTSEC-2026-0304",
+    # zip via ava-harness/ava-server + sherpa-onnx-sys(build)；修复仅 zip 3.x；remove when zip ≥3 迁移
+    "RUSTSEC-2026-0367",
+    "RUSTSEC-2026-0368",
+    "RUSTSEC-2026-0369",
+    "RUSTSEC-2026-0429",
+    "RUSTSEC-2026-0545",
+    "RUSTSEC-2026-0548",
+    # libsqlite3-sys via rusqlite(ava-server)；本地库无网络暴露；remove when rusqlite ≥0.33
+    "RUSTSEC-2026-0459",
+    # chrono unmaintained；无修复版本；remove when 生态迁移 time/jiff
+    "RUSTSEC-2026-0543",
+    # curve25519-dalek via ed25519-dalek(ava-a2a)；AVX-512 后端未启用；remove when curve25519-dalek ≥4.1.4
+    "RUSTSEC-2026-0620",
 ]

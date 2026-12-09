@@ -108,7 +108,7 @@ function AvatarOption({
         className={`group relative flex w-full flex-col items-center gap-2 rounded-lg border p-3 transition-colors ${
           selected
             ? "border-[var(--color-accent)] bg-[var(--color-bg-active)]"
-            : "border-[var(--color-border-subtle)] hover:border-[var(--color-border-strong)] hover:bg-[var(--color-bg-hover)]"
+            : "border-[var(--color-border-subtle)] hover:bg-[var(--color-bg-hover)]"
         }`}
       >
         {preview}

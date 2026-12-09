@@ -98,6 +98,7 @@ export function CandidatePicker(props: {
                     ? "cursor-not-allowed opacity-40"
                     : "cursor-pointer hover:bg-[var(--color-bg-hover)]"
                 }`}
+                // eslint-disable-next-line ava-style/no-native-title -- 列表项悬浮展示模型全名
                 title={c.display_name || c.model_id}
               >
                 <input

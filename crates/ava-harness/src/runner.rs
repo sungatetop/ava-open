@@ -452,7 +452,7 @@ async fn drive(
                     let mut existing: std::collections::HashSet<String> =
                         context.tools.iter().map(|t| t.definition().name).collect();
                     for tool in resolve(&introduced) {
-                        if existing.insert(tool.definition().name.clone()) {
+                        if existing.insert(tool.definition().name) {
                             context.tools.push(tool);
                         }
                     }
