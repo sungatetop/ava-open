@@ -1,0 +1,24 @@
+[package]
+name = "ava-creative"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "创作（Creative）模块：管理创作模型（图片/视频/音频生成）与创作类 Agent 工具，对接阿里云/OpenAI/MiniMax"
+
+[lints]
+workspace = true
+
+[dependencies]
+ava-providers = { path = "../ava-providers" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+reqwest = { workspace = true }
+tokio = { workspace = true }
+thiserror = { workspace = true }
+async-trait = { workspace = true }
+base64 = { workspace = true }
+chrono = { workspace = true }
+sha2 = { workspace = true }
+tracing = { workspace = true }
+url = { workspace = true }

@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "demo": {
+      "transport": "stdio",
+      "command": "node",
+      "args": ["./mcp/demo-server.mjs"]
+    }
+  }
+}

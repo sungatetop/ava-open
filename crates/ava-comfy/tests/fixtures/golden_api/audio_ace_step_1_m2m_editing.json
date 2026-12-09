@@ -1,0 +1,161 @@
+{
+ "49": {
+  "inputs": {
+   "model": [
+    "51",
+    0
+   ],
+   "operation": [
+    "50",
+    0
+   ]
+  },
+  "class_type": "LatentApplyOperationCFG",
+  "_meta": {
+   "title": "LatentApplyOperationCFG"
+  }
+ },
+ "18": {
+  "inputs": {
+   "samples": [
+    "52",
+    0
+   ],
+   "vae": [
+    "40",
+    2
+   ]
+  },
+  "class_type": "VAEDecodeAudio",
+  "_meta": {
+   "title": "VAE Decode Audio"
+  }
+ },
+ "44": {
+  "inputs": {
+   "conditioning": [
+    "14",
+    0
+   ]
+  },
+  "class_type": "ConditioningZeroOut",
+  "_meta": {
+   "title": "Conditioning Zero Out"
+  }
+ },
+ "51": {
+  "inputs": {
+   "shift": 5.000000000000001,
+   "model": [
+    "40",
+    0
+   ]
+  },
+  "class_type": "ModelSamplingSD3",
+  "_meta": {
+   "title": "ModelSamplingSD3"
+  }
+ },
+ "50": {
+  "inputs": {
+   "multiplier": 1.0000000000000002
+  },
+  "class_type": "LatentOperationTonemapReinhard",
+  "_meta": {
+   "title": "LatentOperationTonemapReinhard"
+  }
+ },
+ "52": {
+  "inputs": {
+   "seed": 378808614834773,
+   "steps": 50,
+   "cfg": 5,
+   "sampler_name": "euler",
+   "scheduler": "simple",
+   "denoise": 0.30000000000000004,
+   "model": [
+    "49",
+    0
+   ],
+   "positive": [
+    "14",
+    0
+   ],
+   "negative": [
+    "44",
+    0
+   ],
+   "latent_image": [
+    "68",
+    0
+   ]
+  },
+  "class_type": "KSampler",
+  "_meta": {
+   "title": "KSampler"
+  }
+ },
+ "68": {
+  "inputs": {
+   "audio": [
+    "64",
+    0
+   ],
+   "vae": [
+    "40",
+    2
+   ]
+  },
+  "class_type": "VAEEncodeAudio",
+  "_meta": {
+   "title": "VAE Encode Audio"
+  }
+ },
+ "40": {
+  "inputs": {
+   "ckpt_name": "ace_step_v1_3.5b.safetensors"
+  },
+  "class_type": "CheckpointLoaderSimple",
+  "_meta": {
+   "title": "Load Checkpoint"
+  }
+ },
+ "59": {
+  "inputs": {
+   "filename_prefix": "audio/ComfyUI",
+   "quality": "V0",
+   "audio": [
+    "18",
+    0
+   ]
+  },
+  "class_type": "SaveAudioMP3",
+  "_meta": {
+   "title": "Save Audio (MP3) (DEPRECATED)"
+  }
+ },
+ "14": {
+  "inputs": {
+   "tags": "anime, cute female vocals, kawaii pop, j-pop, childish, piano, guitar, synthesizer, fast, happy, cheerful, lighthearted",
+   "lyrics": "Verse\nNeon rain on my screen,\nDreams compile in silver sheen.\nNo weight, just motion,\nI’m plugged into emotion.\n\nChorus\nComfy Cloud — breathing light,\nCode and color, spark and wire.\nDrift through data, feel alive,\nIn your circuits, I arrive.",
+   "lyrics_strength": 0.9900000000000002,
+   "clip": [
+    "40",
+    1
+   ]
+  },
+  "class_type": "TextEncodeAceStepAudio",
+  "_meta": {
+   "title": "TextEncodeAceStepAudio"
+  }
+ },
+ "64": {
+  "inputs": {
+   "audio": "audio_ace_step_1_m2m_editing_input_audio.mp3"
+  },
+  "class_type": "LoadAudio",
+  "_meta": {
+   "title": "Load Audio"
+  }
+ }
+}

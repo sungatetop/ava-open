@@ -1,0 +1,42 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "code-review-plugin",
+  "version": "0.1.0",
+  "description": "提供代码质量审查、安全漏洞审计和架构设计评审的专业技能包，帮助开发团队提升代码可靠性和安全性。",
+  "author": {
+    "name": "Ava DevTools Team"
+  },
+  "license": "MIT",
+  "keywords": [
+    "代码审查",
+    "code review",
+    "安全审计",
+    "架构设计",
+    "代码质量",
+    "security"
+  ],
+  "id": "com.ava.code-review",
+  "displayName": "代码审查插件",
+  "compatibility": {
+    "ava": ">=0.9.1",
+    "platforms": [
+      "windows",
+      "macos",
+      "linux"
+    ]
+  },
+  "skills": [
+    "./skills"
+  ],
+  "interface": {
+    "displayName": "代码审查插件",
+    "shortDescription": "代码质量、安全审计与架构评审技能包",
+    "category": "developer-tools",
+    "capabilities": [
+      "code-review",
+      "security-audit",
+      "architecture-review"
+    ],
+    "defaultPrompt": "审查代码质量、审计安全漏洞或评审架构设计"
+  }
+}

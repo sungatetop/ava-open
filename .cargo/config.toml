@@ -1,0 +1,8 @@
+# 全 workspace 统一静态 CRT（/MT）。
+#
+# sherpa-onnx（SenseVoice 本地转写）Windows 预编译静态库为 /MT；Rust 默认 /MD
+# 与之共存会触发 LNK2038（RuntimeLibrary mismatch）。此处将 Rust 代码一起转
+# 静态 CRT，使 ava-server 等边车二进制全静态链接、零 sherpa/CRT DLL 分发。
+# 影响面：本目录树内所有 cargo 构建（含 ava-app/src-tauri）。
+[build]
+rustflags = ["-C", "target-feature=+crt-static"]

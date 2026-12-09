@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-browser-get-url"
+description = "Enables the browser_get_url command without any pre-configured scope."
+commands.allow = ["browser_get_url"]
+
+[[permission]]
+identifier = "deny-browser-get-url"
+description = "Denies the browser_get_url command without any pre-configured scope."
+commands.deny = ["browser_get_url"]

@@ -1,0 +1,92 @@
+[package]
+name = "ava-server"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "ava-server 边车：HTTP/WS 服务 ava-app 薄壳，承载引擎与原生能力，含安全加固/Provider 路由/审批/记忆等完善模块"
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "ava-server"
+path = "src/main.rs"
+
+[lib]
+name = "ava_server"
+path = "src/lib.rs"
+
+[dependencies]
+ava-providers = { path = "../ava-providers" }
+ava-creative = { path = "../ava-creative" }
+ava-harness = { path = "../ava-harness" }
+ava-toolkit = { path = "../ava-toolkit" }
+ava-skill-learning = { path = "../ava-skill-learning" }
+ava-worktree = { path = "../ava-worktree" }
+ava-a2a = { path = "../ava-a2a" }
+
+ava-computer = { path = "../ava-computer" }
+ava-channel = { path = "../ava-channel" }
+ava-telemetry = { path = "../ava-telemetry" }
+ava-workflow = { path = "../ava-workflow" }
+ava-comfy = { path = "../ava-comfy" }
+ava-audio = { path = "../ava-audio" }
+tokio-util = { workspace = true }
+notify = { workspace = true }
+similar = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+serde_yaml = { workspace = true }
+tokio = { workspace = true }
+thiserror = { workspace = true }
+async-trait = { workspace = true }
+futures-util = { workspace = true, features = ["sink"] }
+regex = { workspace = true }
+axum = { version = "0.8", features = ["ws", "macros"] }
+async-stream = "0.3"
+reqwest = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+tower = { version = "0.5", features = ["util"] }
+tower-http = { version = "0.6", features = ["cors", "trace", "fs"] }
+http = "1"
+uuid = { version = "1", features = ["v4"] }
+url = "2"
+urlencoding = { workspace = true }
+argon2 = { workspace = true }
+rand = { workspace = true }
+base64 = { workspace = true }
+dirs = { workspace = true }
+image = { workspace = true }
+sha2 = { workspace = true }
+chrono = { workspace = true }
+cron = { workspace = true }
+zip = { workspace = true }
+rusqlite = { workspace = true }
+r2d2 = { workspace = true }
+r2d2_sqlite = { workspace = true }
+agent-client-protocol = { workspace = true }
+agent-client-protocol-http = { workspace = true }
+tokio-tungstenite = { workspace = true }
+rustls = { workspace = true }
+aes-gcm = { workspace = true }
+# a2a metadata（protobuf Struct）：与 a2a-rs 的 Message.metadata 类型同一。
+buffa-types = { workspace = true }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+ava-macos-sandbox = { path = "../ava-macos-sandbox" }
+
+[dev-dependencies]
+serial_test = { workspace = true }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+ava-windows-sandbox = { path = "../ava-windows-sandbox" }
+# 文件外部打开：Shell 关联查询（AssocQueryStringW）/ 启动（ShellExecuteW）/ 注册表枚举。
+windows-sys = { workspace = true, features = [
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_Graphics_Gdi",
+    "Win32_System_Registry",
+    "Win32_System_Environment",
+] }

@@ -1,0 +1,42 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "finance-research-plugin-zh",
+  "version": "0.1.0",
+  "description": "提供财务报表分析、风险评估和市场研究的专业技能包",
+  "author": {
+    "name": "金融研究团队"
+  },
+  "license": "MIT",
+  "keywords": [
+    "金融",
+    "研究",
+    "分析",
+    "风险",
+    "市场",
+    "投资"
+  ],
+  "id": "com.ava.finance-research-zh",
+  "displayName": "金融行业研究插件",
+  "compatibility": {
+    "ava": ">=0.9.1",
+    "platforms": [
+      "windows",
+      "macos",
+      "linux"
+    ]
+  },
+  "skills": [
+    "./skills"
+  ],
+  "interface": {
+    "displayName": "金融行业研究插件",
+    "shortDescription": "财务报表分析、风险评估与市场研究专业技能包",
+    "category": "finance",
+    "capabilities": [
+      "financial-analysis",
+      "risk-assessment",
+      "market-research"
+    ],
+    "defaultPrompt": "辅助完成财务报表分析、风险评估与市场研究"
+  }
+}

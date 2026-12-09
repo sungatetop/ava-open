@@ -1,0 +1,37 @@
+﻿[package]
+name = "ava-toolkit"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+ava-harness = { path = "../ava-harness" }
+ava-providers = { path = "../ava-providers" }
+ava-worktree = { path = "../ava-worktree" }
+ava-sandbox = { path = "../ava-sandbox" }
+
+ava-a2a = { path = "../ava-a2a" }
+ava-telemetry = { path = "../ava-telemetry" }
+base64 = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+async-trait = { workspace = true }
+futures-util = { workspace = true }
+tokio = { workspace = true }
+tokio-util = { workspace = true }
+tracing = { workspace = true }
+portable-pty = { workspace = true }
+regex = "1"
+reqwest = { workspace = true }
+url = { workspace = true }
+scraper = { workspace = true }
+urlencoding = { workspace = true }
+uuid = { workspace = true }
+pdf-inspector = { workspace = true }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+ava-windows-sandbox = { path = "../ava-windows-sandbox" }

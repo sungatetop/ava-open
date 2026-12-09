@@ -1,0 +1,32 @@
+﻿[package]
+name = "ava-computer"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Computer Use tools: screen capture, mouse/keyboard control, and a delegating computer_use agent entry."
+
+[lints]
+workspace = true
+
+[dependencies]
+ava-providers = { path = "../ava-providers" }
+ava-harness = { path = "../ava-harness" }
+
+futures-util = { workspace = true }
+tokio-util = { workspace = true }
+serde_json = "1"
+tokio = { version = "1", features = ["time"] }
+base64 = "0.22"
+chrono = "0.4"
+enigo = "0.6"
+screenshots = "0.8"
+
+# Windows UIA 语义化桌面操作（非 Windows 不编译，工具也不注册）。
+# sync：UiAction/UiSnapshot 专用线程回传结果的 oneshot 通道。
+[target.'cfg(windows)'.dependencies]
+uiautomation = { workspace = true }
+tokio = { version = "1", features = ["sync"] }
+
+# 单测：#[tokio::test] 需要 macros + rt（特性合并进常规 time/sync）。
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt"] }

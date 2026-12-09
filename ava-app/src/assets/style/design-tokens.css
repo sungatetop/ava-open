@@ -1,0 +1,1895 @@
+/* ============================================================
+   AVA Design Tokens — CSS Custom Properties
+   Compatible with Tailwind CSS v4
+   Generated from ui_optimization_v2.html prototype
+   ============================================================ */
+
+/* ── 灰阶分区约定 ──
+   产品表面（本文件全局 token）使用纯灰家族（#1a1a1a 系）；
+   代码工作面（orchestration / terminal / git-diff / Monaco 主题）使用 slate 家族
+   （#0f172a / #64748b / #e2e8f0 系），slate 不得外溢到产品表面。 */
+
+/* ── Token 分层约定 ──
+   L1 静态 scale：灰阶/品牌原色、spacing、radius 分档、字号标尺等基础标尺；
+   L2 语义 alias：--color-bg-* / --color-text-* / --color-border-* / --hairline /
+      --elevation-* / --msg-* 间距 scale 等语义层；
+   L3 组件 token：--wl-* / --orch-* / --sidebar-* / --mention-* 等组件级变量。
+   组件消费侧一律引用 L2/L3 语义层，禁止硬编码 hex / 档外圆角 / 1px 中性边框
+   （CI 门禁：eslint ava-style 规则 + stylelint；例外：行内 eslint-disable 注释注明原因）。 */
+
+/* ===== Foundation: Light Theme (default) ===== */
+:root {
+  /* ── Brand ── 黑白灰 + 品牌蓝
+     基调：中性黑 accent（#1a1a1a 系）承载绝大多数表面、文字与控件，保持黑白灰的克制；
+     品牌蓝（--color-info 家族 / --color-send-*）只出现在交互焦点处：发送键四态、
+     链接与选中标记、图表高亮，不做大面积铺色。
+     例外：composer 的彩色旋转描边（--omnibox-ring-*）是刻意保留的品牌记忆点，
+     与黑白灰基调刻意冲突，属有意设计而非遗留脏值。 */
+  --color-accent: #1a1a1a;
+  --color-accent-hover: #0d0d0d;
+  --color-accent-subtle: rgba(0, 0, 0, 0.05);
+  --color-accent-muted: rgba(0, 0, 0, 0.10);
+  --color-accent-gradient: linear-gradient(135deg, #1a1a1a, #404040);
+
+  /* ── Surfaces ── */
+  --color-bg-app: #ffffff;
+  --color-bg-sidebar: #f8f9fa;
+  --color-bg-panel: #ffffff;
+  --color-bg-hover: #f5f5f5;
+  --color-bg-active: #f0f0f0;
+  --color-bg-input: #f8f8f8;
+  --color-bg-code: #f5f5f5;
+  --color-bg-canvas: #fafbfc;
+  --color-bg-terminal: #0b1220;
+  --color-bg-settings: #ffffff;
+  --color-bg-settings-panel: #ffffff;
+  --color-bg-settings-card: #ffffff;
+  --color-bg-settings-soft: #f5f5f5;
+
+  /* ── Text ── */
+  --color-text-primary: #1a1a1a;
+  --color-text-secondary: #666666;
+  --color-text-tertiary: #999999;
+  --color-text-quaternary: #8a8a8a;
+  --color-text-inverse: #ffffff;
+  --color-text-terminal: #e2e8f0;
+
+  /* ── Borders ── hairline 材质：alpha 系三档（4%/10%/16%）+ 焦点环，
+     配合 var(--hairline) 线宽；状态色边框（error/warning 等）保持 1px 实线，不使用 hairline。
+     用 .hairline / .hairline-b / .hairline-t 语义类落到 border（Tailwind 无 border-0.5）。 */
+  --hairline: 0.5px;
+  --color-border-subtle: rgba(0, 0, 0, 0.04);
+  --color-border-default: rgba(0, 0, 0, 0.10);
+  --color-border-strong: rgba(0, 0, 0, 0.16);
+
+  /* ── Semantic ── */
+  --color-success: #22c55e;
+  --color-warning: #f59e0b;
+  --color-error: #ef4444;
+  --color-error-hover: #dc2626;
+  --color-info: #3b82f6;
+  --color-info-hover: #2563eb;
+  --color-info-active: #1d4ed8;
+  --color-info-subtle: #eff6ff;
+  --color-info-light: #dbeafe;
+  --color-info-muted: rgba(59, 130, 246, 0.15);
+  --color-reasoning: #64748b;
+  --color-success-subtle: #ecfdf3;
+  --color-warning-subtle: #fff7ed;
+  --color-error-subtle: #fef2f2;
+  --color-success-muted: rgba(34, 197, 94, 0.15);
+  --color-warning-muted: rgba(245, 158, 11, 0.20);
+  --color-error-muted: rgba(239, 68, 68, 0.12);
+
+  /* ── Icon Tone Palette ── 图标彩色化（飞书式克制多彩）：
+     仅用于图标着色与小面积徽标底色，禁止用于大面积背景或正文文字 */
+  --tone-blue: #3b82f6;
+  --tone-blue-subtle: #eff6ff;
+  --tone-green: #10b981;
+  --tone-green-subtle: #ecfdf5;
+  --tone-amber: #f59e0b;
+  --tone-amber-subtle: #fffbeb;
+  --tone-cyan: #06b6d4;
+  --tone-cyan-subtle: #ecfeff;
+  --tone-violet: #8b5cf6;
+  --tone-violet-subtle: #f5f3ff;
+  --tone-orange: #f97316;
+  --tone-orange-subtle: #fff7ed;
+  --tone-rose: #f43f5e;
+  --tone-rose-subtle: #fff1f2;
+  --tone-sky: #0ea5e9;
+  --tone-sky-subtle: #f0f9ff;
+  --tone-teal: #14b8a6;
+  --tone-teal-subtle: #f0fdfa;
+  --tone-indigo: #6366f1;
+  --tone-indigo-subtle: #eef2ff;
+  --tone-fuchsia: #d946ef;
+  --tone-fuchsia-subtle: #fdf4ff;
+  --tone-pink: #ec4899;
+  --tone-pink-subtle: #fdf2f8;
+  --tone-purple: #a855f7;
+  --tone-purple-subtle: #faf5ff;
+  --tone-red: #ef4444;
+  --tone-red-subtle: #fef2f2;
+  --tone-lime: #84cc16;
+  --tone-lime-subtle: #f7fee7;
+  /* 注：emerald/green 系图标色统一并入 --tone-green（值即 emerald-500），不再单列 */
+
+  /* ── Component Palette ── */
+  --color-coder-blue: #3b82f6;
+  --color-coder-blue-bg: #eff6ff;
+  --color-coder-green: #22c55e;
+  --color-coder-green-bg: #f0fdf4;
+  --color-coder-amber: #f59e0b;
+  --color-coder-amber-bg: #fefce8;
+  --color-coder-purple: #14b8a6; /* legacy 名称，实际已中性化替换为 teal（图片生成类标签） */
+  --color-coder-purple-bg: #f0fdfa;
+  --color-coder-orange: #f97316;
+  --color-coder-rose: #ef4444;
+
+  /* ── Mention / Highlight Tokens ── agent 徽标中性灰，不再使用紫色 */
+  --mention-agent-bg: #f5f5f5;
+  --mention-agent-border: #e5e5e5;
+  --mention-agent-text: #404040;
+  --mention-agent-icon: #737373;
+  --mention-agent-hover-bg: #ececec;
+  --mention-agent-hover-border: #d4d4d4;
+  --mention-peer-bg: #ecfdf3;
+  --mention-peer-border: #a7f3d0;
+  --mention-peer-text: #059669;
+  --mention-peer-icon: #34d399;
+  --mention-peer-hover-bg: #d1fae5;
+  --mention-peer-hover-border: #6ee7b7;
+  --mention-skill-bg: #fffbeb;
+  --mention-skill-border: #fde68a;
+  --mention-skill-text: #b45309;
+  --mention-skill-icon: #f59e0b;
+  --mention-skill-hover-bg: #fef3c7;
+  --mention-skill-hover-border: #fcd34d;
+  --mention-plugin-bg: #f0f9ff;
+  --mention-plugin-border: #bae6fd;
+  --mention-plugin-text: #0369a1;
+  --mention-plugin-icon: #0ea5e9;
+  --mention-plugin-hover-bg: #e0f2fe;
+  --mention-plugin-hover-border: #7dd3fc;
+
+  /* ── Orchestration Flow Tokens ── 去玻璃化：移除所有发光 glow 阴影 */
+  --orch-node-running: #3b82f6;
+  --orch-node-running-bg: #eff6ff;
+  --orch-node-running-border: rgba(59, 130, 246, 0.20);
+  --orch-node-running-glow: none;
+  --orch-node-process: #14b8a6;
+  --orch-node-process-bg: #f0fdfa;
+  --orch-node-process-border: rgba(20, 184, 166, 0.20);
+  --orch-node-process-glow: none;
+  --orch-node-source: #06b6d4;
+  --orch-node-source-bg: #ecfeff;
+  --orch-node-source-border: rgba(6, 182, 212, 0.20);
+  --orch-node-assign: #10b981;
+  --orch-node-assign-bg: #ecfdf3;
+  --orch-node-assign-border: rgba(16, 185, 129, 0.20);
+  --orch-node-sink: #64748b;
+  --orch-node-sink-bg: #f8fafc;
+  --orch-node-sink-border: rgba(100, 116, 139, 0.20);
+  --orch-node-error: #ef4444;
+  --orch-node-error-bg: #fef2f2;
+  --orch-node-error-border: rgba(239, 68, 68, 0.20);
+  --orch-node-complete: #22c55e;
+  --orch-node-complete-border: rgba(34, 197, 94, 0.20);
+  --orch-canvas-bg: #f8fafc;
+  --orch-canvas-grid: #e2e8f0;
+  --orch-canvas-mask: rgba(248, 250, 252, 0.6);
+  --orch-surface: #ffffff;
+  --orch-surface-subtle: rgba(248, 250, 252, 0.5);
+  --orch-surface-hover: #f8fafc;
+  --orch-border: #e2e8f0;
+  --orch-border-subtle: #f1f5f9;
+  --orch-text: #1e293b;
+  --orch-text-secondary: #64748b;
+  --orch-text-muted: #94a3b8;
+  --orch-purple: #ec4899; /* legacy 名称，实际已替换为 pink（生成类节点） */
+  --orch-blue: #3b82f6;
+  --orch-green: #22c55e;
+  --orch-orange: #f97316;
+  --orch-cyan: #06b6d4;
+  --orch-logic: #f59e0b;
+  --orch-logic-bg: #fffbeb;
+  --orch-logic-border: rgba(245, 158, 11, 0.20);
+
+  /* ── Typography ── */
+  /* 界面字体：HarmonyOS Sans SC（CDN 引入，优先）→ 微软雅黑（本地兜底）→ Segoe UI（西文）→ 通用黑体；
+     不放 system-ui / PingFang SC 等会提前拦截中文字形的字体（否则目标字体永不生效） */
+  --font-body: 'HarmonyOS Sans SC', 'Microsoft YaHei', 'Segoe UI', 'Helvetica Neue', arial, sans-serif;
+  --font-display: var(--font-body);
+  --font-mono: ui-monospace, 'SF Mono', 'Cascadia Mono', 'JetBrains Mono', consolas, menlo, 'DejaVu Sans Mono', 'NSimSun', 'SimHei', monospace;
+
+  /* ── Chat Typography ── 对话排版用户偏好：默认与历史值一致，由设置页经
+     useChatTypography 写入 documentElement 内联样式覆盖（字号/字体/栏宽） */
+  --chat-font-family: var(--font-body);
+  --chat-font-size: 14.5px;
+  --chat-max-width: var(--content-max-width);
+
+  /* ── Canvas Markdown 预览排版 ── 对齐 IDE 预览的紧凑阅读尺度（第二轮校准：
+     正文 14px、行距 1.65、段距 0.5em，消费方：.markdown-prose--canvas（index.css）） */
+  --canvas-md-font-size: 14px;
+  --canvas-md-line-height: 1.65;
+  --canvas-md-para-gap: 0.5em;
+
+  /* ── Content Typography Delta ── 内容字号联动（对标 dsh content-font-delta）：
+     delta 随设置页的 --chat-font-size 运行时派生，worklog 步骤行/meta/子文本随之整体缩放 */
+  --content-font-delta: calc(var(--chat-font-size, 14.5px) - 14.5px);
+  --wl-step-size: calc(13px + var(--content-font-delta));   /* worklog 主行 */
+  --wl-sub-size: calc(12px + var(--content-font-delta));    /* worklog 次级文本 */
+  --wl-meta-size: calc(11px + var(--content-font-delta));   /* worklog 元数据/徽章 */
+
+  /* Font Sizes - Optimized for readability & compact design (WCAG AA compliant) */
+  --text-xs: 11px;      /* Metadata, timestamps, badges */
+  --text-sm: 12px;      /* Secondary text, hints, captions */
+  --text-base: 14px;    /* Body text (WCAG AA compliant) */
+  --text-md: 15px;      /* Emphasized body text */
+  --text-lg: 16px;      /* Large body, card titles */
+  --text-xl: 18px;      /* Small headings (H3) */
+  --text-2xl: 22px;     /* Medium headings (H2) */
+  --text-3xl: 28px;     /* Large headings (H1) */
+
+  --weight-regular: 400;
+  --weight-medium: 500;
+  --weight-semibold: 600;
+  --weight-bold: 700;
+
+  /* Line Heights - Paired with font sizes */
+  --leading-tight: 1.3;     /* Headings (≥18px) */
+  --leading-snug: 1.4;      /* Large body text (16px) */
+  --leading-normal: 1.5;    /* Standard body text (14px) */
+  --leading-relaxed: 1.65;  /* Long-form reading */
+
+  /* Letter Spacing - Usage guidelines */
+  --tracking-tight: -0.02em;    /* Large headings (≥18px) only */
+  --tracking-normal: 0;         /* Body text default */
+  --tracking-wide: 0.03em;      /* Uppercase labels, chips */
+  --tracking-wider: 0.05em;     /* Navigation, badges */
+  --tracking-widest: 0.06em;    /* All-caps UI elements */
+
+  /* ── Spacing ── 间距不设独立 token：组件层统一使用 Tailwind spacing 工具类
+     （其 --spacing 基数 0.25rem × n 档与原 --space-* 定义完全等价，4/6/8/…/48px 全覆盖）。
+     原已定义的 --space-* 变量零引用，删除以避免双源误导（评审 P2）。语义间距
+     （--msg-turn-gap / --sidebar-width 等布局尺寸）仍在本文件维护。 */
+
+  /* ── Radius ── 语义分档（对标 dsh ui-radius.md）：radius 跟随组件角色与高度，
+     而非就近取值。分档：xs 4=H<20 小控件/行内 code；sm 8=H20-28 小按钮/菜单项；
+     md 12=H32-40 标准控件/输入框/嵌套子卡；lg 16=嵌套分组/大控件；
+     xl 20=独立内容卡片（消息气泡、设置卡片、内容卡）；panel 28=主包容面（composer、弹窗）。
+     嵌套同心规则：内层 = max(0, 外层 − inset)；贴边填充继承外层轮廓。 */
+  --radius-xs: 4px;
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-xl: 20px;
+  --radius-2xl: 28px;
+  --radius-panel: 28px;
+  --radius-omnibox: var(--radius-panel);
+  --radius-pill: 999px; /* 全圆角胶囊（chip / tag / 开关轨道 / 头像） */
+  --radius-full: 999px; /* 与 --radius-pill 同值，供 Tailwind rounded-full 消费 */
+
+  /* ── Shadows / Elevation ── dsh 模式：0.5px 描边作为第一层 shadow（elevation-stroke）。
+     浮层（下拉/菜单/模态/popup）一律 border: 0 + elevation shadow，禁止「普通边框 + elevation」叠加；
+     普通卡片仅用 hairline + 层级背景，不加 shadow。
+     --shadow-sm/md/lg 保留给按钮等小控件，卡片消费方须移除。 */
+  --elevation-stroke: 0 0 0 var(--hairline) rgba(0, 0, 0, 0.16);
+  --elevation-panel: var(--elevation-stroke), 0 3px 8px rgba(0, 0, 0, 0.03), 0 0 16px rgba(0, 0, 0, 0.02);
+  --elevation-prominent: var(--elevation-stroke), 0 2px 8px rgba(0, 0, 0, 0.04), 0 8px 24px rgba(0, 0, 0, 0.12);
+  --elevation-soft: var(--elevation-stroke), 0 2px 8px rgba(0, 0, 0, 0.05);
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.04);
+  --shadow-md: 0 2px 6px rgba(0, 0, 0, 0.05);
+  --shadow-lg: 0 4px 12px rgba(0, 0, 0, 0.06);
+  --shadow-xl: var(--elevation-prominent); /* 弹出菜单/浮层专用（z-dropdown 层） */
+  --shadow-float: var(--elevation-panel);
+  --shadow-glow: none;
+  --shadow-accent-sm: 0 1px 2px rgba(0, 0, 0, 0.12);
+  --shadow-accent-md: 0 2px 6px rgba(0, 0, 0, 0.06);
+  --shadow-accent-glow: none;
+  --shadow-settings-card: none; /* 卡片去投影：仅 hairline + 层级背景 */
+
+  /* ── Overlay ── 模态/浮层遮罩：中性黑半透明，暗色主题加深一档（替代 bg-black/50 硬编码）。
+     strong 档用于媒体全屏查看器（画布工件全屏 / MediaViewer），比常规遮罩更深一档。 */
+  --overlay-backdrop: rgba(0, 0, 0, 0.5);
+  --overlay-backdrop-strong: rgba(0, 0, 0, 0.75);
+
+  /* ── Media / Scrim / Focus ── UI 规范审计（R1/R2）补充：
+     media = 视频 letterbox 等媒体表面（主题无关物理黑，不属于 UI 分层表面）；
+     scrim(-strong) = 覆盖在图片/二维码之上的临时遮罩（主题无关）；
+     focus-ring = 非输入控件的键盘聚焦环（按钮 / 列表行 / 卡片，仅 focus-visible 使用）；
+     输入控件（input / textarea / select 及其容器）聚焦一律改描边色 --color-border-focus，
+     不叠任何阴影；--color-border-focus 由 accent 派生，暗色自动适配 */
+  --color-bg-media: #000000;
+  --color-bg-scrim: rgba(0, 0, 0, 0.4);
+  --color-bg-scrim-strong: rgba(0, 0, 0, 0.6);
+  --focus-ring: 0 0 0 1px var(--color-accent-muted), 0 0 0 4px color-mix(in srgb, var(--color-accent) 20%, transparent);
+  --color-border-focus: color-mix(in srgb, var(--color-accent) 45%, transparent);
+
+  /* ── Motion ── */
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1); /* 对称位移：主题色、面板宽度 */
+  --ease-spring-soft: cubic-bezier(0.34, 1.28, 0.64, 1); /* 轻微 overshoot ≈4~6%：浮层/列表项 */
+  /* 动效四档收敛（评审 §5.3.1）：micro=退场/微反馈，fast=hover/按压，
+     normal=浮层与折叠，slow=大面积位移。统一配 --ease-out；
+     --ease-spring 仅限按压/点赞等主动作反馈，--ease-spring-soft 用于浮层进场。 */
+  --duration-micro: 80ms;
+  --duration-fast: 120ms;
+  --duration-normal: 200ms;
+  --duration-slow: 300ms;
+
+  /* ── Layout ── */
+  --sidebar-width: 260px;
+  --sidebar-collapsed: 56px;
+  --header-height: 48px;
+  --canvas-tabbar-height: 40px;
+  --panel-width: 320px;
+  --panel-width-compact: 280px;
+  --settings-nav-width: 292px;
+  --settings-inner-nav-width: 300px;
+  --team-sidebar-width: 320px;
+  --content-max-width: 800px;
+  --input-max-height: 200px;
+  --input-min-height: 48px;
+  --omnibox-avatar-size: 28px; /* Deprecated: Avatar removed */
+  --omnibox-btn-size: 32px;
+  --omnibox-send-size: 34px;
+  --omnibox-toolbar-btn-w: 30px;
+  --omnibox-toolbar-btn-h: 28px;
+  --omnibox-pill-radius: 16px;
+  --omnibox-chip-radius: 12px;
+  --omnibox-popup-max-h: 240px;
+  --omnibox-popup-width: 280px;
+  --omnibox-kb-popup-width: 260px;
+
+  /* ── Canvas & Tabs ── */
+  --canvas-tab-min-width: 110px;
+  --canvas-tab-max-width: 170px;
+  --canvas-tab-icon-size: 14px;
+  --canvas-tab-close-size: 11px;
+  --canvas-add-btn-size: 32px;
+
+  /* ── Z-Index Scale ── */
+  --z-sidebar: 10;
+  --z-header: 20;
+  --z-panel: 30;
+  --z-dropdown-backdrop: 90; /* 下拉菜单的透明点击捕获层，须低于 --z-dropdown */
+  --z-dropdown: 100;
+  --z-context-menu: 200;
+  --z-modal-backdrop: 300;
+  --z-modal: 400;
+  --z-toast: 500;
+  --z-tooltip: 600; /* 高于 toast：tooltip 永不因浮层遮挡而无法阅读 */
+
+  /* ── Tooltip（评审 §4.3.1）── 反相深底，保证在白卡/浅灰/画布上都可读；
+     浮层定位类不做 overshoot，避免「抖动定位」错觉。 */
+  --color-bg-tooltip: #1f1f1f;
+  --color-text-tooltip: #f2f2f2;
+  --tooltip-radius: var(--radius-sm);
+  --tooltip-pad-y: 6px;
+  --tooltip-pad-x: 10px;
+  --tooltip-max-w: 280px;
+  --tooltip-offset: 6px;
+  --tooltip-arrow: 6px;
+  --tooltip-font-size: 12px; /* 注意：Tailwind 的 --text-sm 是 14px，此处按规格取 12px */
+  --tooltip-line-height: 1.5;
+
+  /* ── Status ── */
+  --status-running-bg: rgba(34, 197, 94, 0.08);
+  --status-running-text: #22c55e;
+  --status-running-border: rgba(34, 197, 94, 0.15);
+  --status-busy-bg: rgba(245, 158, 11, 0.08);
+  --status-busy-text: #f59e0b;
+  --status-busy-border: rgba(245, 158, 11, 0.15);
+  --status-offline-bg: var(--color-bg-hover);
+  --status-offline-text: var(--color-text-tertiary);
+  --status-offline-border: var(--color-border-subtle);
+  --status-error-bg: rgba(239, 68, 68, 0.06);
+  --status-error-text: var(--color-error);
+  --status-error-border: rgba(239, 68, 68, 0.12);
+  --status-completed-bg: var(--color-accent-subtle);
+  --status-completed-text: var(--color-accent);
+  --status-completed-border: var(--color-accent-muted);
+
+  /* ── Task Phase Badges (7 states) ── */
+  --phase-planning-bg: rgba(100, 116, 139, 0.1);
+  --phase-planning-text: #64748b;
+  --phase-assigned-bg: rgba(59, 130, 246, 0.1);
+  --phase-assigned-text: #3b82f6;
+  --phase-executing-bg: rgba(245, 158, 11, 0.1);
+  --phase-executing-text: #f59e0b;
+  --phase-reviewing-bg: rgba(20, 184, 166, 0.1);
+  --phase-reviewing-text: #0d9488;
+  --phase-rework-bg: rgba(239, 68, 68, 0.1);
+  --phase-rework-text: #ef4444;
+  --phase-completed-bg: rgba(34, 197, 94, 0.1);
+  --phase-completed-text: #22c55e;
+  --phase-idle-bg: var(--color-bg-hover);
+  --phase-idle-text: var(--color-text-tertiary);
+
+  /* ── Plugin Source Colors ── */
+  --plugin-source-builtin: var(--color-accent);
+  --plugin-source-local: var(--color-success);
+  --plugin-source-square: var(--color-info);
+  --plugin-source-dev: var(--color-warning);
+
+  /* ── Worklog Message ── */
+  --message-border-indicator: 2px;
+  --message-avatar-size: 28px;
+  --message-agent-avatar-size: 28px;
+  --message-subagent-avatar-size: 20px;
+  --message-user-border: var(--color-accent-muted);
+  --message-agent-border: transparent;
+  --message-thinking-border: var(--color-border-default);
+  --message-toolcall-border: var(--color-border-default);
+  --message-toolcall-border-hover: var(--color-accent-muted);
+  --message-subagent-indent: 16px;
+  --message-subagent-border: var(--color-border-default);
+  --message-content-line-height: 1.62;
+  --message-content-font-size: 14.5px;
+  --message-content-font-size-em: 0.9em;
+  --message-meta-font-size: 11px;
+  --message-name-font-size: 13px;
+
+  /* ── Message Spacing ── 消息流间距 scale（P4，对标 dsh 消息流节奏）：
+     turn=回合与回合之间；intra=回合内（用户气泡→过程区/回答）；
+     group=过程块组内部步进；indent-avatar=无头像行与头像列的对齐线
+     （28px 头像 + 12px 列间距）。 */
+  --msg-turn-gap: 24px;
+  --msg-intra-gap: 8px;
+  --msg-group-gap: 4px;
+  --msg-indent-avatar: 40px;
+
+  /* ── Creative Mode ── */
+  --creative-banner-bg: var(--color-accent-subtle);
+  --creative-banner-border: var(--color-accent-muted);
+  --creative-select-bg: var(--color-bg-hover);
+  --creative-select-active-bg: var(--color-accent-subtle);
+
+  /* ── Team Member Roles ── */
+  --role-planner-bg: var(--color-accent-subtle);
+  --role-planner-text: var(--color-accent);
+  --role-worker-bg: var(--color-accent-subtle);
+  --role-worker-text: var(--color-accent);
+  --role-moderator-bg: rgba(245, 158, 11, 0.1);
+  --role-moderator-text: var(--color-warning);
+  --role-participant-bg: var(--color-bg-hover);
+  --role-participant-text: var(--color-text-secondary);
+  --role-observer-bg: var(--color-bg-active);
+  --role-observer-text: var(--color-text-tertiary);
+
+  /* ── 总管家对话（微信式聊天界面 L3 token）── */
+  --butler-chat-bg: #ededed;              /* 聊天区底色（微信浅灰） */
+  --butler-bubble-self-bg: #95ec69;       /* 自己发言气泡（微信绿） */
+  --butler-bubble-self-text: #1a1a1a;
+  --butler-bubble-other-bg: #ffffff;      /* 对方发言气泡 */
+  --butler-bubble-other-text: #1a1a1a;
+  --butler-bubble-shadow: 0 1px 1px rgba(0, 0, 0, 0.05);
+  --butler-divider-text: #999999;         /* 居中日期/时间分隔文字 */
+  --butler-send-btn-bg: #07c160;          /* 发送键（微信用绿） */
+
+  /* ── 输入区发送按钮四态（品牌浅蓝系 L3 token）──
+     明度阶梯：disabled < steer < (ready 渐变 / busy 实心)。
+     就绪渐变与生成中实心同为蓝 600 区间，靠图标形状（纸飞机 / 方形）区分，
+     避免此前红色脉冲在白底上抢占视觉焦点。 */
+  --color-send-fg: #ffffff;               /* 主 CTA 上的图标（不随主题反转，恒为白） */
+  --color-send-disabled-bg: #dbeafe;
+  --color-send-disabled-fg: #60a5fa;
+  --color-send-ready-bg: linear-gradient(135deg, #3b82f6, #2563eb);
+  --color-send-ready-shadow: rgba(37, 99, 235, 0.28);
+  --color-send-busy-bg: #2563eb;
+  --color-send-busy-fg: #ffffff;
+  --color-send-busy-ring: rgba(59, 130, 246, 0.22);
+  --color-send-steer-bg: #bfdbfe;
+  --color-send-steer-fg: #1d4ed8;
+
+  /* ── Composer 彩色描边（L3 token，有意设计）──
+     composer 悬停 / 聚焦 / 拖入文件三种状态点亮一圈彩色锥形渐变描边，
+     作为平台的品牌记忆点。它不是「状态色」，不承载语义（成功/失败/警告），
+     因此不并入 --color-info 家族；收归此处唯一来源，组件侧禁止再写裸 hex。
+     色相序列：洋红 → 橙 → 青 → 蓝 → 回到洋红，闭环旋转避免接缝跳变；
+     只保留实心描边，不做外扩辉光（去掉模糊层后描边更锐利、也更省一次合成）。 */
+  --omnibox-ring-gradient: conic-gradient(
+    from 0deg,
+    #ff0080,
+    #ff8c00,
+    #40e0d0,
+    #0080ff,
+    #ff0080
+  );
+  --omnibox-ring-spin-duration: 4s;
+  /* 拖入文件态额外叠加的中性底，提示「此处可放置」 */
+  --omnibox-ring-drag-bg: var(--color-accent-subtle);
+
+  /* ── Legacy aliases used by older settings surfaces ── */
+  --panel-bg: var(--color-bg-settings-card);
+  --card-bg: var(--color-bg-settings-soft);
+  --glass-border: var(--color-border-default);
+  --text-main: var(--color-text-primary);
+  --text-muted: var(--color-text-tertiary);
+  --primary: var(--color-accent);
+  /* 兼容别名：历史代码中出现的未定义引用，统一收敛到正式 token（勿新增使用） */
+  --color-bg-secondary: var(--color-bg-hover);
+  --color-danger: var(--color-error);
+  --color-text-on-accent: var(--color-text-inverse); /* 强调色按钮上的文字：浅色主题白字/黑底，暗色主题黑字/白底 */
+  --bg-primary: var(--color-bg-panel);
+  /* AgentTeam 状态点：历史代码引用的短名，映射到语义色实色（-bg 变体为 8% 透明度，作圆点不可见） */
+  --status-running: var(--status-running-text);
+  --status-busy: var(--status-busy-text);
+  --status-offline: var(--status-offline-text);
+  --status-completed: var(--status-completed-text);
+  --sidebar-bg: var(--color-bg-sidebar);
+  --sidebar-surface: var(--color-bg-panel);
+  --sidebar-hover-bg: var(--color-bg-hover);
+  --sidebar-line: var(--color-border-default);
+  --sidebar-strong: var(--color-text-primary);
+  --sidebar-soft-text: var(--color-text-secondary);
+  --sidebar-active-bg: var(--color-bg-active);
+  --sidebar-active-bg-strong: var(--color-bg-active);
+  --sidebar-active-border: transparent;
+  --sidebar-active-text: var(--color-text-primary);
+  --sidebar-active-ring: none;
+  /* 侧栏会话行（评审 §6.3.4）：行高与行圆角；右侧信息簇为绝对定位覆盖层，
+     宽度含「时间 + 重命名/删除」两枚 24px 按钮，左侧 16px 渐变把标题尾部渐隐。 */
+  --sidebar-row-h: 28px;
+  --sidebar-row-radius: 6px;
+  --sidebar-meta-w: 96px;
+  --sidebar-meta-fade: 16px;
+  /* 选中行 hover 背景：accent-muted 与 bg-hover 混合一次，避免 hover 反而变浅 */
+  --sidebar-active-hover-bg: color-mix(in srgb, var(--color-accent-muted) 60%, var(--color-bg-hover));
+  /* Preview surface (Monaco/Markdown/media viewers) — alias to canvas bg */
+  --bg-preview: var(--color-bg-canvas);
+  /* Primary surface alias (used by spreadsheet table) */
+  --color-bg-primary: var(--color-bg-panel);
+
+  /* ── Auth / Login Screen — 去玻璃化：实色卡片 + 常规细边 ── */
+  /* Display serif for editorial headlines on auth screen */
+  --font-serif: georgia, 'Times New Roman', 'Songti SC', 'Noto Serif SC', simsun, serif;
+
+  /* Warm paper background (light) */
+  --auth-bg: #f6f4ef;
+  --auth-bg-warm: #faf7f1;
+
+  /* Auth card surface tokens — 去玻璃化：无 blur/透明，阴影收敛为常规卡片 */
+  --auth-glass-bg: #ffffff;
+  --auth-glass-bg-strong: #ffffff;
+  --auth-glass-border: var(--color-border-default);
+  --auth-glass-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+  --auth-glass-shadow-hover: 0 2px 6px rgba(0, 0, 0, 0.06);
+
+  /* Mesh gradient blobs (decorative background) — 收敛到暖灰阶：
+     与主应用黑白灰语言衔接（评审 P2），不再使用饱和 amber/green 装饰色 */
+  --auth-mesh-1: #e7e4db;  /* warm gray */
+  --auth-mesh-2: #efe9dd;  /* warm sand */
+  --auth-mesh-3: #e9e2d2;  /* warm sand deep */
+  --auth-mesh-4: #dedbd0;  /* warm gray deep */
+
+  /* Auth accent (neutral ink, aligned with monochrome app accent) */
+  --auth-accent: #1a1a1a;
+  --auth-accent-soft: #525252;
+  --auth-accent-tint: rgba(26, 26, 26, 0.06);
+  --auth-accent-violet: #525252; /* legacy 名称，已中性化 */
+  --auth-accent-gradient: linear-gradient(135deg, #1a1a1a 0%, #404040 100%);
+
+  /* Auth semantic accents */
+  --auth-emerald: #059669;
+  --auth-emerald-tint: rgba(5, 150, 105, 0.08);
+  --auth-rose: #f43f5e;
+  --auth-rose-tint: rgba(244, 63, 94, 0.08);
+
+  /* Auth ink scale (warm-tinted neutrals for light bg) */
+  --auth-ink: #1a1a2e;
+  --auth-ink-soft: #3d3d52;
+  --auth-ink-mute: #7a7a8c;
+  --auth-ink-faint: #b8b8c4;
+
+  /* Auth radii：复用主梯度（原 14/20/28 自成一套，14 不在任何梯度上） */
+  --auth-radius: var(--radius-md);
+  --auth-radius-lg: var(--radius-lg);
+  --auth-radius-xl: var(--radius-panel);
+
+  /* Auth motion */
+  --auth-duration: 800ms;
+  --auth-ease: cubic-bezier(0.16, 1, 0.3, 1);
+
+  /* Auth trust badge */
+  --auth-trust-bg: var(--color-bg-hover);
+  --auth-trust-border: var(--color-border-default);
+
+  /* Auth SSO button */
+  --auth-sso-bg: var(--color-bg-hover);
+  --auth-sso-bg-hover: #ffffff;
+  --auth-sso-border: var(--color-border-default);
+  --auth-sso-border-hover: var(--auth-accent-soft);
+  --auth-sso-shadow-hover: 0 6px 16px -6px rgba(0, 0, 0, 0.25);
+
+  /* Auth input */
+  --auth-input-bg: var(--color-bg-input);
+  --auth-input-bg-focus: #ffffff;
+  --auth-input-border: var(--color-border-default);
+  --auth-input-border-focus: var(--auth-accent);
+  --auth-input-ring: var(--auth-accent-tint);
+
+  /* Auth primary button */
+  --auth-btn-bg: var(--auth-ink);
+  --auth-btn-text: #ffffff;
+  --auth-btn-shadow: 0 8px 20px -8px rgba(26, 26, 46, 0.4);
+  --auth-btn-shadow-hover: 0 12px 28px -8px rgba(26, 26, 46, 0.5);
+  --auth-btn-gradient: var(--auth-accent-gradient);
+  --auth-btn-gradient-shadow: 0 10px 24px -8px rgba(0, 0, 0, 0.5);
+  --auth-btn-gradient-shadow-hover: 0 14px 32px -8px rgba(0, 0, 0, 0.6);
+}
+
+/* ── Scrollbar（评审 §7.2.3）── 三档：内容区 8px / 紧凑 6px / 隐藏 0（.scrollbar-hide）。
+   thumb 用 text-tertiary 混合而非 border-default：比边框更可见但不抢戏；
+   4px 档取消（125% 缩放下会因亚像素渲染出现断续）。 */
+:root {
+  --scrollbar-size: 8px;
+  --scrollbar-size-compact: 6px;
+  --scrollbar-thumb: color-mix(in srgb, var(--color-text-tertiary) 34%, transparent);
+  --scrollbar-thumb-hover: color-mix(in srgb, var(--color-text-tertiary) 55%, transparent);
+  --scrollbar-thumb-radius: var(--radius-full);
+  --scrollbar-inset: 2px;
+}
+
+/* hairline 回退：1x 屏下 0.5px 会被舍入成 0 或 1，线宽不稳定；
+   低于 1.5dppx 一律回退 1px，高分屏才用 0.5px。 */
+@media (max-resolution: 1.49dppx) {
+  :root {
+    --hairline: 1px;
+  }
+}
+
+/* ── Hairline 语义类（Tailwind 无 border-0.5）──
+   分隔线/容器描边用这三类；输入框与状态色描边仍用 1px 实线。 */
+.hairline {
+  border: var(--hairline) solid var(--color-border-default);
+}
+.hairline-t {
+  border-top: var(--hairline) solid var(--color-border-default);
+}
+.hairline-b {
+  border-bottom: var(--hairline) solid var(--color-border-default);
+}
+.hairline-l {
+  border-left: var(--hairline) solid var(--color-border-default);
+}
+.hairline-subtle {
+  border: var(--hairline) solid var(--color-border-subtle);
+}
+
+/* ===== Dark Theme ===== */
+[data-theme="dark"] {
+  /* ── Surfaces ── */
+  --color-bg-app: #0a0a0a;
+  --color-bg-sidebar: #0f0f0f;
+  --color-bg-panel: #141414;
+  --color-bg-hover: #1a1a1a;
+  --color-bg-active: #222222;
+  --color-bg-input: #1a1a1a;
+  --color-bg-code: #1a1a1a;
+  --color-bg-canvas: #111111;
+  --color-bg-terminal: #0a0a0a;
+  --color-bg-settings: #0a0a0a;
+  --color-bg-settings-panel: #141414;
+  --color-bg-settings-card: #141414;
+  --color-bg-settings-soft: #1a1a1a;
+
+  /* ── 总管家对话（微信式聊天界面 L3 token，暗色）── */
+  --butler-chat-bg: #111111;
+  --butler-bubble-self-bg: #3eb575;
+  --butler-bubble-self-text: #ffffff;
+  --butler-bubble-other-bg: #2c2c2c;
+  --butler-bubble-other-text: #e5e5e5;
+  --butler-bubble-shadow: 0 1px 1px rgba(0, 0, 0, 0.35);
+  --butler-divider-text: #7a7a7a;
+  --butler-send-btn-bg: #3eb575;
+
+  /* ── 输入区发送按钮四态（暗色：蓝调提亮，禁用态改透明蓝底避免发灰）── */
+  --color-send-disabled-bg: rgba(96, 165, 250, 0.16);
+  --color-send-disabled-fg: rgba(147, 197, 253, 0.70);
+  --color-send-busy-bg: #3b82f6;
+  --color-send-busy-ring: rgba(96, 165, 250, 0.30);
+  --color-send-steer-bg: rgba(96, 165, 250, 0.28);
+  --color-send-steer-fg: #dbeafe;
+
+  /* ── Text ── */
+  --color-text-primary: #f5f5f5;
+  --color-text-secondary: #a0a0a0;
+  --color-text-tertiary: #666666;
+  --color-text-quaternary: #6b6b6b;
+  --color-text-inverse: #0a0a0a;
+
+  /* ── Borders (dark) ── alpha 白系对应档 */
+  --color-border-subtle: rgba(255, 255, 255, 0.05);
+  --color-border-default: rgba(255, 255, 255, 0.10);
+  --color-border-strong: rgba(255, 255, 255, 0.16);
+
+  /* ── Brand (dark: accent 反转为近白，按钮黑字/白底、文字高亮可读) ── */
+  --color-accent: #f5f5f5;
+  --color-accent-hover: #ffffff;
+  --color-accent-subtle: rgba(255, 255, 255, 0.08);
+  --color-accent-muted: rgba(255, 255, 255, 0.14);
+
+  /* ── Sidebar selected state (neutral gray, restrained) ── */
+  --sidebar-active-bg: var(--color-bg-active);
+  --sidebar-active-bg-strong: var(--color-bg-active);
+  --sidebar-active-border: transparent;
+  --sidebar-active-text: var(--color-text-primary);
+  --sidebar-active-ring: none;
+  --sidebar-active-hover-bg: color-mix(in srgb, var(--color-accent-muted) 70%, var(--color-bg-hover));
+
+  /* ── Tooltip（暗色一档提亮，避免纯黑块在暗色底上「糊成一片」）── */
+  --color-bg-tooltip: #2e2e2e;
+  --color-text-tooltip: #f0f0f0;
+
+  /* ── Component Palette (dark overrides) ── */
+  --color-coder-blue-bg: rgba(59, 130, 246, 0.15);
+  --color-coder-green-bg: rgba(34, 197, 94, 0.15);
+  --color-coder-amber-bg: rgba(234, 179, 8, 0.15);
+  --color-coder-purple-bg: rgba(20, 184, 166, 0.15);
+
+  /* ── Mention / Highlight Tokens (dark overrides) ── */
+  --mention-agent-bg: rgba(255, 255, 255, 0.10);
+  --mention-agent-border: rgba(255, 255, 255, 0.20);
+  --mention-agent-text: #e5e5e5;
+  --mention-agent-icon: #d4d4d4;
+  --mention-agent-hover-bg: rgba(255, 255, 255, 0.14);
+  --mention-agent-hover-border: rgba(255, 255, 255, 0.28);
+  --mention-peer-bg: rgba(34, 197, 94, 0.15);
+  --mention-peer-border: rgba(34, 197, 94, 0.30);
+  --mention-peer-text: #34d399;
+  --mention-peer-icon: #6ee7b7;
+  --mention-peer-hover-bg: rgba(34, 197, 94, 0.20);
+  --mention-peer-hover-border: rgba(34, 197, 94, 0.40);
+  --mention-skill-bg: rgba(245, 158, 11, 0.15);
+  --mention-skill-border: rgba(245, 158, 11, 0.30);
+  --mention-skill-text: #fbbf24;
+  --mention-skill-icon: #fcd34d;
+  --mention-skill-hover-bg: rgba(245, 158, 11, 0.20);
+  --mention-skill-hover-border: rgba(245, 158, 11, 0.40);
+
+  /* ── Orchestration Flow Tokens (dark overrides) ── */
+  --orch-node-running-bg: rgba(59, 130, 246, 0.15);
+  --orch-node-process-bg: rgba(20, 184, 166, 0.15);
+  --orch-node-source-bg: rgba(6, 182, 212, 0.15);
+  --orch-node-assign-bg: rgba(16, 185, 129, 0.15);
+  --orch-node-sink-bg: rgba(100, 116, 139, 0.15);
+  --orch-node-error-bg: rgba(239, 68, 68, 0.15);
+  --orch-node-logic-bg: rgba(245, 158, 11, 0.15);
+  --orch-canvas-bg: #0a0a0a;
+  --orch-canvas-grid: #262626;
+  --orch-canvas-mask: rgba(10, 10, 10, 0.6);
+  --orch-surface: #141414;
+  --orch-surface-subtle: rgba(20, 20, 20, 0.5);
+  --orch-surface-hover: #1a1a1a;
+  --orch-border: #262626;
+  --orch-border-subtle: #1a1a1a;
+  --orch-text: #f5f5f5;
+  --orch-text-secondary: #a0a0a0;
+  --orch-text-muted: #666666;
+
+  /* ── Shadows / Elevation (dark) ── 描边改 alpha 白系，阴影加深保持可见性 */
+  --elevation-stroke: 0 0 0 var(--hairline) rgba(255, 255, 255, 0.16);
+  --elevation-panel: var(--elevation-stroke), 0 3px 8px rgba(0, 0, 0, 0.30), 0 0 16px rgba(0, 0, 0, 0.24);
+  --elevation-prominent: var(--elevation-stroke), 0 2px 8px rgba(0, 0, 0, 0.30), 0 8px 24px rgba(0, 0, 0, 0.40);
+  --elevation-soft: var(--elevation-stroke), 0 2px 8px rgba(0, 0, 0, 0.30);
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.25);
+  --shadow-md: 0 2px 6px rgba(0, 0, 0, 0.28);
+  --shadow-lg: 0 4px 12px rgba(0, 0, 0, 0.32);
+  --shadow-float: var(--elevation-panel);
+  --shadow-glow: none;
+  --shadow-accent-sm: 0 1px 2px rgba(0, 0, 0, 0.5);
+  --shadow-accent-md: 0 2px 6px rgba(0, 0, 0, 0.35);
+  --shadow-accent-glow: none;
+  --shadow-settings-card: none;
+
+  /* ── Overlay (dark) ── 遮罩加深保持层次感 */
+  --overlay-backdrop: rgba(0, 0, 0, 0.6);
+  --overlay-backdrop-strong: rgba(0, 0, 0, 0.82);
+
+  /* ── Status (dark adjustments) ── */
+  --status-running-bg: rgba(34, 197, 94, 0.12);
+  --status-error-bg: rgba(239, 68, 68, 0.10);
+  --color-success-subtle: rgba(34, 197, 94, 0.12);
+  --color-warning-subtle: rgba(245, 158, 11, 0.12);
+  --color-error-subtle: rgba(239, 68, 68, 0.12);
+  --color-info-subtle: rgba(59, 130, 246, 0.12);
+  --color-info-light: rgba(59, 130, 246, 0.20);
+  --color-info-muted: rgba(59, 130, 246, 0.20);
+
+  /* ── Icon Tone Palette (dark overrides) ── 色相提亮一档，subtle 改为半透明叠加 */
+  --tone-blue: #60a5fa;
+  --tone-blue-subtle: rgba(59, 130, 246, 0.16);
+  --tone-green: #34d399;
+  --tone-green-subtle: rgba(16, 185, 129, 0.16);
+  --tone-amber: #fbbf24;
+  --tone-amber-subtle: rgba(245, 158, 11, 0.16);
+  --tone-cyan: #22d3ee;
+  --tone-cyan-subtle: rgba(6, 182, 212, 0.16);
+  --tone-violet: #a78bfa;
+  --tone-violet-subtle: rgba(139, 92, 246, 0.16);
+  --tone-orange: #fb923c;
+  --tone-orange-subtle: rgba(249, 115, 22, 0.16);
+  --tone-rose: #fb7185;
+  --tone-rose-subtle: rgba(244, 63, 94, 0.16);
+  --tone-sky: #38bdf8;
+  --tone-sky-subtle: rgba(14, 165, 233, 0.16);
+  --tone-teal: #2dd4bf;
+  --tone-teal-subtle: rgba(20, 184, 166, 0.16);
+  --tone-indigo: #818cf8;
+  --tone-indigo-subtle: rgba(99, 102, 241, 0.16);
+  --tone-fuchsia: #e879f9;
+  --tone-fuchsia-subtle: rgba(217, 70, 239, 0.16);
+  --tone-pink: #f472b6;
+  --tone-pink-subtle: rgba(236, 72, 153, 0.16);
+  --tone-purple: #c084fc;
+  --tone-purple-subtle: rgba(168, 85, 247, 0.16);
+  --tone-red: #f87171;
+  --tone-red-subtle: rgba(239, 68, 68, 0.16);
+  --tone-lime: #a3e635;
+  --tone-lime-subtle: rgba(132, 204, 22, 0.16);
+
+  /* ── Typography (Dark Mode Compensation) ── */
+  /* 暗色光晕（halation）使浅色文字视觉偏重：全部字重档位降 40
+     （400→360 / 500→460 / 600→560 / 700→660），经 index.css @theme 的
+     --font-weight-* 链路自动作用于 font-* 工具类与 body（UI 规范 R3） */
+  --text-base: 14.5px;  /* +0.5px for better readability */
+  --weight-regular: 360;
+  --weight-medium: 460;
+  --weight-semibold: 560;
+  --weight-bold: 660;
+
+  /* ── Auth / Login Screen — Dark overrides (solid surfaces) ── */
+  --auth-bg: #0a0a12;
+  --auth-bg-warm: #11111c;
+  --auth-glass-bg: var(--color-bg-panel);
+  --auth-glass-bg-strong: var(--color-bg-settings-card);
+  --auth-glass-border: var(--color-border-default);
+  --auth-glass-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --auth-glass-shadow-hover: 0 2px 6px rgba(0, 0, 0, 0.40);
+
+  /* Mesh blobs dimmed for dark mode — 同步收敛到中性亮灰 */
+  --auth-mesh-1: rgba(255, 255, 255, 0.06);
+  --auth-mesh-2: rgba(255, 255, 255, 0.05);
+  --auth-mesh-3: rgba(255, 255, 255, 0.07);
+  --auth-mesh-4: rgba(255, 255, 255, 0.055);
+
+  /* Ink scale inverted for dark */
+  --auth-ink: #f4ede0;
+  --auth-ink-soft: #c8c4d4;
+  --auth-ink-mute: #8a8a9c;
+  --auth-ink-faint: #5a5a6c;
+
+  /* Auth accents slightly brighter on dark */
+  --auth-accent: #ececec;
+  --auth-accent-soft: #ffffff;
+  --auth-accent-tint: rgba(255, 255, 255, 0.10);
+  --auth-accent-gradient: linear-gradient(135deg, #2e2e38 0%, #4a4a58 100%);
+
+  --auth-emerald: #34d399;
+  --auth-emerald-tint: rgba(52, 211, 153, 0.12);
+  --auth-rose: #fb7185;
+  --auth-rose-tint: rgba(251, 113, 133, 0.12);
+
+  --auth-trust-bg: var(--color-bg-hover);
+  --auth-trust-border: var(--color-border-default);
+
+  --auth-sso-bg: var(--color-bg-hover);
+  --auth-sso-bg-hover: rgba(255, 255, 255, 0.08);
+  --auth-sso-shadow-hover: 0 6px 16px -6px rgba(0, 0, 0, 0.6);
+
+  --auth-input-bg: var(--color-bg-input);
+  --auth-input-bg-focus: var(--color-bg-active);
+
+  --auth-btn-bg: #f4ede0;
+  --auth-btn-text: #0a0a12;
+  --auth-btn-shadow: 0 8px 20px -8px rgba(244, 237, 224, 0.25);
+  --auth-btn-shadow-hover: 0 12px 28px -8px rgba(244, 237, 224, 0.35);
+}
+
+/* ===== Keyframe Animations ===== */
+@keyframes fadeIn {
+  from { opacity: 0; transform: translateY(8px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes slideUp {
+  from { opacity: 0; transform: translateY(16px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes pulse {
+  0%, 100% { opacity: 1; }
+  50%      { opacity: 0.5; }
+}
+
+@keyframes typingBounce {
+  0%, 60%, 100% { transform: translateY(0); }
+  30%           { transform: translateY(-4px); }
+}
+
+@keyframes shimmer {
+  0%   { background-position: -200% 0; }
+  100% { background-position: 200% 0; }
+}
+
+@keyframes sttWave {
+  0%, 100% { transform: scaleY(0.5); }
+  50%      { transform: scaleY(1); }
+}
+
+/* ===== Model Provider Colors ===== */
+:root {
+  --model-openai: #10a37f;
+  --model-anthropic: #d97706;
+  --model-google: #4285f4;
+  --model-local: var(--color-text-tertiary);
+}
+
+/* ===== Utility Classes ===== */
+.animate-fade-in {
+  animation: fadeIn var(--duration-normal) var(--ease-out) both;
+}
+
+.animate-slide-up {
+  animation: slideUp var(--duration-slow) var(--ease-out) both;
+}
+
+.animate-pulse {
+  animation: pulse 1.5s infinite;
+}
+
+.animate-shimmer {
+  background: linear-gradient(
+    90deg,
+    var(--color-bg-hover) 25%,
+    var(--color-bg-active) 50%,
+    var(--color-bg-hover) 75%
+  );
+  background-size: 200% 100%;
+  animation: shimmer 1.5s infinite;
+}
+
+/* ===== Responsive Breakpoint =====（滚动条样式统一在 index.css @layer base 维护） */
+@media (max-width: 900px) {
+  :root {
+    --sidebar-width: var(--sidebar-collapsed);
+    --panel-width: 280px;
+    
+    /* Reduce font sizes for mobile/tablet（下限 11px，保证元数据可读性） */
+    --text-xs: 11px;
+    --text-sm: 11px;
+    --text-base: 13px;
+    --text-md: 14px;
+    --text-lg: 15px;
+    --text-xl: 16px;
+    --text-2xl: 20px;
+    --text-3xl: 24px;
+  }
+}
+
+/* ===== High-DPI Screens (2K/4K) ===== */
+@media (min-resolution: 1.5dppx) {
+  :root {
+    /* Slightly increase sizes for high-DPI displays */
+    --text-base: 14.5px;
+    --text-lg: 16.5px;
+    --text-xl: 19px;
+  }
+}
+
+/* ============================================================
+   CSS Component Classes（语义组件类）——双轨分工规则（评审 P2 成文）：
+   1. 本段 .btn / .chip / .switch / .empty-state / .plugin-card 等语义类 =
+      跨域复用的成品控件外观（一处定义、多处消费，保证同类控件视觉收敛）。
+   2. 组件内一次性布局 / 微调 = Tailwind 工具类（布局、间距、响应式）。
+   3. 新增跨域复用控件时，外观样式优先沉淀到本段（消费上方 token），
+      禁止在 tsx 内重复内联同类控件的完整外观。
+   4. 同一元素双轨混用时：语义类管外观、Tailwind 管布局位移，
+      禁止双轨各写一份外观样式。
+   ============================================================ */
+
+/* ============================================================
+   Plugin Center Styles
+   ============================================================ */
+
+/* ── Buttons ── */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 16px;
+  border-radius: var(--radius-md);
+  font-size: 12px;
+  font-weight: var(--weight-semibold);
+  cursor: pointer;
+  /* 禁用 transition: all —— 它会连带过渡 transform/宽度等布局属性，
+     任何后续给按钮加尺寸变化都会意外长出动画。逐属性声明只覆盖真实的 hover 着色。 */
+  transition:
+    background-color var(--duration-fast) var(--ease-out),
+    border-color var(--duration-fast) var(--ease-out),
+    color var(--duration-fast) var(--ease-out),
+    box-shadow var(--duration-fast) var(--ease-out);
+  border: none;
+  white-space: nowrap;
+  font-family: var(--font-body);
+}
+/* 按压反馈：全站唯一消费 --ease-spring 的通用控件（微 overshoot ≈4%），
+   让点击有物理回弹确认。micro 档位刻意短，避免按住时看到延迟。 */
+.btn:active:not(:disabled) {
+  transform: scale(0.97);
+  transition: transform var(--duration-micro) var(--ease-spring);
+}
+.btn svg { width: 14px; height: 14px; transform: translateY(0.125em); } /* R5 图标光学对齐 */
+.btn-primary {
+  background: var(--color-accent);
+  color: var(--color-text-on-accent);
+}
+.btn-primary:hover {
+  background: var(--color-accent-hover);
+  box-shadow: 0 0 8px rgba(0, 0, 0, 0.25);
+}
+.btn-secondary {
+  background: var(--color-bg-settings-soft);
+  color: var(--color-text-primary);
+  border: var(--hairline) solid var(--color-border-default);
+}
+.btn-secondary:hover {
+  background: var(--color-bg-hover);
+}
+.btn-success {
+  background: var(--color-success-subtle);
+  color: var(--color-success);
+  /* stylelint-disable-next-line declaration-property-value-disallowed-list -- 状态色 1px 描边（success 语义，需 1px 存在感） */
+  border: 1px solid rgba(34, 197, 94, 0.2);
+}
+.btn-success:hover { background: rgba(34, 197, 94, 0.15); }
+.btn-warning {
+  background: var(--color-warning-subtle);
+  color: var(--color-warning);
+  /* stylelint-disable-next-line declaration-property-value-disallowed-list -- 状态色 1px 描边（warning 语义，需 1px 存在感） */
+  border: 1px solid rgba(245, 158, 11, 0.2);
+}
+.btn-warning:hover { background: rgba(245, 158, 11, 0.15); }
+.btn-danger {
+  background: var(--color-error-subtle);
+  color: var(--color-error);
+  /* stylelint-disable-next-line declaration-property-value-disallowed-list -- 状态色 1px 描边（error 语义，需 1px 存在感） */
+  border: 1px solid var(--color-error-muted);
+}
+.btn-danger:hover { background: var(--color-error-muted); }
+.btn-ghost {
+  background: transparent;
+  color: var(--color-text-secondary);
+  /* stylelint-disable-next-line declaration-property-value-disallowed-list -- 占位描边（hover 时显色），transparent 非中性可见边框 */
+  border: 1px solid transparent;
+  padding: 0 10px;
+}
+.btn-ghost:hover {
+  color: var(--color-text-primary);
+  background: var(--color-bg-hover);
+}
+.btn-sm { height: 30px; padding: 0 12px; font-size: 11px; }
+.btn-xs {
+  height: 26px;
+  padding: 0 10px;
+  font-size: 11px;
+  border-radius: var(--radius-sm);
+}
+.btn:disabled { opacity: 0.5; cursor: not-allowed; }
+
+/* ── Search Bar ── */
+.search-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  padding: 0 12px;
+  border-radius: var(--radius-md);
+  border: var(--hairline) solid var(--color-border-default);
+  background: var(--color-bg-input);
+  flex: 1;
+  max-width: 320px;
+  transition: border-color var(--duration-fast) var(--ease-out);
+}
+.search-bar:focus-within {
+  border-color: var(--color-border-focus);
+  box-shadow: none;
+}
+.search-bar svg {
+  width: 14px;
+  height: 14px;
+  color: var(--color-text-tertiary);
+  flex-shrink: 0;
+}
+.search-bar input {
+  flex: 1;
+  min-width: 0;
+  background: none;
+  border: none;
+  outline: none;
+  font-size: 13px;
+  color: var(--color-text-primary);
+  font-family: var(--font-body);
+}
+.search-bar input::placeholder { color: var(--color-text-quaternary); }
+
+/* ── Card Grid ── */
+.card-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: 16px;
+}
+
+/* ── Plugin Card ── */
+.plugin-card {
+  background: var(--color-bg-panel);
+  border: var(--hairline) solid var(--color-border-default);
+  border-radius: var(--radius-xl);
+  padding: 20px;
+  cursor: pointer;
+  transition:
+    background-color var(--duration-normal) var(--ease-out),
+    border-color var(--duration-normal) var(--ease-out),
+    box-shadow var(--duration-normal) var(--ease-out);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  position: relative;
+}
+.plugin-card:hover {
+  background: var(--color-bg-hover);
+}
+.card-top {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+}
+.card-icon {
+  width: 44px;
+  height: 44px;
+  border-radius: var(--radius-md);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 20px;
+  flex-shrink: 0;
+}
+/* 克制风格：浅色语义底 + 语义色图标，替代原彩色渐变色块 */
+.card-icon.builtin { background: var(--color-accent-subtle); color: var(--color-accent); }
+.card-icon.local { background: var(--color-success-subtle); color: var(--color-success); }
+.card-icon.square { background: var(--color-info-subtle); color: var(--color-info); }
+.card-icon.dev { background: var(--color-warning-subtle); color: var(--color-warning); }
+.card-info { flex: 1; min-width: 0; }
+.card-name {
+  font-size: var(--text-base);
+  font-weight: var(--weight-semibold);
+  color: var(--color-text-primary);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.card-name .version {
+  font-size: var(--text-xs);
+  font-weight: var(--weight-semibold);
+  color: var(--color-text-quaternary);
+  background: var(--color-bg-hover);
+  padding: 1px 6px;
+  border-radius: var(--radius-sm);
+}
+.card-desc {
+  font-size: var(--text-sm);
+  color: var(--color-text-secondary);
+  line-height: 1.55;
+  margin-top: 4px;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.card-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.card-tag {
+  font-size: 11px;
+  font-weight: var(--weight-semibold);
+  padding: 2px 8px;
+  border-radius: var(--radius-full);
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+.card-tag.source-builtin {
+  background: var(--color-bg-hover);
+  color: var(--color-text-secondary);
+}
+.card-tag.source-local {
+  background: rgba(34, 197, 94, 0.12);
+  color: #34d399;
+}
+.card-tag.source-square {
+  background: rgba(59, 130, 246, 0.12);
+  color: #60a5fa;
+}
+.card-tag.source-dev {
+  background: rgba(245, 158, 11, 0.12);
+  color: #fbbf24;
+}
+.card-tag.capability {
+  background: var(--color-bg-hover);
+  color: var(--color-text-tertiary);
+  text-transform: none;
+  font-weight: var(--weight-medium);
+}
+.card-footer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-top: 12px;
+  border-top: var(--hairline) solid var(--color-border-subtle);
+  margin-top: auto;
+}
+.card-footer .author {
+  font-size: 11px;
+  color: var(--color-text-quaternary);
+  margin-right: auto;
+}
+.card-footer .author strong {
+  color: var(--color-text-tertiary);
+  font-weight: var(--weight-semibold);
+}
+
+/* ============================================================
+   Agent Square Cards
+   Aligned with .plugin-card; uses design tokens only.
+   ============================================================ */
+
+/* ── Agent Card ── */
+.agent-card {
+  background: var(--color-bg-panel);
+  border: var(--hairline) solid var(--color-border-default);
+  border-radius: var(--radius-xl);
+  padding: 20px;
+  cursor: pointer;
+  transition:
+    background-color var(--duration-normal) var(--ease-out),
+    border-color var(--duration-normal) var(--ease-out),
+    box-shadow var(--duration-normal) var(--ease-out);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  position: relative;
+}
+.agent-card:hover {
+  background: var(--color-bg-hover);
+}
+
+/* Icon variants（浅色语义底 + 语义色图标，替代原彩色渐变色块） */
+.agent-card-icon {
+  width: 44px;
+  height: 44px;
+  border-radius: var(--radius-md);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  font-size: 20px;
+}
+.agent-card-icon.local  { background: var(--color-accent-subtle); color: var(--color-accent); }
+.agent-card-icon.peer   { background: var(--color-info-subtle); color: var(--color-info); }
+.agent-card-icon.forum  { background: var(--color-success-subtle); color: var(--color-success); }
+.agent-card-icon.muted  { background: var(--color-bg-active); color: var(--color-text-tertiary); }
+
+/* Name + meta header */
+.agent-card-name {
+  font-size: var(--text-base);
+  font-weight: var(--weight-semibold);
+  color: var(--color-text-primary);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.agent-card-role {
+  font-size: var(--text-sm);
+  color: var(--color-text-secondary);
+  margin-top: 4px;
+  line-height: 1.5;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+/* Tag pills (mirror .card-tag) */
+.agent-card-tag {
+  font-size: 11px;
+  font-weight: var(--weight-medium);
+  padding: 2px 8px;
+  border-radius: var(--radius-full);
+  letter-spacing: 0.03em;
+  background: var(--color-bg-hover);
+  color: var(--color-text-tertiary);
+}
+.agent-card-tag.role     { background: var(--color-accent-subtle); color: var(--color-accent); }
+.agent-card-tag.domain   { background: rgba(20, 184, 166, 0.10); color: #0d9488; }
+.agent-card-tag.capability { background: var(--color-bg-hover); color: var(--color-text-tertiary); }
+.agent-card-tag.status-active  { background: var(--color-success-subtle); color: var(--color-success); }
+.agent-card-tag.status-busy    { background: var(--color-warning-subtle); color: var(--color-warning); }
+.agent-card-tag.status-offline { background: var(--color-bg-hover); color: var(--color-text-tertiary); }
+.agent-card-tag.status-error   { background: var(--color-error-subtle); color: var(--color-error); }
+
+/* Tag rail + footer (reuse layout) */
+.agent-card-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.agent-card-footer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-top: 12px;
+  border-top: var(--hairline) solid var(--color-border-subtle);
+  margin-top: auto;
+}
+.agent-card-footer .meta-text {
+  font-size: var(--text-xs);
+  color: var(--color-text-quaternary);
+  margin-right: auto;
+  font-weight: var(--weight-medium);
+}
+
+/* Compact list-style card for forum / topic items */
+.agent-card-row {
+  background: var(--color-bg-panel);
+  border: var(--hairline) solid var(--color-border-default);
+  border-radius: var(--radius-xl);
+  padding: 20px;
+  cursor: pointer;
+  transition:
+    background-color var(--duration-normal) var(--ease-out),
+    border-color var(--duration-normal) var(--ease-out),
+    box-shadow var(--duration-normal) var(--ease-out);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  position: relative;
+}
+.agent-card-row:hover {
+  background: var(--color-bg-hover);
+}
+.agent-card-row .row-title {
+  font-size: var(--text-lg);
+  font-weight: var(--weight-semibold);
+  color: var(--color-text-primary);
+  line-height: 1.35;
+}
+.agent-card-row .row-desc {
+  font-size: var(--text-sm);
+  color: var(--color-text-secondary);
+  line-height: 1.55;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.agent-card-row .row-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 12px;
+  border-top: var(--hairline) solid var(--color-border-subtle);
+}
+
+/* ── Tab Bar ── */
+.tab-btn {
+  padding: 10px 18px;
+  font-size: 13px;
+  font-weight: var(--weight-semibold);
+  color: var(--color-text-tertiary);
+  background: none;
+  border: none;
+  border-bottom: 2px solid transparent;
+  cursor: pointer;
+  transition:
+    color var(--duration-fast) var(--ease-out),
+    border-color var(--duration-fast) var(--ease-out);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--font-body);
+  /* 窄窗口时保持自身完整不换行，由同行的 flex 搜索条（flex:1）收缩让位 */
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.tab-btn:hover { color: var(--color-text-primary); }
+.tab-btn.active {
+  color: var(--color-accent);
+  border-bottom-color: var(--color-accent);
+}
+.tab-btn .tab-count {
+  font-size: 11px;
+  font-weight: var(--weight-semibold);
+  background: var(--color-bg-hover);
+  color: var(--color-text-tertiary);
+  padding: 1px 7px;
+  border-radius: var(--radius-full);
+}
+.tab-btn.active .tab-count {
+  background: var(--color-accent-subtle);
+  color: var(--color-accent);
+}
+
+/* ── Detail View ── */
+.back-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 16px 32px;
+  border-bottom: var(--hairline) solid var(--color-border-default);
+  flex-shrink: 0;
+}
+.back-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: var(--weight-medium);
+  color: var(--color-text-secondary);
+  background: none;
+  border: none;
+  cursor: pointer;
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  transition:
+    color var(--duration-fast) var(--ease-out),
+    background-color var(--duration-fast) var(--ease-out);
+  font-family: var(--font-body);
+}
+.back-btn:hover {
+  color: var(--color-text-primary);
+  background: var(--color-bg-hover);
+}
+.back-btn svg { width: 16px; height: 16px; transform: translateY(0.125em); } /* R5 图标光学对齐 */
+.back-bar .breadcrumb {
+  font-size: 12px;
+  color: var(--color-text-quaternary);
+}
+.detail-header {
+  padding: 28px 32px;
+  display: flex;
+  align-items: flex-start;
+  gap: 20px;
+  border-bottom: var(--hairline) solid var(--color-border-default);
+}
+.detail-icon {
+  width: 64px;
+  height: 64px;
+  border-radius: var(--radius-lg);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 28px;
+  flex-shrink: 0;
+  background: var(--color-accent-subtle);
+  color: var(--color-accent);
+}
+.detail-header-info { flex: 1; min-width: 0; }
+.detail-header-info h2 {
+  font-size: var(--text-2xl);
+  font-weight: var(--weight-semibold);
+  letter-spacing: -0.02em;
+  color: var(--color-text-primary);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.detail-header-info .desc {
+  font-size: 13px;
+  color: var(--color-text-secondary);
+  margin-top: 8px;
+  line-height: 1.6;
+  max-width: 600px;
+}
+.detail-badges {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+  flex-wrap: wrap;
+}
+.detail-actions {
+  display: flex;
+  flex-shrink: 0;
+  gap: 8px;
+  align-items: flex-start;
+}
+.detail-body {
+  padding: 24px 32px 40px;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+/* ── Section Panels ── */
+.section-panel {
+  background: var(--color-bg-panel);
+  border: var(--hairline) solid var(--color-border-default);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+}
+.section-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 18px;
+  border-bottom: var(--hairline) solid var(--color-border-subtle);
+}
+.section-header .section-icon {
+  width: 30px;
+  height: 30px;
+  border-radius: var(--radius-sm);
+  background: var(--color-accent-subtle);
+  color: var(--color-accent);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.section-header .section-icon svg { width: 15px; height: 15px; }
+.section-header h3 {
+  font-size: 13px;
+  font-weight: var(--weight-semibold);
+  color: var(--color-text-primary);
+}
+.section-header .section-sub {
+  font-size: 11px;
+  color: var(--color-text-quaternary);
+  margin-left: auto;
+}
+.section-body { padding: 16px 18px; }
+.section-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 20px;
+}
+
+/* ── Capabilities ── */
+.cap-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  /* 水平内边距与 .kv-row（11px 16px）对齐：cap-item 均在 cap-list 等带描边容器内，
+     无内边距会导致图标/文字紧贴容器描边、hover 高亮通栏贴边 */
+  padding: 12px 16px;
+  border-bottom: var(--hairline) solid var(--color-border-subtle);
+}
+.cap-item:last-child { border-bottom: none; }
+.cap-icon-sm {
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius-sm);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  font-size: 12px;
+}
+.cap-icon-sm.mcp {
+  background: rgba(59, 130, 246, 0.12);
+  color: #60a5fa;
+}
+.cap-icon-sm.skill {
+  background: var(--color-accent-subtle);
+  color: var(--color-accent);
+}
+.cap-icon-sm.tool {
+  background: rgba(245, 158, 11, 0.12);
+  color: #fbbf24;
+}
+.cap-icon-sm.resource {
+  background: rgba(34, 197, 94, 0.12);
+  color: #34d399;
+}
+.cap-icon-sm.connector {
+  background: rgba(20, 184, 166, 0.12);
+  color: #0d9488;
+}
+.cap-info { flex: 1; min-width: 0; }
+.cap-info .cap-name {
+  font-size: 13px;
+  font-weight: var(--weight-semibold);
+  color: var(--color-text-primary);
+}
+.cap-info .cap-desc {
+  font-size: 11px;
+  color: var(--color-text-tertiary);
+  margin-top: 2px;
+}
+.cap-info .cap-meta {
+  display: flex;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+/* ── MCP Server Card ── */
+.mcp-card {
+  background: var(--color-bg-settings-soft);
+  border: var(--hairline) solid var(--color-border-default);
+  border-radius: var(--radius-md);
+  padding: 14px;
+  margin-bottom: 10px;
+}
+.mcp-card:last-child { margin-bottom: 0; }
+.mcp-card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 10px;
+}
+.mcp-card-header .mcp-name {
+  font-size: 13px;
+  font-weight: var(--weight-semibold);
+  color: var(--color-text-primary);
+}
+.mcp-card-header .mcp-status {
+  font-size: 11px;
+  font-weight: var(--weight-semibold);
+  padding: 2px 8px;
+  border-radius: var(--radius-sm);
+}
+.mcp-card-header .mcp-status.running {
+  background: var(--color-success-subtle);
+  color: var(--color-success);
+}
+.mcp-card-header .mcp-status.stopped {
+  background: var(--color-bg-hover);
+  color: var(--color-text-tertiary);
+}
+.mcp-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr;
+  gap: 8px;
+}
+
+/* ── Permissions ── */
+.perm-group { margin-bottom: 12px; }
+.perm-group:last-child { margin-bottom: 0; }
+.perm-group .perm-label {
+  font-size: 11px;
+  font-weight: var(--weight-semibold);
+  color: var(--color-text-tertiary);
+  text-transform: uppercase;
+  margin-bottom: 6px;
+}
+.perm-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.perm-chip {
+  font-size: 11px;
+  font-weight: var(--weight-medium);
+  padding: 2px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--color-bg-hover);
+  color: var(--color-text-secondary);
+  border: var(--hairline) solid var(--color-border-subtle);
+}
+
+/* ── Config Form ── */
+.config-field { margin-bottom: 14px; }
+.config-field:last-child { margin-bottom: 0; }
+.config-field label {
+  display: block;
+  font-size: 12px;
+  font-weight: var(--weight-semibold);
+  color: var(--color-text-primary);
+  margin-bottom: 4px;
+}
+.config-field label .required {
+  color: var(--color-error);
+  margin-left: 2px;
+}
+.config-field .field-hint {
+  font-size: 11px;
+  color: var(--color-text-quaternary);
+  margin-bottom: 6px;
+}
+.config-field input[type="text"],
+.config-field input[type="number"],
+.config-field select {
+  width: 100%;
+  height: 34px;
+  padding: 0 12px;
+  background: var(--color-bg-input);
+  border: var(--hairline) solid var(--color-border-default);
+  border-radius: var(--radius-sm);
+  color: var(--color-text-primary);
+  font-size: 12px;
+  font-family: var(--font-body);
+  outline: none;
+  transition: border-color var(--duration-fast) var(--ease-out);
+}
+.config-field input:focus,
+.config-field select:focus {
+  border-color: var(--color-border-focus);
+  box-shadow: none;
+}
+.config-field .toggle-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 34px;
+  font-size: 12px;
+  color: var(--color-text-secondary);
+}
+.config-field .toggle {
+  width: 36px;
+  height: 20px;
+  border-radius: var(--radius-full);
+  background: var(--color-bg-active);
+  position: relative;
+  cursor: pointer;
+  transition: background-color var(--duration-fast) var(--ease-out);
+}
+.config-field .toggle.on { background: var(--color-accent); }
+.config-field .toggle::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: var(--radius-full);
+  background: var(--color-text-on-accent);
+  /* knob 位移短、面积小，是弹簧曲线最容易被读成「正反馈」的场景 */
+  transition: transform var(--duration-fast) var(--ease-spring-soft);
+}
+.config-field .toggle.on::after { transform: translateX(16px); }
+
+/* ── Animations ──（fadeIn/slideUp/pulse 统一复用本文件顶部定义，勿重复声明） */
+.animate-in {
+  animation: fadeIn var(--duration-normal) var(--ease-out) both;
+}
+.animate-stagger-1 { animation-delay: 50ms; }
+.animate-stagger-2 { animation-delay: 100ms; }
+.animate-stagger-3 { animation-delay: 150ms; }
+.animate-stagger-4 { animation-delay: 200ms; }
+.animate-stagger-5 { animation-delay: 250ms; }
+.animate-stagger-6 { animation-delay: 300ms; }
+
+/* ============================================================
+   Plugin Center（统一入库视图）— 对齐 plugin-center-unified-mockup 原型
+   ============================================================ */
+/* 横排卡片变体（插件 / MCP 卡：图标居左、操作居右） */
+.pc-row { flex-direction: row; align-items: center; }
+
+/* 标签筛选 */
+.chip {
+  height: 28px; padding: 0 13px;
+  display: inline-flex; align-items: center;
+  font-size: 12px; font-weight: var(--weight-medium);
+  border-radius: var(--radius-full); cursor: pointer;
+  border: var(--hairline) solid var(--color-border-default);
+  background: var(--color-bg-panel); color: var(--color-text-secondary);
+  font-family: var(--font-body);
+  transition:
+    background-color var(--duration-fast) var(--ease-out),
+    border-color var(--duration-fast) var(--ease-out),
+    color var(--duration-fast) var(--ease-out);
+  white-space: nowrap;
+}
+.chip:hover { color: var(--color-text-primary); }
+.chip.active {
+  background: var(--color-accent); color: var(--color-text-inverse);
+  border-color: var(--color-accent); font-weight: var(--weight-semibold);
+}
+.chip .c { font-size: 11px; opacity: 0.65; margin-left: 4px; }
+
+/* 启用状态徽章（非按钮） */
+.badge-success {
+  display: inline-flex; align-items: center; gap: 5px;
+  height: 26px; padding: 0 11px;
+  border-radius: var(--radius-full); font-size: 11px; font-weight: var(--weight-semibold);
+  background: var(--color-success-subtle); color: var(--color-success);
+  border: 1px solid var(--color-success-muted); white-space: nowrap; /* stylelint-disable-line declaration-property-value-disallowed-list -- 状态色 1px 描边（success 徽标语义） */
+}
+
+/* 状态点 */
+.status-dot {
+  display: inline-flex; align-items: center; gap: 5px;
+  font-size: 11px; font-weight: var(--weight-semibold);
+  padding: 1.5px 8px; border-radius: var(--radius-full); white-space: nowrap;
+}
+.status-dot::before { content: ''; width: 5px; height: 5px; border-radius: var(--radius-full); background: currentColor; }
+.status-dot.run { background: var(--color-success-subtle); color: var(--color-success); }
+.status-dot.stop { background: var(--color-bg-hover); color: var(--color-text-tertiary); }
+.status-dot.err { background: var(--color-error-subtle); color: var(--color-error); }
+
+/* 启停开关（独立通用版） */
+.switch {
+  width: 34px; height: 19px; border-radius: var(--radius-full); flex-shrink: 0;
+  background: var(--color-bg-active); position: relative;
+  cursor: pointer; transition: background-color var(--duration-fast) var(--ease-out);
+  border: var(--hairline) solid var(--color-border-default);
+  display: inline-block; vertical-align: middle; padding: 0;
+}
+.switch.on { background: var(--color-accent); border-color: var(--color-accent); }
+.switch::after {
+  content: ''; position: absolute; top: 2px; left: 2px;
+  width: 13px; height: 13px; border-radius: var(--radius-full);
+  background: var(--color-text-inverse);
+  transition: transform var(--duration-fast) var(--ease-spring-soft);
+}
+.switch.on::after { transform: translateX(15px); }
+.switch:disabled { opacity: 0.55; cursor: not-allowed; }
+
+/* 分组标题 */
+.group-title {
+  font-size: 13px; font-weight: var(--weight-semibold); color: var(--color-text-secondary);
+  margin: 20px 0 12px; display: flex; align-items: center; gap: 8px;
+}
+.group-title .g-cnt { font-size: 11px; color: var(--color-text-quaternary); font-weight: var(--weight-medium); }
+
+/* 分区清单容器（cap-item 复用既有样式） */
+.cap-list {
+  border: var(--hairline) solid var(--color-border-default);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+  background: var(--color-bg-panel);
+}
+.cap-list .cap-item { transition: background 120ms; }
+.cap-list .cap-item:hover { background: var(--color-bg-hover); }
+
+/* 键值对清单 */
+.kv-list {
+  border: var(--hairline) solid var(--color-border-default);
+  border-radius: var(--radius-lg);
+  background: var(--color-bg-panel); overflow: hidden;
+}
+.kv-row {
+  display: flex; align-items: center; gap: 14px;
+  padding: 11px 16px;
+  border-bottom: var(--hairline) solid var(--color-border-subtle);
+  font-size: 12.5px;
+}
+.kv-row:last-child { border-bottom: none; }
+.kv-row .k { width: 120px; flex-shrink: 0; color: var(--color-text-tertiary); font-weight: var(--weight-medium); }
+.kv-row .v {
+  flex: 1; min-width: 0; color: var(--color-text-primary);
+  font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+
+/* 详情描述条 */
+.pc-desc-box {
+  margin: 20px 32px 0;
+  padding: 14px 18px;
+  border-radius: var(--radius-md);
+  background: var(--color-bg-settings-soft);
+  font-size: 13px; color: var(--color-text-secondary); line-height: 1.65;
+}
+
+/* 空状态 */
+.empty-state {
+  padding: 70px 0 40px; text-align: center;
+  display: flex; flex-direction: column; align-items: center; gap: 12px;
+}
+.empty-state .es-ico {
+  width: 52px; height: 52px; border-radius: var(--radius-lg);
+  background: var(--color-bg-hover); color: var(--color-text-quaternary);
+  display: flex; align-items: center; justify-content: center;
+}
+.empty-state .es-title { font-size: 14px; font-weight: var(--weight-semibold); color: var(--color-text-secondary); }
+.empty-state .es-sub { font-size: 12px; color: var(--color-text-quaternary); }
+/* 紧凑变体：drawer / 侧栏面板 / 设置卡片等矮容器 */
+.empty-state.compact { padding: 32px 0 24px; gap: 8px; }
+.empty-state.compact .es-ico { width: 40px; height: 40px; border-radius: var(--radius-md); }
+.empty-state.compact .es-title { font-size: 13px; }

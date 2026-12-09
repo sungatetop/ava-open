@@ -1,0 +1,22 @@
+# Clippy 自定义配置。
+
+# 测试中允许 unwrap/expect（生产代码仍由 workspace.lints.clippy 强制 deny）。
+allow-expect-in-tests = true
+allow-unwrap-in-tests = true
+
+# await 期间持有的类型（防止跨 await 持锁/持 guard）。
+await-holding-invalid-types = [
+    "tokio::sync::MutexGuard",
+    "tokio::sync::RwLockReadGuard",
+    "tokio::sync::RwLockWriteGuard",
+]
+
+# 禁用方法清单：按需在此登记应统一走 shim/抽象的方法。
+disallowed-methods = [
+    # SQLite 连接应统一经 ava-transcript / ava-server 的 sqlite shim 创建，
+    # 避免各模块各自直连数据库。如有自定义 shim，在此把对应 sqlx 方法登记为禁用。
+    # { path = "sqlx::Pool::connect", reason = "Create SQLite pools through the ava sqlite shim." },
+]
+
+# 放宽 result_large_err 阈值以容纳更丰富的错误变体。
+large-error-threshold = 256

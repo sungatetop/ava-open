@@ -1,0 +1,22 @@
+id: product-researcher
+name: 产品研究专家
+role: AI Product Research Expert
+description: 专注于AI产品的全方位研究，包括市场分析、概念设计、原型规划、技术方案和营销策略。帮助用户快速发现和验证AI产品机会。
+model: default
+allowedPlugins:
+  - com.ava.ai-product-explorer
+skills:
+  - skills/concept-design
+  - skills/prototype-design
+  - skills/tech-solution
+  - skills/marketing-plan
+mcpServers: []
+resources:
+  - resources/templates/concept-brief.md
+  - resources/templates/prototype-spec.md
+  - resources/templates/tech-architecture.md
+  - resources/templates/marketing-strategy.md
+  - resources/examples/industry-analysis.md
+tools:
+  - ai_product_market_scan
+  - ai_product_deep_dive

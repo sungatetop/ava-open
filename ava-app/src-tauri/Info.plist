@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+  <dict>
+    <!-- 麦克风访问说明：语音听写（STT）采集麦克风音频用于本地/云端语音转文字。
+         经 tauri.macos.conf.json 的 bundle.macOS.infoPlistPaths 合并进打包 Info.plist。 -->
+    <key>NSMicrophoneUsageDescription</key>
+    <string>Ava 需要访问麦克风以进行语音听写与实时语音对话。</string>
+  </dict>
+</plist>

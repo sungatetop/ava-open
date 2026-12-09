@@ -1,0 +1,42 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "ai-product-explorer",
+  "version": "0.1.0",
+  "description": "Research high-quality AI product concepts, prototypes, technical solutions, and marketing strategies for specified industries and scenarios.",
+  "author": {
+    "name": "Ava Team"
+  },
+  "license": "MIT",
+  "keywords": [
+    "ai-product",
+    "market-research",
+    "product-design",
+    "innovation",
+    "startup"
+  ],
+  "id": "com.ava.ai-product-explorer",
+  "displayName": "AI Product Explorer",
+  "compatibility": {
+    "ava": ">=0.9.1",
+    "platforms": [
+      "windows",
+      "macos",
+      "linux"
+    ]
+  },
+  "skills": [
+    "./skills"
+  ],
+  "interface": {
+    "displayName": "AI Product Explorer",
+    "shortDescription": "Research high-quality AI product concepts, prototypes, technical solutions, and marketing strategies",
+    "category": "product",
+    "capabilities": [
+      "concept-design",
+      "prototype-design",
+      "tech-solution",
+      "marketing-plan"
+    ],
+    "defaultPrompt": "Explore AI product ideas, design prototypes, technical solutions, and marketing strategies"
+  }
+}

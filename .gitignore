@@ -1,0 +1,44 @@
+# Rust
+/target
+**/*.rs.bk
+
+# 边车构建产物（由 dev.ps1 / package.ps1 / CI 构建后拷贝，不入库）
+ava-app/src-tauri/resources/ava-server.exe
+ava-app/src-tauri/resources/ava-daemon.exe
+
+# IDE
+.idea/
+.vscode/
+*.iml
+
+# OS
+.DS_Store
+Thumbs.db
+
+# 本地配置
+.env
+.env.*
+
+# 本地测试数据目录
+.data/
+.testdata/
+# 原型验证用的 ava-server 实例数据目录（AVA_HOME 隔离，运行时产物不入库）
+prototypes/.ava-proto/
+# chat demo 会话日志（运行时产物，不入库）
+.chat-demo/
+
+# 会话计划文件（G3 计划文件机制，会话产物不入库）
+.ava/plans/
+.ava/skills/*/eval/**/fixture/target/
+
+# SQLite 数据库及 WAL/SHM 临时文件（运行时/测试生成，禁止入库）
+*.db
+*.db-wal
+*.db-shm
+.linttest/
+# TodoWrite 旧工作区兜底遗留的待办数据文件（运行时产物，不入库）
+.ava-todos.json
+
+# Python 编译缓存（运行时产物，不入库）
+__pycache__/
+*.pyc

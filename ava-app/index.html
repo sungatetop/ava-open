@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/png" href="/brand/ava-avatar.png" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Ava-Your Personal Assistant</title>
+    <script>
+      // 首绘前同步主题：与 useTheme.ts 读取规则保持一致（light/dark/system，缺省 light），
+      // 避免暗色用户冷启动闪白屏。
+      (function () {
+        try {
+          var pref = localStorage.getItem("theme");
+          var dark =
+            pref === "dark" ||
+            (pref === "system" &&
+              window.matchMedia("(prefers-color-scheme: dark)").matches);
+          document.documentElement.setAttribute(
+            "data-theme",
+            dark ? "dark" : "light",
+          );
+        } catch (e) {
+          /* localStorage 不可用时保持默认亮色 */
+        }
+      })();
+    </script>
+    <style>
+      /* ===== 静态首绘 Splash（不依赖 JS/React/设计令牌 CSS） =====
+         颜色镜像 design-tokens.css 的 --color-bg-app / --color-text-* 取值：
+         亮色 bg #ffffff / text #1a1a1a / tertiary #999999 / track #f0f0f0；
+         暗色 bg #0a0a0a / text #f5f5f5 / tertiary #666666 / track #222222。 */
+      html,
+      body {
+        height: 100%;
+      }
+      #root {
+        display: flex;
+        flex-direction: column;
+        height: 100%;
+      }
+      #static-splash {
+        display: flex;
+        flex: 1 1 auto;
+        min-height: 0;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 20px;
+        padding: 0 24px;
+        background: #ffffff;
+        color: #1a1a1a;
+        font-family: system-ui, -apple-system, "Segoe UI", "Microsoft YaHei",
+          sans-serif;
+        text-align: center;
+      }
+      #static-splash img {
+        width: 56px;
+        height: 56px;
+        border-radius: 14px;
+      }
+      .splash-name {
+        font-size: 18px;
+        font-weight: 600;
+        letter-spacing: -0.01em;
+      }
+      .splash-status {
+        font-size: 13px;
+        color: #999999;
+      }
+      .splash-track {
+        width: 160px;
+        height: 3px;
+        border-radius: 999px;
+        background: #f0f0f0;
+        overflow: hidden;
+      }
+      .splash-fill {
+        width: 50%;
+        height: 100%;
+        border-radius: 999px;
+        background: #1a1a1a;
+        animation: splash-slide 1.2s ease-in-out infinite;
+      }
+      html[data-theme="dark"] #static-splash {
+        background: #0a0a0a;
+        color: #f5f5f5;
+      }
+      html[data-theme="dark"] .splash-status {
+        color: #666666;
+      }
+      html[data-theme="dark"] .splash-track {
+        background: #222222;
+      }
+      html[data-theme="dark"] .splash-fill {
+        background: #f5f5f5;
+      }
+      @keyframes splash-slide {
+        0% {
+          transform: translateX(-100%);
+        }
+        100% {
+          transform: translateX(250%);
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .splash-fill {
+          animation: none;
+        }
+      }
+    </style>
+    <!-- 界面字体：HarmonyOS Sans SC（非阻塞加载，首绘使用系统字体回退） -->
+    <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin />
+    <link
+      rel="stylesheet"
+      href="https://cdn.jsdelivr.net/npm/harmonyos-sans-sc-webfont-splitted@1.1.0/dist/Regular.css"
+      media="print"
+      onload="this.media='all'"
+    />
+    <noscript>
+      <link
+        rel="stylesheet"
+        href="https://cdn.jsdelivr.net/npm/harmonyos-sans-sc-webfont-splitted@1.1.0/dist/Regular.css"
+      />
+    </noscript>
+  </head>
+
+  <body>
+    <div id="root">
+      <!-- 静态首绘：JS 加载/React 挂载前消除白屏；React StartupSplash 同视觉接管 -->
+      <div id="static-splash" role="progressbar" aria-label="Ava 启动中">
+        <img src="/brand/ava-avatar.png" alt="" />
+        <div class="splash-name">Ava</div>
+        <div class="splash-status">正在启动…</div>
+        <div class="splash-track">
+          <div class="splash-fill"></div>
+        </div>
+      </div>
+    </div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

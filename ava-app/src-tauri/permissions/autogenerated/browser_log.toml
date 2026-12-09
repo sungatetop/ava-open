@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-browser-log"
+description = "Enables the browser_log command without any pre-configured scope."
+commands.allow = ["browser_log"]
+
+[[permission]]
+identifier = "deny-browser-log"
+description = "Denies the browser_log command without any pre-configured scope."
+commands.deny = ["browser_log"]

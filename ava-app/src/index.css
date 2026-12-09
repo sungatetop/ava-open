@@ -1,0 +1,1147 @@
+@import url('./assets/style/design-tokens.css');
+@import "tailwindcss";
+
+/* 将 dark: 修饰符映射到 [data-theme="dark"] 属性，与 useTheme.ts 的主题切换机制对齐 */
+@custom-variant dark (&:where([data-theme=dark], [data-theme=dark] *));
+
+/* 启用 @tailwindcss/typography 插件以支持 prose / prose-slate / prose-invert 等类 */
+@plugin "@tailwindcss/typography";
+
+/* 触屏（无 hover 通道）变体：鼠标悬停不可用时，侧栏会话信息簇等 hover 依赖交互改常显 */
+@custom-variant touch (@media (hover: none));
+
+@theme {
+  /* 数值字号标尺（px 直觉命名，收敛 text-[Npx] 任意值，见 docs/design/uiux-fix-plan.md 阶段 2） */
+  --text-10: 10px;
+  --text-11: 11px;
+  --text-12: 12px;
+  --text-13: 13px;
+  --text-14: 14px;
+  --text-15: 15px;
+  --text-16: 16px;
+  --text-18: 18px;
+  --text-20: 20px;
+  --text-22: 22px;
+  --text-24: 24px;
+  --text-28: 28px;
+  --text-30: 30px;
+  --text-44: 44px;
+  --text-56: 56px;
+  --text-64: 64px;
+
+  /* 数值档行高显式配对 1.6（与 body 继承值一致，零回归）；多行正文优先使用数值档，
+     命名档（text-xs/sm/base…）保持 Tailwind 配对比率 */
+  --text-10--line-height: 1.6;
+  --text-11--line-height: 1.6;
+  --text-12--line-height: 1.6;
+  --text-13--line-height: 1.6;
+  --text-14--line-height: 1.6;
+  --text-15--line-height: 1.6;
+  --text-16--line-height: 1.6;
+  --text-18--line-height: 1.6;
+  --text-20--line-height: 1.6;
+  --text-22--line-height: 1.6;
+  --text-24--line-height: 1.6;
+  --text-28--line-height: 1.6;
+  --text-30--line-height: 1.6;
+  --text-44--line-height: 1.6;
+  --text-56--line-height: 1.6;
+  --text-64--line-height: 1.6;
+
+  /* 语义间距标尺（4px 网格）：把容器内边距从 166 个取值收敛到 5 个语义档，
+     命名键会生成全部方向的工具类（p-panel / gap-inline / mt-card …） */
+  --spacing-tight: 4px;
+  --spacing-inline: 8px;
+  --spacing-row: 12px;
+  --spacing-card: 16px;
+  --spacing-panel: 20px;
+
+  /* 圆角梯度接入：与 design-tokens.css :root 同值同源，使 rounded-* 工具类与
+     CSS 语义类（.field / .chip / elevation 族）共用一套刻度（评审 §7.1.2 / R-1）。
+     未接入前 rounded-md 回落 Tailwind 默认 6px，与 --radius-md 12px 同名不同值。 */
+  --radius-xs: 4px;
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-xl: 20px;
+  --radius-2xl: 28px;
+  --radius-full: 999px;
+
+  --color-primary: var(--color-accent);
+  --color-primary-dark: var(--color-accent-hover);
+  --color-success: #22c55e;
+  --color-success-subtle: rgba(34, 197, 94, 0.12);
+
+  --glass-bg: var(--color-bg-panel);
+  --glass-border: var(--hairline) solid var(--color-border-default);
+
+  --shadow-glow: none;
+
+  --font-main: var(--font-body);
+  --font-display: var(--font-display);
+  --font-mono: var(--font-mono);
+
+  /* 过渡时长全局统一 --duration-fast(120ms)：未显式指定 duration 的 transition-*
+     工具类（默认 150ms）全部接入动效 token，见 uiux 方案 P5 hover 规范 */
+  --default-transition-duration: var(--duration-fast);
+
+  /* 字重工具类接入 --weight-* token：暗色主题字重全档降 40 的补偿由此生效（UI 规范 R3） */
+  --font-weight-normal: var(--weight-regular);
+  --font-weight-medium: var(--weight-medium);
+  --font-weight-semibold: var(--weight-semibold);
+  --font-weight-bold: var(--weight-bold);
+
+  --bg-gradient-1: #1a1a1a;
+  --bg-gradient-2: #262626;
+  --bg-gradient-3: #333333;
+
+  @keyframes pulse-ring {
+    0% { transform: scale(0.95); opacity: 1; }
+    50% { transform: scale(1.05); opacity: 0.8; }
+    100% { transform: scale(0.95); opacity: 1; }
+  }
+  @keyframes blob {
+    0% { transform: translate(0, 0) scale(1); }
+    33% { transform: translate(30px, -50px) scale(1.1); }
+    66% { transform: translate(-20px, 20px) scale(0.9); }
+    100% { transform: translate(0, 0) scale(1); }
+  }
+  @keyframes wave {
+    from { height: 4px; }
+    to { height: 16px; }
+  }
+}
+
+/* ===== P0 hairline：全局边框宽度工具类接入 var(--hairline)（0.5px alpha 描边体系） =====
+   覆盖 Tailwind 内置边框宽度工具类，全部中性描边统一 0.5px hairline；
+   需要状态色 1px 实线处用 border-[1px] 任意值显式声明。 */
+@utility border { border-width: var(--hairline); }
+@utility border-x { border-inline-width: var(--hairline); }
+@utility border-y { border-block-width: var(--hairline); }
+@utility border-t { border-top-width: var(--hairline); }
+@utility border-r { border-right-width: var(--hairline); }
+@utility border-b { border-bottom-width: var(--hairline); }
+@utility border-l { border-left-width: var(--hairline); }
+@utility divide-x {
+  & > :not(:last-child) {
+    border-left-width: 0;
+    border-right-width: var(--hairline);
+  }
+}
+@utility divide-y {
+  & > :not(:last-child) {
+    border-top-width: 0;
+    border-bottom-width: var(--hairline);
+  }
+}
+
+/* ===== 表面原语：圆角 + 描边 + 背景 + 内边距一次成型 =====
+   替代逐处自拼的「rounded-* + border + bg + p-*」组合（此前散落 400+ 处）。
+   两族：surface-* 用 bg-settings-card（页面上的白色卡片）；
+        surface-inset-* 用 bg-settings-soft（内嵌的浅灰区块）。
+   尺寸三档对齐圆角分档：panel=xl20+p20 / card=lg16+p16 / row=md12+p12。
+   放在 components 层（与 .btn/.chip 同层）：utilities 层恒胜，任何工具类
+   （px-6 覆盖内边距、rounded-* 覆盖圆角）都能确定性覆盖，与类名书写顺序无关。 */
+@layer components {
+  .surface-panel {
+    border-radius: var(--radius-xl);
+    border: var(--hairline) solid var(--surface-border, var(--color-border-subtle));
+    background-color: var(--color-bg-settings-card);
+    padding: var(--spacing-panel);
+  }
+  .surface-card {
+    border-radius: var(--radius-lg);
+    border: var(--hairline) solid var(--surface-border, var(--color-border-subtle));
+    background-color: var(--color-bg-settings-card);
+    padding: var(--spacing-card);
+  }
+  .surface-row {
+    border-radius: var(--radius-md);
+    border: var(--hairline) solid var(--surface-border, var(--color-border-subtle));
+    background-color: var(--color-bg-settings-card);
+    padding: var(--spacing-row);
+  }
+  .surface-inset-panel {
+    border-radius: var(--radius-xl);
+    border: var(--hairline) solid var(--surface-border, var(--color-border-subtle));
+    background-color: var(--color-bg-settings-soft);
+    padding: var(--spacing-panel);
+  }
+  .surface-inset-card {
+    border-radius: var(--radius-lg);
+    border: var(--hairline) solid var(--surface-border, var(--color-border-subtle));
+    background-color: var(--color-bg-settings-soft);
+    padding: var(--spacing-card);
+  }
+  .surface-inset-row {
+    border-radius: var(--radius-md);
+    border: var(--hairline) solid var(--surface-border, var(--color-border-subtle));
+    background-color: var(--color-bg-settings-soft);
+    padding: var(--spacing-row);
+  }
+
+  /* 描边色修饰类：只写 --surface-border 变量，由上面的表面原语读取（缺省 subtle）。 */
+  .surface-border-default { --surface-border: var(--color-border-default); }
+}
+
+/* ===== 字段原语：圆角 + 0.5px 描边 + 输入底色一次成型 =====
+   覆盖 <input>/<textarea>/<select> 及少量可编辑容器（此前 100 处自拼）。
+   只固定「外观三件套」，内边距与字号仍由调用点按密度决定（px-3 / px-2.5 / py-1.5 …）。
+   描边用 border-default（10%）而非 surface 的 subtle（4%）：字段需要更明确的可点击边界。 */
+@layer components {
+  .field {
+    border-radius: var(--radius-md);
+    border: var(--hairline) solid var(--color-border-default);
+    background-color: var(--color-bg-input);
+  }
+  .field-sm {
+    border-radius: var(--radius-sm);
+    border: var(--hairline) solid var(--color-border-default);
+    background-color: var(--color-bg-input);
+  }
+  .field-xs {
+    border-radius: var(--radius-xs);
+    border: var(--hairline) solid var(--color-border-default);
+    background-color: var(--color-bg-input);
+  }
+
+  /* 字段焦点态：只换描边色，不叠 box-shadow 焦点环（输入控件一律「描边表态」）。
+     调用点无需再写 focus:shadow-*；状态色描边仍走 1px 实线例外。 */
+  .field:focus,
+  .field:focus-visible,
+  .field-sm:focus,
+  .field-sm:focus-visible,
+  .field-xs:focus,
+  .field-xs:focus-visible {
+    outline: none;
+    box-shadow: none;
+    border-color: var(--color-border-focus);
+  }
+}
+
+/* ===== 虚线占位原语：可点击的「添加 / 拖入 / 空态」区块（此前 18 处自拼） =====
+   与 field 的区别只在描边样式（dashed）且不带底色，用来表达「此处尚无内容」。
+   内边距与文字排布仍由调用点决定（py-1.5 的窄按钮式 / p-5 的大空态）。 */
+@layer components {
+  .dropzone {
+    border-radius: var(--radius-md);
+    border: var(--hairline) dashed var(--color-border-default);
+    background-color: transparent;
+  }
+}
+
+@layer base {
+  :root {
+    --color-particle-primary: color-mix(in srgb, var(--color-accent-hover) 35%, transparent);
+    --color-particle-light: color-mix(in srgb, var(--color-accent) 25%, transparent);
+    --color-particle-line: color-mix(in srgb, var(--color-accent-hover) 10%, transparent);
+    --terminal-bg: #ffffff;
+    --terminal-tab-bg: #f3f4f6;
+    --terminal-border: rgba(15, 23, 42, 0.08);
+    --terminal-text: #111827;
+    --terminal-text-muted: #6b7280;
+    --terminal-accent: #d8a500;
+    --terminal-bg-hover: rgba(15, 23, 42, 0.07);
+
+    --git-diff-file-text: #475569;
+    --git-diff-file-bg: #e2e8f0;
+    --git-diff-hunk-text: #0369a1;
+    --git-diff-hunk-bg: #e0f2fe;
+    --git-diff-add-text: #059669;
+    --git-diff-add-bg: #d1fae5;
+    --git-diff-remove-text: #dc2626;
+    --git-diff-remove-bg: #fee2e2;
+    --git-diff-meta-text: #475569;
+    --git-diff-meta-bg: #e2e8f0;
+
+    --bg-gradient-1: var(--color-bg-app);
+    --bg-gradient-2: var(--color-bg-app);
+    --bg-gradient-3: var(--color-bg-app);
+  }
+
+  [data-theme="dark"] {
+    --color-particle-primary: color-mix(in srgb, var(--color-accent) 60%, transparent);
+    --color-particle-light: rgba(229, 229, 229, 0.4);
+    --color-particle-line: var(--color-accent-muted);
+
+    --terminal-bg: #0b1220;
+    --terminal-tab-bg: #0f172a;
+    --terminal-border: rgba(148, 163, 184, 0.16);
+    --terminal-text: #e2e8f0;
+    --terminal-text-muted: #94a3b8;
+    --terminal-accent: #facc15;
+    --terminal-bg-hover: rgba(148, 163, 184, 0.12);
+
+    --git-diff-file-text: #cbd5e1;
+    --git-diff-file-bg: rgba(148, 163, 184, 0.12);
+    --git-diff-hunk-text: #bae6fd;
+    --git-diff-hunk-bg: rgba(14, 165, 233, 0.16);
+    --git-diff-add-text: #a7f3d0;
+    --git-diff-add-bg: rgba(16, 185, 129, 0.14);
+    --git-diff-remove-text: #fecdd3;
+    --git-diff-remove-bg: rgba(244, 63, 94, 0.14);
+    --git-diff-meta-text: #e2e8f0;
+    --git-diff-meta-bg: rgba(148, 163, 184, 0.16);
+
+    --bg-gradient-1: var(--color-bg-app);
+    --bg-gradient-2: var(--color-bg-app);
+    --bg-gradient-3: var(--color-bg-app);
+  }
+
+  body {
+    margin: 0;
+    padding: 0;
+    font-family: var(--font-main);
+    font-size: 14px;
+    font-weight: var(--weight-regular); /* 暗色全档降 40 补偿（见 --weight-* token，R3） */
+    line-height: 1.6;
+    background-color: var(--color-bg-app);
+    color: var(--color-text-primary);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    overflow: hidden;
+  }
+
+  /* 滚动条（评审 §7.2.3）：三档 = 内容区 8px / 紧凑 6px(.custom-scrollbar) / 隐藏(.scrollbar-hide)。
+     尺寸与配色全部走 --scrollbar-* token；不再用 --color-border-strong 做 hover（它同时承担边框语义，
+     暗色下仅 16% 白几乎看不见）。 */
+  ::-webkit-scrollbar {
+    width: var(--scrollbar-size);
+    height: var(--scrollbar-size);
+  }
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: var(--scrollbar-thumb);
+    border-radius: var(--scrollbar-thumb-radius);
+    background-clip: padding-box;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background: var(--scrollbar-thumb-hover);
+  }
+  /* 浮层内滚动条「hover 显现」：WebKit 伪元素不支持 opacity 过渡，只能换色实现
+     （透明 → token 色），这是规格允许的唯一实现方式。 */
+  .scrollbar-on-hover::-webkit-scrollbar-thumb {
+    background: transparent;
+  }
+  .scrollbar-on-hover:hover::-webkit-scrollbar-thumb,
+  .scrollbar-on-hover:focus-within::-webkit-scrollbar-thumb {
+    background: var(--scrollbar-thumb);
+  }
+  /* 跨平台配色：仅在 Gecko 下写 scrollbar-color —— Chromium 121+ 一旦同时设置
+     scrollbar-width/color 就会忽略 ::-webkit-scrollbar 全套样式，故不能无条件声明。 */
+  @supports (-moz-appearance: none) {
+    * {
+      scrollbar-width: thin;
+      scrollbar-color: var(--scrollbar-thumb) transparent;
+    }
+  }
+
+  input::-webkit-calendar-picker-indicator {
+    display: none !important;
+    -webkit-appearance: none;
+  }
+
+  select {
+    appearance: none;
+    -webkit-appearance: none;
+    -moz-appearance: none;
+  }
+
+  /* ── 键盘焦点环（P5 可达性）：仅 :focus-visible（键盘导航）触发，鼠标点击不显示。
+     组件级自定义 ring（focus-visible:ring-2 …）按优先级覆盖此默认。 */
+  :focus-visible {
+    outline: 2px solid color-mix(in srgb, var(--color-accent) 40%, transparent);
+    outline-offset: 2px;
+  }
+}
+
+@layer components {
+  .glass-panel {
+    background: var(--panel-bg);
+    border: var(--hairline) solid var(--color-border-default);
+    box-shadow: none;
+  }
+
+  .glass-sidebar {
+    background: var(--sidebar-bg);
+    border-right: var(--hairline) solid var(--color-border-default);
+    box-shadow: none;
+  }
+
+  /* 主题切换：只过渡配色类属性（不动 opacity/transform），200ms 对称曲线；
+     原先 300ms ease 连 box-shadow 一起过渡，切换时整页阴影同时变，观感发闷。 */
+  .theme-transition {
+    transition:
+      background-color var(--duration-normal) var(--ease-in-out),
+      border-color var(--duration-normal) var(--ease-in-out),
+      color var(--duration-normal) var(--ease-in-out);
+  }
+
+  .msg-bubble {
+    @apply px-2 py-2;
+    max-width: 100%;
+    background: transparent;
+    border-radius: 0;
+    box-shadow: none;
+    transition: background-color var(--duration-fast) var(--ease-out);
+  }
+
+  /* ── 总管家对话（去头像版）：管家消息为无气泡正文，用户消息为右侧胶囊 ──
+     发言方靠「对齐方式 + 底色」区分，不再占头像列；管家正文按阅读列宽铺开。 */
+  .butler-msg { margin-bottom: 16px; }
+
+  /* 同一发言人的连续消息收紧间距（容器按相邻条目判定，避免刷屏时全是空隙） */
+  .butler-msg--tight { margin-bottom: 8px; }
+
+  .butler-msg--self { display: flex; justify-content: flex-end; }
+
+  .butler-self-bubble {
+    max-width: 86%;
+    padding: 8px 12px;
+    border-radius: 12px 12px 4px;
+    background: var(--butler-bubble-self-bg);
+    color: var(--butler-bubble-self-text);
+    font-size: 13px;
+    line-height: 1.65;
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+  }
+
+  /* 管家正文气泡：浅灰底（与白底对话区对调），无尖角；用户侧仍为右侧绿胶囊 */
+  .butler-msg-bubble {
+    max-width: min(100%, 600px);
+    padding: 8px 12px;
+    border-radius: 10px;
+    background: var(--butler-chat-bg);
+    color: var(--butler-bubble-other-text);
+    box-shadow: var(--butler-bubble-shadow);
+    overflow-wrap: anywhere;
+  }
+
+  /* 管家正文：气泡内不再设背景 */
+  .butler-prose {
+    max-width: 100%;
+    color: inherit;
+    overflow-wrap: anywhere;
+  }
+
+  .butler-prose.markdown-prose {
+    font-size: 13.5px;
+    line-height: 1.72;
+  }
+
+  /* 无头像后首尾段落不再需要为气泡内边距让位 */
+  .butler-prose.markdown-prose > :first-child { margin-top: 0; }
+  .butler-prose.markdown-prose > :last-child { margin-bottom: 0; }
+
+  /* 代码块：高度封顶 + 内部滚动，窄面板下不撑破列宽 */
+  .butler-prose pre {
+    max-height: 320px;
+    overflow: auto;
+    padding: 0.75em 0.9em;
+  }
+
+  .butler-prose table { font-size: 0.95em; }
+  /* 窄面板（320px）下宽表不撑破列宽：表格自身横向滚动 */
+  .butler-prose table {
+    display: block;
+    max-width: 100%;
+    overflow-x: auto;
+  }
+  .butler-prose img,
+  .butler-msg img,
+  .butler-msg video { max-width: 100%; height: auto; }
+
+  /* 长消息折叠：正文高度封顶 + 底部渐隐 + 展开全文 */
+  .butler-fold { position: relative; }
+  .butler-fold.is-collapsed .butler-fold-body { max-height: 232px; overflow: hidden; }
+
+  .butler-fold.is-collapsed::after {
+    content: "";
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 176px;
+    height: 56px;
+    pointer-events: none;
+    background: linear-gradient(to bottom, transparent, var(--butler-chat-bg));
+  }
+
+  .butler-fold-toggle {
+    appearance: none;
+    border: 0;
+    background: transparent;
+    padding: 6px 0 0;
+    font-size: 12px;
+    color: var(--color-accent);
+    cursor: pointer;
+  }
+
+  .butler-fold-toggle:hover { text-decoration: underline; }
+
+  /* 居中日期/时间分隔（微信式灰字胶囊） */
+  .butler-chat-divider {
+    margin: 10px auto 4px;
+    width: fit-content;
+    padding: 1px 7px;
+    border-radius: 4px;
+    background: var(--color-accent-subtle);
+    color: var(--butler-divider-text);
+    font-size: 11px;
+    line-height: 1.6;
+    user-select: none;
+  }
+
+  .markdown-prose {
+    color: var(--color-text-primary);
+    font-family: var(--chat-font-family);
+    font-size: var(--chat-font-size);
+    font-weight: var(--weight-regular);
+    line-height: 1.7;
+    letter-spacing: 0;
+    text-rendering: optimizeLegibility;
+    overflow-wrap: break-word;
+  }
+
+  /* R8 断行优化：正文 pretty 避免孤行，标题 balance 均衡断行 */
+  .markdown-prose p,
+  .markdown-prose li,
+  .markdown-prose blockquote { text-wrap: pretty; }
+  .markdown-prose h1,
+  .markdown-prose h2,
+  .markdown-prose h3 { text-wrap: balance; }
+
+  /* ── R4 流式渐显：流式回答的新增块 blur(6px) 120ms 渐显
+     （字符级 30ms 错开在 markdown 流式管线下以块级到达节奏近似） ── */
+  @keyframes blurIn {
+    from { opacity: 0; filter: blur(6px); }
+    to   { opacity: 1; filter: blur(0); }
+  }
+  .markdown-prose.streaming-prose > * {
+    animation: blurIn var(--duration-fast) var(--ease-out) both;
+  }
+
+  /* ── R5 行内图标光学对齐：与文字混排时下移 0.125em ── */
+  .inline-icon {
+    transform: translateY(0.125em);
+  }
+
+  .markdown-prose h1,
+  .markdown-prose h2,
+  .markdown-prose h3,
+  .markdown-prose h4,
+  .markdown-prose h5,
+  .markdown-prose h6 {
+    color: var(--color-text-primary);
+    line-height: 1.35;
+    margin-top: 1.4em;
+    margin-bottom: 0.6em;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+  }
+
+  .markdown-prose h1 {
+    font-size: 1.55em;
+    font-weight: 600;
+    border-bottom: var(--hairline) solid var(--color-border-subtle);
+    padding-bottom: 0.35em;
+    margin-top: 0;
+  }
+  .markdown-prose h2 {
+    font-size: 1.28em;
+    font-weight: 600;
+    border-bottom: var(--hairline) solid var(--color-border-subtle);
+    padding-bottom: 0.28em;
+  }
+  .markdown-prose h3 { font-size: 1.12em; font-weight: 600; }
+  .markdown-prose h4 { font-size: 1em; font-weight: 600; }
+
+  .markdown-prose p,
+  .markdown-prose ul,
+  .markdown-prose ol,
+  .markdown-prose blockquote,
+  .markdown-prose table,
+  .markdown-prose pre {
+    margin-top: 0.6em;
+    margin-bottom: 0.6em;
+  }
+  .markdown-prose p { margin-top: 0.4em; margin-bottom: 0.6em; }
+
+  .markdown-prose strong { font-weight: 600; color: var(--color-text-primary); }
+  .markdown-prose em { font-style: italic; color: inherit; }
+
+  /* ===== 思考过程（thinking）排版：markdown 语义 + 原始软换行 =====
+     模型 thinking 里常见 `**小标题:**` + 「- 键: 值」逐行列表，属非规范 Markdown
+     （单换行分隔的伪列表）。按 markdown 渲染可消掉裸露的 `**`，同时保留 pre-wrap
+     让软换行不粘连；整体降一档字号/颜色，与正文回复区分主次。
+     思考内容统一灰色弱化：粗体/伪标题/行内代码/链接一律继承灰色与常规字重，
+     不出现主色加粗或行内代码底色块（双类选择器压过 .markdown-prose 同名规则，
+     与声明顺序无关）。 */
+  .thinking-prose {
+    font-size: var(--text-12);
+    line-height: 1.6;
+    color: var(--color-text-tertiary);
+  }
+  .thinking-prose p,
+  .thinking-prose li {
+    white-space: pre-wrap;
+  }
+  .markdown-prose.thinking-prose strong {
+    font-weight: inherit;
+    color: inherit;
+  }
+  .markdown-prose.thinking-prose h1,
+  .markdown-prose.thinking-prose h2,
+  .markdown-prose.thinking-prose h3,
+  .markdown-prose.thinking-prose h4,
+  .markdown-prose.thinking-prose h5,
+  .markdown-prose.thinking-prose h6 {
+    color: inherit;
+    font-weight: inherit;
+    font-size: inherit;
+    letter-spacing: inherit;
+    border-bottom: none;
+    padding-bottom: 0;
+    margin-top: 0.6em;
+    margin-bottom: 0.4em;
+  }
+  .markdown-prose.thinking-prose :not(pre) > code {
+    background-color: transparent;
+    border: none;
+    border-radius: 0;
+    padding: 0;
+    color: inherit;
+    font-weight: inherit;
+  }
+  .markdown-prose.thinking-prose a {
+    color: inherit;
+    border-bottom-color: var(--color-border-subtle);
+  }
+  .thinking-prose > :first-child { margin-top: 0; }
+  .thinking-prose > :last-child { margin-bottom: 0; }
+
+  .markdown-prose ul { list-style-type: disc; padding-left: 1.5em; margin-left: 0; }
+  .markdown-prose ol { list-style-type: decimal; padding-left: 1.5em; margin-left: 0; }
+
+  .markdown-prose a {
+    color: var(--color-text-primary);
+    text-decoration: none;
+    border-bottom: var(--hairline) solid var(--color-border-default);
+    transition: border-color 0.15s ease, color 0.15s ease;
+  }
+  .markdown-prose a:hover {
+    color: var(--color-accent);
+    border-bottom-color: var(--color-accent);
+  }
+
+  .markdown-prose code {
+    font-family: var(--font-mono);
+    font-size: 0.88em;
+    line-height: 1.55;
+  }
+  .markdown-prose :not(pre) > code {
+    background-color: var(--color-bg-input);
+    border: var(--hairline) solid var(--color-border-subtle);
+    border-radius: var(--radius-xs);
+    padding: 0.1em 0.35em;
+    color: var(--color-text-primary);
+    font-weight: 500;
+    white-space: break-spaces;
+  }
+  .markdown-prose code::before,
+  .markdown-prose code::after,
+  .markdown-prose :not(pre) > code::before,
+  .markdown-prose :not(pre) > code::after {
+    content: none !important;
+  }
+
+  .markdown-prose pre {
+    border: var(--hairline) solid var(--color-border-subtle);
+    background-color: var(--color-bg-input);
+    border-radius: var(--radius-sm);
+    overflow: auto;
+    margin-top: 0.7em;
+    margin-bottom: 0.7em;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    opacity: 1 !important;
+    background-image: none !important;
+    box-shadow: none !important;
+    padding: 0.8em 1em;
+  }
+
+  .markdown-prose table {
+    /* 阅读宽度兜底（P5）：宽表格横向滚动，不撑破 --content-max-width 内容列 */
+    display: block;
+    width: 100%;
+    max-width: 100%;
+    overflow-x: auto;
+    border-collapse: collapse;
+    font-size: 0.92em;
+    border: var(--hairline) solid var(--color-border-subtle);
+    border-radius: 0.35rem;
+  }
+  .markdown-prose thead { background-color: var(--color-bg-hover); }
+  .markdown-prose th,
+  .markdown-prose td {
+    padding: 0.5em 0.75em;
+    border-bottom: var(--hairline) solid var(--color-border-subtle);
+    border-right: var(--hairline) solid var(--color-border-subtle);
+    text-align: left;
+    vertical-align: top;
+  }
+  .markdown-prose th:last-child,
+  .markdown-prose td:last-child { border-right: none; }
+  .markdown-prose tbody tr:last-child td { border-bottom: none; }
+  /* border-collapse 下 overflow:hidden 不生效，用单元格圆角裁齐表头底色与外框圆角 */
+  .markdown-prose thead th:first-child { border-top-left-radius: 0.35rem; }
+  .markdown-prose thead th:last-child { border-top-right-radius: 0.35rem; }
+  .markdown-prose tbody tr:last-child td:first-child { border-bottom-left-radius: 0.35rem; }
+  .markdown-prose tbody tr:last-child td:last-child { border-bottom-right-radius: 0.35rem; }
+  .markdown-prose th {
+    font-size: 0.86em;
+    font-weight: 600;
+    color: var(--color-text-secondary);
+    letter-spacing: 0.01em;
+  }
+
+  .markdown-prose blockquote {
+    border-left: 2px solid var(--color-border-default);
+    background-color: transparent;
+    border-radius: 0 var(--radius-xs) var(--radius-xs) 0;
+    padding: 0.1em 0 0.1em 1em;
+    margin-left: 0.1em;
+    color: var(--color-text-secondary);
+    font-style: normal;
+  }
+
+  /* ===== Canvas 预览：紧凑阅读排版（第二轮校准，对齐 IDE 预览尺度） ===== */
+  .markdown-prose--canvas {
+    font-size: var(--canvas-md-font-size);
+    line-height: var(--canvas-md-line-height);
+  }
+  .markdown-prose--canvas p {
+    margin-top: 0.4em;
+    margin-bottom: var(--canvas-md-para-gap);
+  }
+  .markdown-prose--canvas h1 { font-size: 1.45em; }
+  .markdown-prose--canvas h2 { font-size: 1.2em; }
+  .markdown-prose--canvas h3 { font-size: 1.06em; }
+  .markdown-prose--canvas h1,
+  .markdown-prose--canvas h2,
+  .markdown-prose--canvas h3,
+  .markdown-prose--canvas h4 {
+    margin-top: 1.4em;
+    margin-bottom: 0.55em;
+  }
+  .markdown-prose--canvas li {
+    margin-top: 0.1em;
+    margin-bottom: 0.1em;
+  }
+  .markdown-prose--canvas :not(pre) > code {
+    font-size: 0.86em;
+    padding: 0.05em 0.3em;
+    background-color: var(--color-bg-hover);
+  }
+  .markdown-prose--canvas pre {
+    font-size: 12.5px;
+    line-height: 1.55;
+  }
+  .markdown-prose--canvas table { font-size: 0.92em; }
+  .markdown-prose--canvas ul,
+  .markdown-prose--canvas ol {
+    margin-top: 0.35em;
+    margin-bottom: 0.35em;
+  }
+
+/* ===== OmiBox 对话输入区 ===== */
+.omnibox {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  background: var(--color-bg-panel);
+  border: 2px solid transparent;
+  border-radius: var(--radius-omnibox);
+  box-shadow: var(--shadow-md);
+  transition:
+    border-color var(--duration-slow) var(--ease-out),
+    box-shadow var(--duration-slow) var(--ease-out),
+    background-color var(--duration-slow) var(--ease-out);
+  background-clip: padding-box;
+}
+.omnibox::before {
+  content: '';
+  position: absolute;
+  inset: -2px;
+  border-radius: calc(var(--radius-omnibox) + 2px);
+  padding: 2px;
+  background: var(--omnibox-ring-gradient);
+  -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  /* 闲置时暂停：opacity:0 只是隐身，动画仍逐帧跑 hue-rotate + mask 合成。
+     composer 绝大多数时间不被 hover，等于常驻一个空转的合成层。 */
+  animation: ringRotate var(--omnibox-ring-spin-duration) linear infinite;
+  animation-play-state: paused;
+  opacity: 0;
+  /* 描边点亮用 --ease-out：比线性更「跟手」；
+     转速由 animation 承担，与淡入互不干扰 */
+  transition: opacity var(--duration-normal) var(--ease-out);
+  pointer-events: none;
+  z-index: -1;
+}
+.omnibox:focus-within::before,
+.omnibox:hover::before,
+.omnibox-drag::before { opacity: 1; }
+/* 仅在可见状态下启动旋转（与上面的 opacity 点亮同源），避免隐身空转 */
+.omnibox:focus-within::before,
+.omnibox:hover::before,
+.omnibox-drag::before {
+  animation-play-state: running;
+}
+.omnibox:focus-within {
+  box-shadow: var(--shadow-glow), var(--shadow-lg);
+  border-color: transparent;
+}
+/* 拖入文件悬停高亮：复用彩色描边 + 轻微底色提示可放置 */
+.omnibox-drag {
+  background: var(--omnibox-ring-drag-bg);
+  box-shadow: var(--shadow-glow), var(--shadow-lg);
+}
+/* 无彩色描边变体（群聊 / 团队等次级对话输入）：保留 omnibox 形态（大圆角/面板底/阴影），
+   去掉旋转描边，聚焦为纯浅蓝色细边框（info-light，随主题切换，无光晕）。 */
+.omnibox-plain::before {
+  content: none;
+}
+.omnibox-plain:focus-within {
+  box-shadow: var(--shadow-md);
+  border-color: var(--color-info-light);
+}
+@keyframes ringRotate {
+  0% { filter: hue-rotate(0deg); }
+  100% { filter: hue-rotate(360deg); }
+}
+
+.input-main-row {
+  display: flex;
+  align-items: flex-end;
+  padding: 12px 12px 8px;
+}
+.input-textarea {
+  flex: 1;
+  min-height: var(--input-min-height);
+  max-height: var(--input-max-height);
+  overflow-y: auto;
+  resize: none;
+  background: transparent;
+  border: none;
+  outline: none;
+  padding: 4px;
+  font-size: 14px;
+  line-height: 1.55;
+  color: var(--color-text-primary);
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+}
+.input-textarea::placeholder { color: var(--color-text-tertiary); }
+
+/* contentEditable mention 编辑器：占位符 + pill 样式 */
+.mention-editor:empty::before {
+  content: attr(data-placeholder);
+  color: var(--color-text-tertiary);
+  pointer-events: none;
+}
+.mention-editor .mention-pill,
+.mention-editor .skill-pill,
+.mention-editor .plugin-pill,
+.mention-editor .command-pill,
+.mention-editor .file-pill,
+.mention-editor .browser-pill {
+  display: inline-flex;
+  align-items: center;
+  border-radius: var(--radius-xs);
+  background: var(--color-accent-subtle);
+  color: var(--color-accent);
+  padding: 0 4px;
+  margin: 0 1px;
+  font-size: 12.5px;
+  line-height: 1.6;
+  vertical-align: baseline;
+  cursor: default;
+  user-select: none;
+}
+.mention-editor .browser-pill {
+  max-width: 280px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mention-editor .skill-pill {
+  background: var(--color-warning-subtle);
+  color: var(--color-warning);
+}
+.mention-editor .plugin-pill {
+  background: var(--color-info-subtle);
+  color: var(--color-info);
+}
+.mention-editor .command-pill {
+  background: var(--color-success-subtle);
+  color: var(--color-success);
+}
+.mention-editor .file-pill {
+  background: var(--color-bg-input);
+  color: var(--color-text-secondary);
+  max-width: 240px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.input-bottom-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 12px 10px;
+}
+.input-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+}
+.input-tool-btn {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: var(--radius-md);
+  color: var(--color-text-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  transition:
+    background-color var(--duration-fast) var(--ease-out),
+    color var(--duration-fast) var(--ease-out);
+  min-width: 0;
+}
+.input-tool-btn > svg,
+.input-tool-btn > img {
+  flex-shrink: 0;
+}
+/* 工具按钮文字标签：单行省略，禁止逐字换行（窄容器下由分档规则整体隐藏） */
+.input-tool-btn-label {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.input-tool-btn:hover {
+  background: var(--color-bg-hover);
+  color: var(--color-text-primary);
+}
+.input-tool-btn-active {
+  background: var(--color-accent-subtle);
+  color: var(--color-accent);
+}
+/* 窄容器分档退化（档位由 MessageInput 的 ResizeObserver 测宽决定）：
+   1=模型名缩为「模型」（UX 报告 V6：仅剩供应商 logo 时语义不可辨）；
+   2=再隐藏智能体/工作空间名；3=仅保留图标 */
+.omnibox-compact-2 .input-tool-btn-label-model,
+.omnibox-compact-2 .input-tool-btn-label-agent,
+.omnibox-compact-2 .input-tool-btn-label-ws { display: none; }
+.omnibox-compact-3 .input-tool-btn-label { display: none; }
+.omnibox-compact-3 .input-tool-btn { padding: 0 6px; }
+.input-action-btn {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  color: var(--color-text-secondary);
+  transition:
+    background-color var(--duration-fast) var(--ease-out),
+    color var(--duration-fast) var(--ease-out);
+}
+.input-action-btn:hover {
+  background: var(--color-bg-hover);
+  color: var(--color-text-primary);
+}
+.input-action-btn-active {
+  background: var(--color-accent-subtle);
+  color: var(--color-accent);
+}
+/* 输入区发送按钮四态（品牌浅蓝系）：base 即「禁用」外观，
+   ready / generating / steer 三个修饰类覆盖底色与图标色。
+   明度阶梯 disabled < steer < ready 渐变 ≈ generating 实心；
+   生成中与就绪靠图标形状（方形 / 纸飞机）区分，不再用红色脉冲抢焦点。 */
+.input-send-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  color: var(--color-send-disabled-fg);
+  background: var(--color-send-disabled-bg);
+  transition:
+    background var(--duration-fast) var(--ease-in-out),
+    box-shadow var(--duration-fast) var(--ease-in-out),
+    color var(--duration-fast) var(--ease-in-out),
+    opacity var(--duration-fast) var(--ease-in-out);
+}
+.input-send-btn:disabled { cursor: not-allowed; }
+.input-send-btn-ready {
+  color: var(--color-send-fg);
+  background: var(--color-send-ready-bg);
+  box-shadow: 0 2px 10px var(--color-send-ready-shadow);
+}
+/* 就绪态悬停：刻意不用 --ease-spring，避免圆形按钮在 34px 尺寸上回弹发虚 */
+.input-send-btn-ready:hover { box-shadow: 0 3px 14px var(--color-send-ready-shadow); }
+.input-send-btn-ready:active { transform: scale(0.94); }
+.input-send-btn-generating {
+  color: var(--color-send-busy-fg);
+  background: var(--color-send-busy-bg);
+  animation: sendBusyRing 1.8s ease-in-out infinite;
+}
+.input-send-btn-steer {
+  color: var(--color-send-steer-fg);
+  background: var(--color-send-steer-bg);
+}
+.input-send-btn-generating:hover,
+.input-send-btn-steer:hover { opacity: 0.9; }
+/* 按压回弹：仅主动作按钮消费弹性曲线（评审 §5.3.1 限定 --ease-spring 的使用范围） */
+.input-send-btn-ready:active,
+.input-send-btn-steer:active {
+  transition: transform var(--duration-micro) var(--ease-spring);
+}
+
+/* ===== Reduced motion（系统"减少动态效果"兜底） =====
+   覆盖装饰性循环动画；加载 spinner（animate-spin）保留。
+   注意：.omnibox 彩色描边为有意设计的品牌记忆点，仅降级其旋转（见下），保留静态色环。
+   framer-motion 动画由 App.tsx 的 <MotionConfig reducedMotion="user"> 统一降级。 */
+@media (prefers-reduced-motion: reduce) {
+  .animate-pulse,
+  .animate-ping,
+  .animate-bounce,
+  .animate-shimmer,
+  .input-send-btn-generating {
+    animation: none !important;
+  }
+
+  /* P4：composer 彩色描边属品牌记忆点，保留其静态色相环与点亮淡入，
+     但去掉 hue-rotate 旋转 —— reduced-motion 用户不应看到持续的彩色流动。 */
+  .omnibox::before {
+    animation: none !important;
+  }
+
+  /* 全局兜底（评审 §5.3.4）：只保留颜色/边框/显隐过渡，
+     position/transform/width/height 类过渡一律关闭 ——
+     这样折叠（grid-template-rows）、面板宽度、hover 位移都不会「半截动画」。
+     循环动画由上一条点名禁用，加载 spinner（animate-spin）作为「任务在跑」的唯一信号保留。 */
+  *,
+  *::before,
+  *::after {
+    transition:
+      color 1ms linear,
+      background-color 1ms linear,
+      border-color 1ms linear,
+      outline-color 1ms linear,
+      fill 1ms linear,
+      stroke 1ms linear,
+      opacity 1ms linear !important;
+    scroll-behavior: auto !important;
+  }
+}
+/* 生成中外扩呼吸光环：独立命名，避免覆盖 design-tokens.css 中全局 pulse */
+@keyframes sendBusyRing {
+  0%, 100% { box-shadow: 0 0 0 0 var(--color-send-busy-ring); }
+  50% { box-shadow: 0 0 0 5px var(--color-send-busy-ring); }
+}
+
+  .markdown-prose hr {
+    border: none;
+    border-top: var(--hairline) solid var(--color-border-subtle);
+    margin: 1.2em 0;
+  }
+
+  .markdown-prose img {
+    border-radius: var(--radius-xs);
+    border: var(--hairline) solid var(--color-border-subtle);
+  }
+
+  .markdown-prose input[type="checkbox"] {
+    margin-right: 0.4em;
+    transform: translateY(-1px);
+  }
+
+  /* 编排画布：边中点插入节点按钮（边 hover 时显示） */
+  .react-flow__edge:hover .edge-insert-btn,
+  .react-flow__edge.selected .edge-insert-btn {
+    opacity: 1;
+  }
+}
+
+@layer utilities {
+  .scrollbar-hide::-webkit-scrollbar {
+    display: none;
+  }
+  .scrollbar-hide {
+    -ms-overflow-style: none;
+    scrollbar-width: none;
+  }
+
+  /* 紧凑档：侧栏 / 画布文件树 / tab 条等窄栏。补 height ——
+     原先只设 width，横向滚动条会回落默认尺寸，与纵向不一致（S-2）。 */
+  .custom-scrollbar::-webkit-scrollbar {
+    width: var(--scrollbar-size-compact);
+    height: var(--scrollbar-size-compact);
+  }
+  .custom-scrollbar::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  .custom-scrollbar::-webkit-scrollbar-thumb {
+    background: var(--scrollbar-thumb);
+    border-radius: var(--scrollbar-thumb-radius);
+  }
+  .custom-scrollbar::-webkit-scrollbar-thumb:hover {
+    background: var(--scrollbar-thumb-hover);
+  }
+}
+
+/* 消息操作行 hover 显隐（对齐 dsh MessageIconActions.module.css）：仅 hover 设备生效，
+   触屏常显；opacity 过渡保持布局稳定；focus-within 保证键盘可达。 */
+@media (hover: hover) {
+  [data-actions-reveal='hover'] .msg-actions {
+    opacity: 0;
+    transition: opacity 80ms ease;
+  }
+  [data-actions-reveal='hover']:hover .msg-actions,
+  [data-actions-reveal='hover']:focus-within .msg-actions {
+    opacity: 1;
+  }
+}
+
+/* ===== 启动 Splash（React StartupSplash 组件） =====
+   静态首绘版本内联于 index.html；此处为 React 接管后的不确定进度条动画，
+   颜色走设计令牌，与静态版镜像值保持同视觉。 */
+@keyframes splash-slide {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(250%);
+  }
+}
+.splash-indeterminate {
+  animation: splash-slide 1.2s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .splash-indeterminate {
+    animation: none;
+  }
+}

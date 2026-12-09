@@ -1,0 +1,22 @@
+[package]
+name = "ava-skill-learning"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+ava-providers = { path = "../ava-providers" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+async-trait = { workspace = true }
+regex = { workspace = true }
+sha1 = { workspace = true }
+sha2 = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+
+[dev-dependencies]

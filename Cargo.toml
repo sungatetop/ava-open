@@ -1,0 +1,184 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/ava-providers",
+    "crates/ava-creative",
+    "crates/ava-comfy",
+    "crates/ava-audio",
+    "crates/ava-toolkit",
+    "crates/ava-sandbox",
+    "crates/ava-worktree",
+    "crates/ava-cli",
+    "crates/ava-server",
+    "crates/ava-a2a",
+    "crates/ava-skill-learning",
+    "crates/ava-browser-daemon",
+    "crates/ava-computer",
+    "crates/ava-channel",
+    "crates/ava-telemetry",
+    "crates/ava-workflow",
+    "crates/ava-harness",
+    "crates/ava-linux-sandbox",
+    "crates/ava-windows-sandbox",
+    "crates/ava-macos-sandbox",
+]
+# ava-app 是独立 Tauri 工程（自带前端 + 独立 Cargo.lock），不并入本 workspace；
+# 它通过 runtime spawn 使用 ava-server 边车，二者仅在进程边界互连。
+exclude = ["ava-app"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+
+# 代码风格约定统一在此集中配置为 deny，由 CI/本地 clippy 强制，而非仅靠自觉。
+[workspace.lints]
+rust = {}
+
+[workspace.lints.clippy]
+await_holding_invalid_type = "deny"
+await_holding_lock = "deny"
+collapsible_if = "deny"
+disallowed_methods = "deny"
+expect_used = "deny"
+identity_op = "deny"
+manual_clamp = "deny"
+manual_filter = "deny"
+manual_find = "deny"
+manual_flatten = "deny"
+manual_map = "deny"
+manual_memcpy = "deny"
+manual_non_exhaustive = "deny"
+manual_ok_or = "deny"
+manual_range_contains = "deny"
+manual_retain = "deny"
+manual_strip = "deny"
+manual_try_fold = "deny"
+manual_unwrap_or = "deny"
+needless_borrow = "deny"
+needless_borrowed_reference = "deny"
+needless_collect = "deny"
+needless_late_init = "deny"
+needless_option_as_deref = "deny"
+needless_question_mark = "deny"
+needless_update = "deny"
+redundant_clone = "deny"
+redundant_closure = "deny"
+redundant_closure_for_method_calls = "deny"
+redundant_static_lifetimes = "deny"
+trivially_copy_pass_by_ref = "deny"
+uninlined_format_args = "deny"
+unnecessary_filter_map = "deny"
+unnecessary_lazy_evaluations = "deny"
+unnecessary_sort_by = "deny"
+unnecessary_to_owned = "deny"
+unwrap_used = "deny"
+
+[workspace.dependencies]
+crossterm = { version = "0.28", default-features = false, features = ["events", "windows", "libc", "bracketed-paste"] }
+serde = { version = "1", features = ["derive"] }
+# 行级 diff（session_run::changes 本轮改动文件对比）。
+similar = "2"
+portable-pty = "0.9"
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_System_Console",
+    "Win32_System_Pipes",
+    "Win32_System_Threading",
+] }
+# Windows UI Automation 客户端封装（仅 ava-computer 的 cfg(windows) 依赖使用）。
+# input：core.rs 无条件引用 inputs::MouseButton，须与 control 成对启用（crate 默认即此组合）。
+uiautomation = { version = "0.25", default-features = false, features = ["control", "input"] }
+serde_json = "1"
+serde_yaml = "0.9"
+# a2a-rs 0.8 的 protobuf Struct 类型（Message.metadata），版本须与 a2a-rs 一致以保证类型同一。
+buffa-types = { version = "0.3.0", features = ["json"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "stream", "multipart"] }
+bytes = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time", "io-util", "process", "fs"] }
+thiserror = "1"
+async-trait = "0.1"
+futures-util = "0.3"
+clap = { version = "4", features = ["derive"] }
+axum = { version = "0.8", features = ["ws", "macros"] }
+tower-http = { version = "0.6", features = ["cors"] }
+http = "1"
+url = "2"
+scraper = "0.19"
+notify = "8"
+urlencoding = "2.1"
+uuid = { version = "1", features = ["v4", "v7"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+tracing-appender = "0.2"
+tracing-opentelemetry = "0.33"
+opentelemetry = { version = "0.32", features = ["trace", "metrics", "logs"] }
+opentelemetry_sdk = { version = "0.32", features = ["trace", "metrics", "logs", "rt-tokio"] }
+opentelemetry-otlp = { version = "0.32", default-features = false, features = ["trace", "metrics", "logs", "http-proto", "reqwest-blocking-client"] }
+opentelemetry-appender-tracing = "0.32"
+opentelemetry-semantic-conventions = "0.32"
+serial_test = "3"
+regex = "1"
+sha1 = "0.10"
+sha2 = "0.10"
+tokio-util = "0.7"
+# 运行期可切换引用（dsh ModelSelectionRef current/assembled 快照；onion model_target）。
+arc-swap = "1"
+base64 = "0.22"
+dirs = "6"
+argon2 = "0.5"
+rand = "0.8"
+# A2A 卡签名（阶段 6 P1）：Ed25519 纯 Rust 实现（JWS EdDSA）。
+ed25519-dalek = { version = "2.2", default-features = false, features = ["fast", "std", "zeroize", "rand_core"] }
+chrono = { version = "0.4", features = ["serde"] }
+chrono-tz = "0.10"
+cron = "0.12"
+prost = "0.13"
+# TLS 必开：飞书长连接为 wss://，缺省无 TLS 会报 "TLS support not compiled in"；
+# 0.29 与 axum ws 依赖同代（0.23 的 rustls 握手路径存在挂起问题）。
+tokio-tungstenite = { version = "0.29", features = ["rustls-tls-native-roots"] }
+# STT 实时链路：tungstenite 0.29 硬编码拒绝 >125B 控制帧（RFC6455 严格模式），而
+# DashScope realtime 服务端会发违规的大 ping/close；ava-audio 在 TLS 与协议层之间插入
+# 控制帧过滤（ava_audio::stt::ws_filter），TLS 自管（tokio-rustls，显式 ring provider），
+# 握手与消息编解码仍复用 tokio-tungstenite（client_async）。三库版本均已在依赖树中。
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+rustls-native-certs = "0.8"
+rustls-pki-types = "1"
+# 依赖图会同时启用 ring 与 aws_lc_rs（reqwest 与 tungstenite 各持一方），
+# rustls 0.23 无法自动裁决默认 CryptoProvider，须由二进制入口显式安装。
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+aes-gcm = "0.10"
+# 微信 CDN 媒体解密（AES-128-ECB + PKCS7）与 md5 校验（RustCrypto 家族）。
+aes = "0.8"
+ecb = { version = "0.1", features = ["block-padding", "alloc"] }
+md-5 = "0.10"
+rusqlite = { version = "0.31", features = ["bundled"] }
+r2d2 = "0.8.10"
+r2d2_sqlite = "0.24"
+agent-client-protocol = "2.0.0"
+agent-client-protocol-http = { version = "2.0.0", features = ["server"] }
+# PDF 解析引擎（Firecrawl pdf-inspector，MIT）。默认关闭渲染/OCR 运行时依赖。
+pdf-inspector = { version = "1", default-features = false }
+# 图像上下文预算（ava-tools image_budget）：进模型上下文的图片解码/降采样/重编码，
+# 仅启五类格式解码 + PNG/JPEG 编码所需特性，避免引入 avif/dds 等重编解码器。
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp"] }
+# zip 归档解压（内嵌 Node.js / Python 运行时安装）。
+zip = { version = "2.2", features = ["aes-crypto"] }
+# sherpa-onnx 绑定（SenseVoiceSmall 本地转写，ava-audio）。静态链接（默认 feature
+# static）：Windows 预编译静态库为 /MT，配合 .cargo/config.toml 的
+# `+crt-static`（Rust 侧同转 /MT）实现全静态单 exe、零 DLL 分发。首次构建从
+# GitHub Releases 下载对应平台 -lib 归档（联网）；离线/CI 可用 SHERPA_ONNX_LIB_DIR
+# / SHERPA_ONNX_ARCHIVE_DIR 指向本地解包目录。Apache-2.0。
+sherpa-onnx = "1.13"
+# Linux 沙箱边车依赖（ava-linux-sandbox）：landlock LSM + seccompiler seccomp BPF。
+libc = "0.2"
+landlock = "0.4"
+seccompiler = "0.5"
+# MCP (Model Context Protocol) 客户端 SDK（ava-harness mcp 模块）。
+rmcp = { version = "3.1", default-features = false, features = [
+    "client",
+    "transport-child-process",
+    "transport-streamable-http-client-reqwest",
+] }

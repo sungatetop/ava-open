@@ -1,0 +1,631 @@
+{
+ "id": "b934a944-969f-4657-b7a8-a5c49437f11d",
+ "revision": 0,
+ "last_node_id": 8,
+ "last_link_id": 8,
+ "nodes": [
+  {
+   "id": 1,
+   "type": "LoadImage",
+   "pos": [
+    327.0285076121069,
+    950.0731384090412
+   ],
+   "size": [
+    282.798828125,
+    314
+   ],
+   "flags": {},
+   "order": 0,
+   "mode": 0,
+   "inputs": [
+    {
+     "localized_name": "image",
+     "name": "image",
+     "type": "COMBO",
+     "widget": {
+      "name": "image"
+     },
+     "link": null
+    },
+    {
+     "localized_name": "choose file to upload",
+     "name": "upload",
+     "type": "IMAGEUPLOAD",
+     "widget": {
+      "name": "upload"
+     },
+     "link": null
+    }
+   ],
+   "outputs": [
+    {
+     "localized_name": "IMAGE",
+     "name": "IMAGE",
+     "type": "IMAGE",
+     "links": [
+      6
+     ]
+    },
+    {
+     "localized_name": "MASK",
+     "name": "MASK",
+     "type": "MASK",
+     "links": null
+    }
+   ],
+   "properties": {
+    "cnr_id": "comfy-core",
+    "ver": "0.6.0",
+    "Node name for S&R": "LoadImage"
+   },
+   "widgets_values": [
+    "pasted/image.png",
+    "image"
+   ]
+  },
+  {
+   "id": 5,
+   "type": "get_string",
+   "pos": [
+    240.8127823421884,
+    353.09455585824145
+   ],
+   "size": [
+    400,
+    200
+   ],
+   "flags": {},
+   "order": 1,
+   "mode": 0,
+   "inputs": [
+    {
+     "localized_name": "input_string",
+     "name": "input_string",
+     "type": "STRING",
+     "widget": {
+      "name": "input_string"
+     },
+     "link": null
+    }
+   ],
+   "outputs": [
+    {
+     "localized_name": "string",
+     "name": "string",
+     "type": "STRING",
+     "links": [
+      4
+     ]
+    }
+   ],
+   "properties": {
+    "cnr_id": "comfyui_llm_party",
+    "ver": "1.4.1",
+    "Node name for S&R": "get_string"
+   },
+   "widgets_values": [
+    "你一个强大的人工智能助手。"
+   ]
+  },
+  {
+   "id": 2,
+   "type": "LLM_api_loader",
+   "pos": [
+    272.1639551676134,
+    145.39303588980133
+   ],
+   "size": [
+    270,
+    130
+   ],
+   "flags": {},
+   "order": 2,
+   "mode": 0,
+   "inputs": [
+    {
+     "localized_name": "model_name",
+     "name": "model_name",
+     "type": "STRING",
+     "widget": {
+      "name": "model_name"
+     },
+     "link": null
+    },
+    {
+     "localized_name": "base_url",
+     "name": "base_url",
+     "shape": 7,
+     "type": "STRING",
+     "widget": {
+      "name": "base_url"
+     },
+     "link": null
+    },
+    {
+     "localized_name": "api_key",
+     "name": "api_key",
+     "shape": 7,
+     "type": "STRING",
+     "widget": {
+      "name": "api_key"
+     },
+     "link": null
+    },
+    {
+     "localized_name": "is_ollama",
+     "name": "is_ollama",
+     "shape": 7,
+     "type": "BOOLEAN",
+     "widget": {
+      "name": "is_ollama"
+     },
+     "link": null
+    }
+   ],
+   "outputs": [
+    {
+     "localized_name": "model",
+     "name": "model",
+     "type": "CUSTOM",
+     "links": [
+      1
+     ]
+    }
+   ],
+   "properties": {
+    "cnr_id": "comfyui_llm_party",
+    "ver": "1.4.1",
+    "Node name for S&R": "LLM_api_loader"
+   },
+   "widgets_values": [
+    "Qwen/Qwen3-VL-32B-Instruct",
+    "http://127.0.0.1/v1",
+    "sk-redacted-for-open-source",
+    false
+   ]
+  },
+  {
+   "id": 4,
+   "type": "get_string",
+   "pos": [
+    313.96551893484644,
+    644.3992033611487
+   ],
+   "size": [
+    400,
+    200
+   ],
+   "flags": {},
+   "order": 3,
+   "mode": 0,
+   "inputs": [
+    {
+     "localized_name": "input_string",
+     "name": "input_string",
+     "type": "STRING",
+     "widget": {
+      "name": "input_string"
+     },
+     "link": null
+    }
+   ],
+   "outputs": [
+    {
+     "localized_name": "string",
+     "name": "string",
+     "type": "STRING",
+     "links": [
+      3
+     ]
+    }
+   ],
+   "properties": {
+    "cnr_id": "comfyui_llm_party",
+    "ver": "1.4.1",
+    "Node name for S&R": "get_string"
+   },
+   "widgets_values": [
+    "描述图片"
+   ]
+  },
+  {
+   "id": 3,
+   "type": "LLM",
+   "pos": [
+    1041.573988258251,
+    424.94099358317396
+   ],
+   "size": [
+    400,
+    566
+   ],
+   "flags": {},
+   "order": 4,
+   "mode": 0,
+   "inputs": [
+    {
+     "localized_name": "model",
+     "name": "model",
+     "type": "CUSTOM",
+     "link": 1
+    },
+    {
+     "localized_name": "system_prompt_input",
+     "name": "system_prompt_input",
+     "shape": 7,
+     "type": "STRING",
+     "link": 4
+    },
+    {
+     "localized_name": "user_prompt_input",
+     "name": "user_prompt_input",
+     "shape": 7,
+     "type": "STRING",
+     "link": 3
+    },
+    {
+     "localized_name": "tools",
+     "name": "tools",
+     "shape": 7,
+     "type": "STRING",
+     "link": null
+    },
+    {
+     "localized_name": "file_content",
+     "name": "file_content",
+     "shape": 7,
+     "type": "STRING",
+     "link": null
+    },
+    {
+     "localized_name": "images",
+     "name": "images",
+     "shape": 7,
+     "type": "IMAGE",
+     "link": 6
+    },
+    {
+     "localized_name": "extra_parameters",
+     "name": "extra_parameters",
+     "shape": 7,
+     "type": "DICT",
+     "link": null
+    },
+    {
+     "localized_name": "user_history",
+     "name": "user_history",
+     "shape": 7,
+     "type": "STRING",
+     "link": null
+    },
+    {
+     "localized_name": "img_URL",
+     "name": "img_URL",
+     "shape": 7,
+     "type": "STRING",
+     "link": null
+    },
+    {
+     "localized_name": "system_prompt",
+     "name": "system_prompt",
+     "type": "STRING",
+     "widget": {
+      "name": "system_prompt"
+     },
+     "link": null
+    },
+    {
+     "localized_name": "user_prompt",
+     "name": "user_prompt",
+     "type": "STRING",
+     "widget": {
+      "name": "user_prompt"
+     },
+     "link": null
+    },
+    {
+     "localized_name": "temperature",
+     "name": "temperature",
+     "type": "FLOAT",
+     "widget": {
+      "name": "temperature"
+     },
+     "link": null
+    },
+    {
+     "localized_name": "is_memory",
+     "name": "is_memory",
+     "type": "COMBO",
+     "widget": {
+      "name": "is_memory"
+     },
+     "link": null
+    },
+    {
+     "localized_name": "is_tools_in_sys_prompt",
+     "name": "is_tools_in_sys_prompt",
+     "type": "COMBO",
+     "widget": {
+      "name": "is_tools_in_sys_prompt"
+     },
+     "link": null
+    },
+    {
+     "localized_name": "is_locked",
+     "name": "is_locked",
+     "type": "COMBO",
+     "widget": {
+      "name": "is_locked"
+     },
+     "link": null
+    },
+    {
+     "localized_name": "main_brain",
+     "name": "main_brain",
+     "type": "COMBO",
+     "widget": {
+      "name": "main_brain"
+     },
+     "link": null
+    },
+    {
+     "localized_name": "max_length",
+     "name": "max_length",
+     "type": "INT",
+     "widget": {
+      "name": "max_length"
+     },
+     "link": null
+    },
+    {
+     "localized_name": "imgbb_api_key",
+     "name": "imgbb_api_key",
+     "shape": 7,
+     "type": "STRING",
+     "widget": {
+      "name": "imgbb_api_key"
+     },
+     "link": null
+    },
+    {
+     "localized_name": "conversation_rounds",
+     "name": "conversation_rounds",
+     "shape": 7,
+     "type": "INT",
+     "widget": {
+      "name": "conversation_rounds"
+     },
+     "link": null
+    },
+    {
+     "localized_name": "historical_record",
+     "name": "historical_record",
+     "shape": 7,
+     "type": "COMBO",
+     "widget": {
+      "name": "historical_record"
+     },
+     "link": null
+    },
+    {
+     "localized_name": "is_enable",
+     "name": "is_enable",
+     "shape": 7,
+     "type": "BOOLEAN",
+     "widget": {
+      "name": "is_enable"
+     },
+     "link": null
+    },
+    {
+     "localized_name": "stream",
+     "name": "stream",
+     "shape": 7,
+     "type": "BOOLEAN",
+     "widget": {
+      "name": "stream"
+     },
+     "link": null
+    }
+   ],
+   "outputs": [
+    {
+     "localized_name": "assistant_response",
+     "name": "assistant_response",
+     "type": "STRING",
+     "links": [
+      7
+     ]
+    },
+    {
+     "localized_name": "history",
+     "name": "history",
+     "type": "STRING",
+     "links": [
+      8
+     ]
+    },
+    {
+     "localized_name": "tool",
+     "name": "tool",
+     "type": "STRING",
+     "links": null
+    },
+    {
+     "localized_name": "image",
+     "name": "image",
+     "type": "IMAGE",
+     "links": null
+    },
+    {
+     "localized_name": "reasoning_content",
+     "name": "reasoning_content",
+     "type": "STRING",
+     "links": null
+    }
+   ],
+   "properties": {
+    "cnr_id": "comfyui_llm_party",
+    "ver": "1.4.1",
+    "Node name for S&R": "LLM"
+   },
+   "widgets_values": [
+    "你一个强大的人工智能助手。",
+    "你好",
+    0.7,
+    "enable",
+    "disable",
+    "disable",
+    "enable",
+    1920,
+    "",
+    100,
+    "",
+    true,
+    false
+   ]
+  },
+  {
+   "id": 8,
+   "type": "show_text_party",
+   "pos": [
+    1559.1586957655984,
+    791.3266898592165
+   ],
+   "size": [
+    415.5103066476736,
+    214.81956360767288
+   ],
+   "flags": {},
+   "order": 6,
+   "mode": 0,
+   "inputs": [
+    {
+     "localized_name": "text",
+     "name": "text",
+     "type": "STRING",
+     "link": 8
+    }
+   ],
+   "outputs": [
+    {
+     "localized_name": "STRING",
+     "name": "STRING",
+     "shape": 6,
+     "type": "STRING",
+     "links": null
+    }
+   ],
+   "properties": {
+    "cnr_id": "comfyui_llm_party",
+    "ver": "1.4.1",
+    "Node name for S&R": "show_text_party"
+   }
+  },
+  {
+   "id": 7,
+   "type": "show_text_party",
+   "pos": [
+    1514.269667340416,
+    408.33892623046614
+   ],
+   "size": [
+    402.4473179704132,
+    260.0693859068509
+   ],
+   "flags": {},
+   "order": 5,
+   "mode": 0,
+   "inputs": [
+    {
+     "localized_name": "text",
+     "name": "text",
+     "type": "STRING",
+     "link": 7
+    }
+   ],
+   "outputs": [
+    {
+     "localized_name": "STRING",
+     "name": "STRING",
+     "shape": 6,
+     "type": "STRING",
+     "links": null
+    }
+   ],
+   "properties": {
+    "cnr_id": "comfyui_llm_party",
+    "ver": "1.4.1",
+    "Node name for S&R": "show_text_party"
+   },
+   "widgets_values": [
+    "Error code: 404 - {'detail': \"找不到模型 'Qwen/Qwen3-VL-32B-instruct' 或模型已禁用\"}",
+    "你好！这张图片是一幅**蓝线工程蓝图风格的线稿图**，背景是浅灰色的网格，整体呈现出一种**现代、科技感、设计感十足的视觉效果**。\n\n以下是详细描述：\n\n---\n\n### 🖼️ 图像整体风格：\n- **蓝线草图**：所有线条均为蓝色，模仿传统工程图纸或CAD设计图，简洁、专业。\n- **网格背景**：浅灰色方格网格，增强了技术图纸的精确感和空间感。\n- **透视视角**：采用斜向透视（类似轴测图或3/4视角），让结构具有立体感和深度。\n\n---\n\n### 🏗️ 主要结构元素：\n\n#### 1. **上方的长直轨道结构**：\n- 两条平行的轨道线，由多个**支撑柱**（类似桥墩）托起。\n- 轨道末端连接一个**复杂、动态的结构**，看起来像：\n  - 一个**折纸风格的桥梁**，或\n  - 一个**未来感的高架站台/换乘节点**。\n- 该结构具有多个**三角形支撑**和**倾斜的翼状延伸部分**，造型独特，具有雕塑感。\n\n#### 2. **下方的曲线轨道结构**：\n- 两条轨道在空间中**交叉、缠绕、弯曲**，形成一个**立体交叉的轨道网络**。\n- 轨道呈**S形或螺旋形**，带有多个弯道和坡度变化。\n- 也由支撑结构托起，但支撑更简洁，可能是**单柱或双柱结构**。\n- 整体造型像**过山车轨道、磁悬浮线路、或未来城市交通系统**。\n\n---\n\n### 🎨 设计风格与可能用途：\n\n- **未来主义/赛博朋克风格**：线条干净、结构复杂、充满动感。\n- **概念设计图**：可能是某个**城市交通系统、主题公园过山车、艺术装置、或科幻作品中的场景**。\n- **象征意义**：轨道交错、连接不同方向，可能象征**连接、交通、科技、发展、或人类文明的交汇**。\n\n---\n\n### ✅ 总结：\n这是一幅**具有高度设计感的未来轨道结构蓝图**，结合了工程严谨性和艺术表现力。它可能用于：\n- 建筑或交通设计概念展示\n- 科幻作品或动画场景设定\n- 主题公园或展览装置设计\n- 数字艺术或视觉特效素材\n\n---\n\n如果你是设计师或艺术家，这张图非常有潜力！如果你想进一步深化它——比如添加材质、颜色、光影，或者做成3D模型，我也可以帮你提供建议或思路！✨\n\n需要我帮你分析某个具体部分，或者为它命名、写一段描述用于展示吗？欢迎继续交流！"
+   ]
+  }
+ ],
+ "links": [
+  [
+   1,
+   2,
+   0,
+   3,
+   0,
+   "CUSTOM"
+  ],
+  [
+   3,
+   4,
+   0,
+   3,
+   2,
+   "STRING"
+  ],
+  [
+   4,
+   5,
+   0,
+   3,
+   1,
+   "STRING"
+  ],
+  [
+   6,
+   1,
+   0,
+   3,
+   5,
+   "IMAGE"
+  ],
+  [
+   7,
+   3,
+   0,
+   7,
+   0,
+   "STRING"
+  ],
+  [
+   8,
+   3,
+   1,
+   8,
+   0,
+   "STRING"
+  ]
+ ],
+ "groups": [],
+ "config": {},
+ "extra": {
+  "ds": {
+   "scale": 0.8420737605895994,
+   "offset": [
+    55.90172251386616,
+    -167.865866626335
+   ]
+  },
+  "workflowRendererVersion": "LG"
+ },
+ "version": 0.4
+}

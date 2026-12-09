@@ -1,0 +1,20 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "bundle": {
+    "targets": ["dmg"],
+    "resources": {
+      "resources/ava-server": "ava-server",
+      "resources/ava-daemon": "ava-daemon",
+      "resources/runtimes/node.zip": "runtimes/node.zip",
+      "resources/runtimes/python.zip": "runtimes/python.zip",
+      "resources/runtimes/rg": "runtimes/rg",
+      "resources/builtin_plugins/": "resources/builtin_plugins/",
+      "resources/builtin_skills/": "resources/builtin_skills/",
+      "resources/ava_chrome_extension/": "resources/ava_chrome_extension/"
+    },
+    "macOS": {
+      "entitlements": "Entitlements.plist",
+      "infoPlistPaths": ["Info.plist"]
+    }
+  }
+}

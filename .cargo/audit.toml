@@ -1,0 +1,14 @@
+# cargo audit 配置（安全公告扫描）。
+# 运行：cargo audit。豁免须与 deny.toml 的 [advisories] ignore 保持同步。
+[advisories]
+ignore = [
+    # quick-xml via wayland-scanner（构建期可信输入，不可达）；remove when wayland 栈升级（≥0.41）
+    "RUSTSEC-2026-0194",
+    "RUSTSEC-2026-0195",
+    # fxhash via screenshots/scraper；无安全升级；remove when 上游替换
+    "RUSTSEC-2025-0057",
+    # paste via image(exr/pulp)；无安全升级；remove when image 链升级
+    "RUSTSEC-2024-0436",
+    # ttf-parser via pdf-inspector(lopdf)；remove when 上游迁移 skrifa
+    "RUSTSEC-2026-0192",
+]

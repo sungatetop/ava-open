@@ -1,0 +1,55 @@
+[package]
+name = "ava-app"
+version = "1.0.3"
+description = "A Tauri App"
+authors = ["you"]
+edition = "2021"
+
+# See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
+
+[lib]
+# The `_lib` suffix may seem redundant but it is necessary
+# to make the lib name unique and wouldn't conflict with the bin name.
+# This seems to be only an issue on Windows, see https://github.com/rust-lang/cargo/issues/8519
+name = "ava_app_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "=2.5.6", features = [] }
+
+[dependencies]
+# 固定 2.10.3：2.11.x 远程页面（内置浏览器 webview 加载的
+# 搜索引擎等外部站点）`__TAURI_INTERNALS__.invoke` 被权限系统静默拦截，导致
+# browser_eval 结果无法回传；2.10.3 权限配置下可正常工作。
+# tauri-runtime/-wry/-utils 一并锁定到固定版本，避免浮动解析到
+# trait 签名不兼容的新版本（Send vs Send+Sync）。
+tauri = { version = "=2.10.3", features = ["protocol-asset", "unstable", "tray-icon"] }
+tauri-runtime = "=2.10.1"
+tauri-runtime-wry = "=2.10.1"
+tauri-utils = "=2.8.3"
+tauri-plugin-opener = "=2.5.3"
+tauri-plugin-dialog = "=2.6.0"
+# 单实例：第二个进程启动时唤醒首实例（聚焦主窗口）后自行退出。ava-app 以固定
+# 端口 spawn ava-server 边车，且广场注册 / A2A 身份（instance_id、通告端口）按
+# 单实例设计——多窗口会互相打死共享后端并污染广场实例发现，明确不支持多实例。
+tauri-plugin-single-instance = "=2.4.5"
+# 应用内更新（签名校验 + 下载安装），版本与 npm @tauri-apps/plugin-updater 对齐。
+tauri-plugin-updater = "=2.11.0"
+# 更新安装后重启应用。
+tauri-plugin-process = "=2.3.1"
+# L3 系统通知（butler 升级/晨报提醒，OS 级 toast）；2.3.x 起最低要求
+# tauri ^2.8.2 与本仓锁定的 tauri 2.10.3 兼容（2.4+ 要求 ^2.12，不可用）。
+tauri-plugin-notification = "=2.3.3"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+base64 = "0.22"
+chrono = "0.4"
+# 统一数据目录解析：与 ava-server / ava-cli 保持一致（AVA_HOME 或 ~/.ava-ai）。
+ava-harness = { path = "../../crates/ava-harness" }
+# keep_awake 开关持久化（<root>/config.toml 整体读改写，保留其他键）。
+toml = "0.8"
+
+# 保持电脑唤醒：SetThreadExecutionState（仅 Windows 构建引入）。
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = ["Win32_System_Power"] }
+

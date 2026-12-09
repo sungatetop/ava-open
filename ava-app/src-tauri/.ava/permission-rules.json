@@ -1,0 +1,9 @@
+{
+  "rules": [
+    {
+      "tool": "PowerShell",
+      "behavior": "allow"
+    }
+  ],
+  "risk_overrides": {}
+}

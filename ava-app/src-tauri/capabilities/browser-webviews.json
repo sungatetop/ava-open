@@ -1,0 +1,17 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "browser-webviews",
+  "description": "内置浏览器 webview（加载远程页面）：Tauri 2.11 起远程 origin 的 IPC 必须显式配置 remote capability，此处仅放行页面桥回调命令，遵循最小权限。注意：内置浏览器是主窗口的子 webview（window 标签为 main），子 webview 标签必须用 webviews 字段匹配（authority.rs 用 webviews×webview标签 || windows×window标签）。",
+  "windows": ["browser-webview-*"],
+  "webviews": ["browser-webview-*"],
+  "remote": {
+    "urls": ["https://*", "http://*"]
+  },
+  "permissions": [
+    "allow-browser-command-result",
+    "allow-browser-page-state-changed",
+    "allow-open-browser-tab",
+    "allow-browser-element-picked",
+    "allow-browser-log"
+  ]
+}

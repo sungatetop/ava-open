@@ -1,0 +1,44 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "academic-research-plugin",
+  "version": "0.1.0",
+  "description": "提供文献综述、研究方法论设计和学术论文写作的专业技能包，辅助研究人员高效完成学术研究工作。",
+  "author": {
+    "name": "Ava Research Team"
+  },
+  "license": "MIT",
+  "keywords": [
+    "学术",
+    "研究",
+    "论文",
+    "文献综述",
+    "方法论",
+    "academic",
+    "research",
+    "论文写作"
+  ],
+  "id": "com.ava.academic-research",
+  "displayName": "学术研究插件",
+  "compatibility": {
+    "ava": ">=0.9.1",
+    "platforms": [
+      "windows",
+      "macos",
+      "linux"
+    ]
+  },
+  "skills": [
+    "./skills"
+  ],
+  "interface": {
+    "displayName": "学术研究插件",
+    "shortDescription": "文献综述、研究方法论与学术论文写作技能包",
+    "category": "research",
+    "capabilities": [
+      "literature-review",
+      "research-methodology",
+      "academic-writing"
+    ],
+    "defaultPrompt": "辅助完成文献综述、研究方法设计与学术论文写作"
+  }
+}

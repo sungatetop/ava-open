@@ -1,0 +1,7 @@
+{
+  "bundle": {
+    "resources": {
+      "resources/runtimes/rg.exe": "runtimes/rg.exe"
+    }
+  }
+}

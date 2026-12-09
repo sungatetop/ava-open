@@ -1,0 +1,134 @@
+# ava 持续集成（CI）
+#
+# 触发：
+#   1. push tag `v*`（如 v0.1.0）→ 作为发布前质量门禁，与 release.yml 同触发点
+#   2. workflow_dispatch（手动）→ 需要时手动跑一次全量门禁
+#   （日常 push master 不触发，避免每次提交都跑全量检查；如需在 PR 上跑门禁，
+#   把下方被注释的 pull_request 块取消注释即可。）
+# 职责：
+#   1. cargo-deny：依赖治理（licenses 白名单、bans、sources 校验，见 deny.toml）
+#   2. rust：clippy（workspace lints deny 强制）+ 全量测试（e2e 测试均带 #[ignore] 门槛），examples 暂不入门禁
+#      （Windows runner 门禁已启用；Linux 门禁暂未启用，恢复时把
+#      ubuntu-22.04 加回 rust matrix）
+#   3. web：ava-app 前端 tsc 类型检查 + vite 构建 + lint 门禁（eslint ava-style
+#      治理规则：裸 hex / 调色板类 / 非分档圆角 / 任意字号 / 1px 中性边框 + stylelint）
+#
+#   4. tauri-shell：Tauri 壳（ava-app/src-tauri）在 macOS 的编译检查
+#      （Apple Silicon arm64 + Intel x64 双架构），提前暴露桌面壳跨平台编译
+#      问题（发布打包由 release.yml 承担）。
+#      注：Intel x64 使用 macos-15-intel（GitHub 官方 Intel 接替标签，
+#      macos-13 已于 2025-12 退役）；Linux（ubuntu）编译/打包检查暂未启用，
+#      恢复时把 ubuntu-22.04 加回 rust 与 tauri-shell 两个 matrix 即可。
+
+name: CI
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+  # pull_request:
+  #   branches: [master]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  cargo-deny:
+    name: Cargo Deny
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - uses: EmbarkStudios/cargo-deny-action@v2
+
+  rust:
+    name: Rust (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest]
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+
+      # 说明：examples（冒烟示例脚本）存在与 workspace 严格 lints 不兼容的存量
+      # 代码，暂不纳入 CI 门禁；lib/bins/tests（生产代码与测试）全覆盖。
+
+      - name: Clippy (workspace lints deny)
+        run: cargo clippy --workspace --lib --bins --tests --locked -- -D warnings
+
+      - name: Test (workspace, e2e gated by #[ignore])
+        run: cargo test --workspace --lib --bins --tests --locked
+
+  web:
+    name: Web (tsc / vite build)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Setup Node
+        uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: ava-app/package-lock.json
+
+      - name: Install frontend deps
+        working-directory: ava-app
+        run: npm ci
+
+      - name: Build frontend (tsc + vite)
+        working-directory: ava-app
+        run: npm run build
+
+      - name: Lint frontend (eslint + stylelint)
+        working-directory: ava-app
+        run: |
+          npm run lint
+          npm run lint:style
+
+  tauri-shell:
+    name: Tauri Shell Check (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      # Apple Silicon arm64 + Intel x64（macos-15-intel）双架构编译检查。
+      matrix:
+        include:
+          - os: macos-latest
+          - os: macos-15-intel
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ava-app/src-tauri
+
+      # 编译检查不构建边车，但 tauri-build 会校验 bundle.resources 存在性
+      # （macos 配置引用无 .exe 后缀的 ava-server / ava-daemon），此处放置
+      # 空占位文件满足校验，真实产物由 release.yml 构建期拷贝。
+      - name: Create placeholder sidecars for resource validation
+        working-directory: ava-app/src-tauri
+        run: |
+          mkdir -p resources
+          touch resources/ava-server resources/ava-daemon
+
+      - name: Check Tauri shell compiles
+        working-directory: ava-app/src-tauri
+        run: cargo check --locked

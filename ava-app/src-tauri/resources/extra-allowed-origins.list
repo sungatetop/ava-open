@@ -1,0 +1,8 @@
+# ava-server Origin 门禁额外白名单（AVA_EXTRA_ALLOWED_ORIGINS 的文件来源）。
+# 每行一个精确 Origin；# 开头为注释。修改后重启应用生效。
+#
+# 浏览器扩展 Side Panel 直连白名单。扩展 manifest 经 `key` 固定 ID，但不同
+# 内核 / 分发渠道推导出的 ID 可能不同（实测 Edge 为下行值；Chrome 内核对同一
+# key 推导出 ffpliagninejgipdmlonijmhfkbfkdod，如需支持 Chrome 侧加载，取消
+# 其注释即可）。
+chrome-extension://ffoliafnhndjfipdllnnhjmhekbfkdod

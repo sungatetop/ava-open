@@ -1,0 +1,210 @@
+# ava 自动打包发布（CD）
+#
+# 触发：
+#   1. push tag `v*`（如 v1.0.0）→ macOS 构建 + 创建 GitHub Release
+#   2. workflow_dispatch（手动）→ 默认仅打包验证（dry_run），不创建 Release
+#
+# 平台矩阵与产物：
+#   - macOS arm64 (macos-latest)        → DMG + .app 更新包基座
+#   - macOS x64 (macos-15-intel)        → DMG + .app 更新包基座
+#   - Windows x64 (windows-latest)      → NSIS setup.exe + MSI（含 .sig 更新签名）
+#   - Linux（ubuntu）：暂未启用，恢复时把 ubuntu-22.04 加回 matrix
+#     并启用下面 "Install Tauri Linux dependencies" 步骤。
+#   另附边车压缩包（ava-server + ava-daemon）与 SHA256SUMS。
+#
+# 内嵌运行时平台适配（resources/runtimes，由 ava-server 启动时解压安装）：
+#   - Windows：直接使用仓库权威源（node.zip / python.zip / rg.exe，均为 Windows 版）
+#   - macOS / Linux：构建前下载官方便携运行时替换 runtimes/ 内容——
+#     Node.js 官方 tar 包与 python-build-standalone 重打为 node.zip / python.zip
+#     （zip 条目权限位由 runtimes.rs 解压时恢复，入口缺执行位时兜底 0755），
+#     ripgrep 单文件替换为对应平台二进制（rg），并移除 rg.exe 避免混入异平台产物。
+#     归档布局（外层包装目录 + bin/node / bin/python3 入口）由
+#     runtimes::detect_runtime_root_dir 自动识别。
+#
+# 平台差异配置：tauri.macos.conf.json / tauri.linux.conf.json 覆盖 bundle.resources
+# 中边车的目标名（无 .exe 后缀），与 sidecar.rs / browser_control.rs 的
+# 非 Windows 分支定位名一致。
+
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "仅打包验证，不创建 Release"
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+env:
+  NODE_VERSION: "22.14.0"
+  PYTHON_STANDALONE_TAG: "20241016"
+  PYTHON_STANDALONE_VERSION: "3.12.7"
+  RG_VERSION: "15.1.0"
+
+jobs:
+  package:
+    name: Package (${{ matrix.platform }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      # 平台矩阵：macOS arm64（Apple Silicon）+ macOS x64（Intel，macos-15-intel）
+      # + Windows x64；Linux（ubuntu）暂未启用，恢复时把 ubuntu-22.04 加回。
+      matrix:
+        include:
+          - os: macos-latest
+            platform: macos-arm64
+            bundles: "dmg"
+          - os: macos-15-intel
+            platform: macos-x64
+            bundles: "dmg"
+          - os: windows-latest
+            platform: windows-x86_64
+            bundles: "nsis,msi"
+
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Install Tauri Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev build-essential curl wget file \
+            libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust cache (workspace)
+        uses: Swatinem/rust-cache@v2
+
+      - name: Rust cache (tauri app)
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ava-app/src-tauri
+
+      - name: Read version
+        id: ver
+        shell: pwsh
+        run: |
+          $v = (Get-Content ava-app/src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+          "version=$v" >> $env:GITHUB_OUTPUT
+          Write-Host "version = $v"
+
+      # macOS / Linux：下载平台适配的内嵌运行时，替换仓库内置的 Windows 版。
+      - name: Prepare runtimes (platform-adapted)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          RT="$PWD/ava-app/src-tauri/resources/runtimes"
+          STAGE="$(mktemp -d)"
+
+          if [[ "$RUNNER_OS" == "macOS" ]]; then
+            if [[ "${{ matrix.platform }}" == "macos-x64" ]]; then
+              TRIPLE="x86_64-apple-darwin"; NODE_ARCH="darwin-x64"; NODE_EXT="tar.gz"; RG_ARCH="x86_64-apple-darwin"
+            else
+              TRIPLE="aarch64-apple-darwin"; NODE_ARCH="darwin-arm64"; NODE_EXT="tar.gz"; RG_ARCH="aarch64-apple-darwin"
+            fi
+          else
+            TRIPLE="x86_64-unknown-linux-gnu"; NODE_ARCH="linux-x64"; NODE_EXT="tar.xz"; RG_ARCH="x86_64-unknown-linux-musl"
+          fi
+
+          # 1) Node.js：官方便携包 → 解压 → 重打 node.zip（保留外层版本目录，
+          #    detect_runtime_root_dir 识别唯一一级子目录内的 bin/node）。
+          curl -fsSLo "$STAGE/node.pkg" "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-${NODE_ARCH}.${NODE_EXT}"
+          mkdir "$STAGE/node" && tar -xf "$STAGE/node.pkg" -C "$STAGE/node"
+          rm -f "$RT/node.zip"
+          (cd "$STAGE/node" && zip -qr "$RT/node.zip" .)
+
+          # 2) Python：python-build-standalone install_only → 解压 → 重打
+          #    python.zip（外层 python/ 目录含 bin/python3；zip 跟随 symlink 实体化）。
+          PY_NAME="cpython-${PYTHON_STANDALONE_VERSION}+${PYTHON_STANDALONE_TAG}-${TRIPLE}-install_only.tar.gz"
+          curl -fsSLo "$STAGE/py.tar.gz" "https://github.com/astral-sh/python-build-standalone/releases/download/${PYTHON_STANDALONE_TAG}/${PY_NAME}"
+          mkdir "$STAGE/python" && tar -xzf "$STAGE/py.tar.gz" -C "$STAGE/python"
+          rm -f "$RT/python.zip"
+          (cd "$STAGE/python" && zip -qr "$RT/python.zip" .)
+
+          # 3) ripgrep：单文件替换为当前平台二进制（Linux 用 musl 静态链接）。
+          curl -fsSLo "$STAGE/rg.tar.gz" "https://github.com/BurntSushi/ripgrep/releases/download/${RG_VERSION}/ripgrep-${RG_VERSION}-${RG_ARCH}.tar.gz"
+          tar -xzf "$STAGE/rg.tar.gz" -C "$STAGE"
+          rm -f "$RT/rg" "$RT/rg.exe"
+          find "$STAGE" -type f -name rg -exec cp {} "$RT/rg" \;
+          chmod +x "$RT/rg"
+
+          ls -la "$RT"
+
+      - name: Build sidecars (release)
+        run: cargo build --locked --release -p ava-server -p ava-browser-daemon
+
+      - name: Copy sidecars into Tauri resources
+        shell: pwsh
+        run: |
+          $exe = if ($IsWindows) { ".exe" } else { "" }
+          Copy-Item "target/release/ava-server$exe" "ava-app/src-tauri/resources/ava-server$exe" -Force
+          Copy-Item "target/release/ava-daemon$exe" "ava-app/src-tauri/resources/ava-daemon$exe" -Force
+          Get-ChildItem "ava-app/src-tauri/resources/ava-server$exe", "ava-app/src-tauri/resources/ava-daemon$exe"
+
+      - name: Setup Node
+        uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: ava-app/package-lock.json
+
+      - name: Install frontend deps
+        working-directory: ava-app
+        run: npm ci
+
+      - name: Build Tauri app (${{ matrix.bundles }})
+        working-directory: ava-app
+        # tauri.conf.json 开启 createUpdaterArtifacts（updater 签名）。
+        # 签名密钥经仓库 Secrets 注入（TAURI_SIGNING_PRIVATE_KEY*），构建产物
+        # 自带 minisign 签名（*.sig / *.app.tar.gz.sig），可接入 OSS 自动更新链路。
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: npx tauri build --bundles ${{ matrix.bundles }}
+
+      - name: Collect artifacts + SHA256SUMS
+        shell: pwsh
+        run: |
+          $exe = if ($IsWindows) { ".exe" } else { "" }
+          $dist = "release-dist"
+          New-Item -ItemType Directory $dist -Force | Out-Null
+          $b = "ava-app/src-tauri/target/release/bundle"
+          foreach ($glob in @("$b/nsis/*.exe", "$b/nsis/*.exe.sig", "$b/msi/*.msi", "$b/msi/*.msi.sig", "$b/dmg/*.dmg", "$b/macos/*.app.tar.gz", "$b/macos/*.app.tar.gz.sig", "$b/deb/*.deb", "$b/appimage/*.AppImage")) {
+            if (Test-Path $glob) { Copy-Item $glob $dist/ }
+          }
+          $sidecarZip = "ava-sidecars-${{ matrix.platform }}.zip"
+          if ($IsWindows) {
+            Compress-Archive -Path "target/release/ava-server$exe", "target/release/ava-daemon$exe" -DestinationPath "$dist/$sidecarZip" -Force
+          } else {
+            # Unix 用 zip 保留可执行权限位。
+            zip -j "$dist/$sidecarZip" "target/release/ava-server$exe" "target/release/ava-daemon$exe"
+          }
+          Get-ChildItem $dist -File | ForEach-Object {
+            "{0}  {1}" -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash, $_.Name
+          } | Set-Content "$dist/SHA256SUMS.txt"
+          Get-ChildItem $dist | Format-Table Name, Length
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: ava-app-${{ steps.ver.outputs.version }}-${{ matrix.platform }}
+          path: release-dist/*
+          if-no-files-found: error
+
+      - name: Create GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v') && inputs.dry_run != true
+        uses: softprops/action-gh-release@v3
+        with:
+          name: ava ${{ github.ref_name }}
+          files: release-dist/*
+          generate_release_notes: true

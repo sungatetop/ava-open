@@ -1,0 +1,24 @@
+[package]
+name = "ava-providers"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "通用 LLM Provider 抽象：Anthropic Messages / OpenAI Chat Completions，配置显式传入（不读环境变量）"
+
+[lints]
+workspace = true
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+base64 = { workspace = true }
+reqwest = { workspace = true }
+bytes = { workspace = true }
+tokio = { workspace = true }
+thiserror = { workspace = true }
+async-trait = { workspace = true }
+futures-util = { workspace = true }
+regex = { workspace = true }
+rand = { workspace = true }
+tracing = { workspace = true }

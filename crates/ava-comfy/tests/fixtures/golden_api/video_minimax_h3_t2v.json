@@ -1,0 +1,332 @@
+{
+ "115": {
+  "inputs": {
+   "aspect_ratio": "16:9 (Widescreen)",
+   "megapixels": 0.4,
+   "multiple": 32
+  },
+  "class_type": "ResolutionSelector",
+  "_meta": {
+   "title": "Resolution Selector"
+  }
+ },
+ "92": {
+  "inputs": {
+   "filename_prefix": "video/MiniMax_H3",
+   "format": "auto",
+   "codec": "auto",
+   "video": [
+    "140:130",
+    0
+   ],
+   "format.codec": "auto"
+  },
+  "class_type": "SaveVideo",
+  "_meta": {
+   "title": "Save Video"
+  }
+ },
+ "140:119": {
+  "inputs": {
+   "vae_name": "minimax_h3_video_vae_int8_convrot.safetensors"
+  },
+  "class_type": "VAELoader",
+  "_meta": {
+   "title": "Load VAE"
+  }
+ },
+ "140:120": {
+  "inputs": {
+   "vae_name": "minimax_h3_audio_vae_fp32.safetensors"
+  },
+  "class_type": "VAELoader",
+  "_meta": {
+   "title": "Load VAE"
+  }
+ },
+ "140:121": {
+  "inputs": {
+   "samples": [
+    "140:125",
+    0
+   ],
+   "vae": [
+    "140:120",
+    0
+   ]
+  },
+  "class_type": "VAEDecodeAudio",
+  "_meta": {
+   "title": "VAE Decode Audio"
+  }
+ },
+ "140:122": {
+  "inputs": {
+   "samples": [
+    "140:125",
+    0
+   ],
+   "vae": [
+    "140:119",
+    0
+   ]
+  },
+  "class_type": "VAEDecode",
+  "_meta": {
+   "title": "VAE Decode"
+  }
+ },
+ "140:123": {
+  "inputs": {
+   "sampler_name": "res_multistep"
+  },
+  "class_type": "KSamplerSelect",
+  "_meta": {
+   "title": "KSamplerSelect"
+  }
+ },
+ "140:124": {
+  "inputs": {
+   "scheduler": "simple",
+   "denoise": 1,
+   "model": [
+    "140:135",
+    0
+   ],
+   "steps": [
+    "140:136",
+    0
+   ]
+  },
+  "class_type": "BasicScheduler",
+  "_meta": {
+   "title": "BasicScheduler"
+  }
+ },
+ "140:125": {
+  "inputs": {
+   "noise": [
+    "140:129",
+    0
+   ],
+   "guider": [
+    "140:126",
+    0
+   ],
+   "sampler": [
+    "140:123",
+    0
+   ],
+   "sigmas": [
+    "140:124",
+    0
+   ],
+   "latent_image": [
+    "140:131",
+    1
+   ]
+  },
+  "class_type": "SamplerCustomAdvanced",
+  "_meta": {
+   "title": "SamplerCustomAdvanced"
+  }
+ },
+ "140:126": {
+  "inputs": {
+   "model": [
+    "140:135",
+    0
+   ],
+   "conditioning": [
+    "140:131",
+    0
+   ]
+  },
+  "class_type": "BasicGuider",
+  "_meta": {
+   "title": "Basic Guider"
+  }
+ },
+ "140:127": {
+  "inputs": {
+   "unet_name": "minimax_h3_fl2va_pruned_int8_convrot.safetensors",
+   "weight_dtype": "default"
+  },
+  "class_type": "UNETLoader",
+  "_meta": {
+   "title": "Load Diffusion Model"
+  }
+ },
+ "140:128": {
+  "inputs": {
+   "clip_name": "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors",
+   "type": "minimax",
+   "device": "default"
+  },
+  "class_type": "CLIPLoader",
+  "_meta": {
+   "title": "Load CLIP"
+  }
+ },
+ "140:129": {
+  "inputs": {
+   "noise_seed": 757358688076805
+  },
+  "class_type": "RandomNoise",
+  "_meta": {
+   "title": "RandomNoise"
+  }
+ },
+ "140:130": {
+  "inputs": {
+   "fps": 24,
+   "bit_depth": 8,
+   "color_space": "sRGB",
+   "codec": "none",
+   "images": [
+    "140:122",
+    0
+   ],
+   "audio": [
+    "140:121",
+    0
+   ]
+  },
+  "class_type": "CreateVideo",
+  "_meta": {
+   "title": "Create Video"
+  }
+ },
+ "140:131": {
+  "inputs": {
+   "prompt": "制作一支总长严格为 15 秒的中文动态字体实验短片，用于企业年会开场。\n\n【视觉风格】\n全程纯黑背景，中文文字采用正红与纯白双色。\n红白共同构成主视觉，全片文字色彩重约为白色六成、红色四成。\n红色必须大面积作用于核心文字，不能仅作为细小残影或点缀。\n红色使用鲜明、有力量的正红，避免暗到看不清的深红；白色保持干净锐利。颜色均为纯色，\n不发灰、不渐变、不添加金属质感。\n采用极粗黑体中文字体，以巨大字号、紧密字距、横竖排碰撞、极限压缩、快速拉伸、文字复制\n和局部裁切制造冲击。所有运动都发生在二维平面。\n整体像专业平面设计师制作的音乐活动开场字体影像：高密度、高速度、锋利、果断，同时具有\n年会的热烈与集体力量感。\n\n【节奏要求】\n前 13.5 秒快速推进，平均每 0.2—0.4 秒发生一次明显的文字运动或构图切换。\n同一句文字可以连续经历不同构图，不要每次切换都换一句新文案。\n核心词出现过至少一次约 0.4—0.6 秒的清晰阅读状态；文字副本和过渡动作可以更快。\n以硬切、撞入、骤停、压缩、弹开为主，少用缓慢漂浮和长时间淡入淡出。\n用字号、位置和排版密度的突变制造快闪感，背景始终保持纯黑。\n\n【逐秒分镜】\n0.0—0.8 秒｜这一年\n\"这\"\"一\"\"年\"连续三次重击入画，迅速组成\"这一年\"。\n\"这\"\"一\"为白色，\"年\"为正红色。\n完整文字瞬间放大，红色\"年\"字的部分笔画冲出画面边缘，硬切入画不取整。\n\n0.8—2.0 秒｜尝试\n白色\"尝试\"从左侧高速撞入。\n立即复制成大小不一的红白文字群，连续切换横排、竖排、紧密叠排三种构图。\n中央始终保留一组最醒目的\"尝试\"。\n最后所有副本迅速向中央挤压。\n\n2.0—3.2 秒｜突破\n巨大的正红色\"突破\"猛然撑开画面，成为这一段的绝对主角。\n文字连续经历横向压缩、快速展开、局部巨字裁切。\n少量白色\"突破\"副本从后方错位冲出，又迅速归位。\n最后用一组清晰完整的红色\"突破\"完成重拍。\n\n3.2—5.0 秒｜每一个你\n\"每\"\"一\"\"个\"\"你\"快速逐字落位。\n前三字为白色，\"你\"为正红色。\n红色\"你\"突然放大，其间高速增殖出大小不同的白色\"你\"。\n构图连续在稀疏与密集之间切换，形成大量个体共同出现的视觉感受。\n主文字\"每一个你\"必须有一次完整可读的停留。\n\n5.0—6.4 秒｜汇成我们\n红白\"你\"字从四周迅速聚拢，碰撞瞬间切换成巨大的红色\"我们\"。\n较小的白色\"汇成\"快速落位，形成\"汇成我们\"。\n红色\"我们\"横向展开，占据画面主体。\n短暂停稳后，整组文字被迅速压扁，切入下一段。\n\n6.4—8.2 秒｜并肩 / 向前\n先出现\"并肩\"。\n\"并\"为红色，\"肩\"为白色，两字从左右高速撞到一起。\n连续切换巨大横排、紧密竖排两个构图。\n随后硬切为\"向前\"。\n同一\"向前\"文字，\"前\"变为红色。\n多组红白\"向前\"高速错位推进，文字副本不断追齐，最终合为一组巨大主词。\n整体具有持续向前的冲劲。\n\n8.2—9.0 秒｜清嗓\n紧接着画面突然清空。\n白色\"今晚\"落在中央，短暂收住约 0.2 秒。\n紧接着整词变为红色并急速放大，立即引出最终主题。\n这一段只有短促的节奏停顿，不拖慢整体速度。\n\n9.0—11.0 秒｜为我们喝彩\n\"为\"\"我们\"\"喝彩\"分三组，按连续重拍快速撞入。\n\"为\"和\"喝彩\"为白色，\"我们\"为正红色。\n文字依次形成错位大字、上下叠排、完整横排三种构图。\n每次切换都干脆有力，最终组成完整的\"为我们喝彩\"。\n\n11.0—13.5 秒｜主题高潮\n只使用\"为我们喝彩\"这一句，快速重复、放大、重排。\n白色整句横排、红色巨字\"我们\"、红白整句密集叠排交替出现。\n每次构图切换约 0.25—0.35 秒，形成全片最强的节奏高潮。\n最后所有文字副本瞬间收拢，只留下完整主题。\n\n13.5—15.0 秒｜最终定格\n\"为我们喝彩\"五字单行居中，完整静止。\n其中\"我们\"为正红色，其余文字为纯白色。\n使用极粗黑体和醒目的大字号，四周保留黑色空间。\n保持 1.5 秒，不淡出、不增加其他元素。\n\n【声音】\n若支持声音，使用约每分钟 170—180 拍的电子鼓点、厚实低频和机械切音。\n文字撞入、压缩、切换与鼓点同步。\n\"今晚\"处短暂收音，随后迅速爆发。\n最终定格时落下一个最有力量的重拍，以短促余音结束。\n无旁白、无人声歌词。",
+   "clip": [
+    "140:128",
+    0
+   ],
+   "vae": [
+    "140:119",
+    0
+   ],
+   "width": [
+    "115",
+    0
+   ],
+   "height": [
+    "115",
+    1
+   ],
+   "length": [
+    "140:132",
+    1
+   ]
+  },
+  "class_type": "MiniMaxH3ImageToVideo",
+  "_meta": {
+   "title": "MiniMax H3 Image to Video"
+  }
+ },
+ "140:132": {
+  "inputs": {
+   "expression": "max(5, round(a * 24)) + (5 - (max(5, round(a * 24)) % 17)) % 17",
+   "values.a": [
+    "140:133",
+    0
+   ]
+  },
+  "class_type": "ComfyMathExpression",
+  "_meta": {
+   "title": "Math Expression"
+  }
+ },
+ "140:133": {
+  "inputs": {
+   "value": 15
+  },
+  "class_type": "PrimitiveFloat",
+  "_meta": {
+   "title": "Float (duration)"
+  }
+ },
+ "140:134": {
+  "inputs": {
+   "lora_name": "minimax_h3_fl2v_turbo_8step_v1.0_comfyui_bf16.safetensors",
+   "strength_model": 1,
+   "model": [
+    "140:127",
+    0
+   ]
+  },
+  "class_type": "LoraLoaderModelOnly",
+  "_meta": {
+   "title": "Load LoRA"
+  }
+ },
+ "140:135": {
+  "inputs": {
+   "switch": [
+    "140:139",
+    0
+   ],
+   "on_false": [
+    "140:127",
+    0
+   ],
+   "on_true": [
+    "140:134",
+    0
+   ]
+  },
+  "class_type": "ComfySwitchNode",
+  "_meta": {
+   "title": "If/Else Switch (Model)"
+  }
+ },
+ "140:136": {
+  "inputs": {
+   "switch": [
+    "140:139",
+    0
+   ],
+   "on_false": [
+    "140:137",
+    0
+   ],
+   "on_true": [
+    "140:138",
+    0
+   ]
+  },
+  "class_type": "ComfySwitchNode",
+  "_meta": {
+   "title": "If/Else Switch (Steps)"
+  }
+ },
+ "140:137": {
+  "inputs": {
+   "value": 20
+  },
+  "class_type": "PrimitiveInt",
+  "_meta": {
+   "title": "Int"
+  }
+ },
+ "140:138": {
+  "inputs": {
+   "value": 8
+  },
+  "class_type": "PrimitiveInt",
+  "_meta": {
+   "title": "Int"
+  }
+ },
+ "140:139": {
+  "inputs": {
+   "value": false
+  },
+  "class_type": "PrimitiveBoolean",
+  "_meta": {
+   "title": "Boolean (Enable Lightning LoRA)"
+  }
+ }
+}

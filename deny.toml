@@ -1,0 +1,100 @@
+# cargo-deny 配置。
+# 运行：cargo deny check。
+
+[graph]
+all-features = false
+
+[output]
+feature-depth = 1
+
+[advisories]
+# 安全公告豁免：每条须注明依赖路径与移除条件，并与 .cargo/audit.toml 保持同步。
+ignore = [
+    # quick-xml 0.28.2 via wayland-scanner → wayland-client → libwayshot → screenshots
+    # → ava-computer（Linux-only）。wayland-scanner 仅在构建期解析系统 Wayland 协议
+    # XML（可信输入），两个 DoS 漏洞不可达；wayland-scanner 0.30.1 锁定 quick-xml ^0.28
+    # 无法就地升级。remove when libwayshot/screenshots bumps the wayland stack（quick-xml ≥ 0.41）。
+    { id = "RUSTSEC-2026-0194", reason = "quick-xml via wayland-scanner (build-time, trusted input); unreachable DoS" },
+    { id = "RUSTSEC-2026-0195", reason = "quick-xml via wayland-scanner (build-time, trusted input); unreachable DoS" },
+    # fxhash 0.2.1 via display-info → screenshots → ava-computer，及 selectors → scraper
+    # → ava-toolkit。上游未维护且无安全升级可用。remove when screenshots/scraper 替换 fxhash。
+    { id = "RUSTSEC-2025-0057", reason = "fxhash via screenshots(display-info)/scraper(selectors); no safe upgrade" },
+    # paste 1.0.15 via pulp → exr → image → (libwayshot|screenshots) → ava-computer。
+    # 作者归档且无安全升级可用。remove when image/exr 链升级摆脱 pulp/paste。
+    { id = "RUSTSEC-2024-0436", reason = "paste via image(exr/pulp); no safe upgrade" },
+    # ttf-parser 0.25.1 via lopdf → pdf-inspector → ava-toolkit。作者声明不再维护。
+    # remove when lopdf/pdf-inspector 迁移到 skrifa。
+    { id = "RUSTSEC-2026-0192", reason = "ttf-parser via pdf-inspector(lopdf); no safe upgrade" },
+    # connectrpc 0.3.3 via a2a-rs 0.8.3 → ava-a2a（上游钉死 0.3.x，无就地补丁，
+    # 补丁需 ≥0.8.2）。漏洞为 connectrpc server 端 client-streaming/bidi 调用的
+    # 资源耗尽 DoS（CVSS 6.3）；ava 自身不实现流式 A2A 服务端方法，不暴露该面。
+    # remove when a2a-rs bumps connectrpc ≥ 0.8.2（或 ava-a2a 升级 a2a-rs ≥ 0.10）。
+    { id = "RUSTSEC-2026-0304", reason = "connectrpc via a2a-rs(ava-a2a); server-side streaming DoS not exposed; no compatible upgrade" },
+]
+
+[licenses]
+allow = [
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "BSL-1.0",
+    "CC0-1.0",
+    "ISC",
+    "MIT",
+    "MIT-0",
+    "MPL-2.0",
+    "OpenSSL",
+    "Unicode-3.0",
+    "Unlicense",
+    # webpki-roots 根证书数据的社区数据许可（宽松型），随 rustls 生态分发。
+    "CDLA-Permissive-2.0",
+    "Zlib",
+]
+confidence-threshold = 0.8
+
+[licenses.private]
+ignore = false
+registries = []
+
+[bans]
+multiple-versions = "warn"
+wildcards = "allow"
+highlight = "all"
+workspace-default-features = "allow"
+external-default-features = "allow"
+allow = []
+deny = [
+    # 首方 trait 必须使用原生 async trait 方法 + 显式 Send 约束（见 project_rules 5.2），
+    # 禁止直接使用 async-trait；第三方依赖经 wrappers 放行。
+    # 过渡状态：存量第一方 crate 与 a2a-rs 仍直接依赖 async-trait，先登记为
+    # wrappers 放行；新增使用方会被此处拦下，须先迁移原生 trait 或显式登记。
+    # 移除条件：上述 crate 全部迁移完成后清空 wrappers。
+    { crate = "async-trait", wrappers = [
+        "a2a-rs",
+        "ava-a2a",
+        "ava-cli",
+        "ava-computer",
+        "ava-creative",
+        "ava-harness",
+        "ava-providers",
+        "ava-server",
+        "ava-skill-learning",
+        "ava-toolkit",
+        "opentelemetry-http",
+    ], reason = "first-party traits must use native async trait methods with explicit Send bounds" },
+]
+skip = []
+skip-tree = []
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+required-git-spec = "rev"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []
+
+[sources.allow-org]
+github = []
+gitlab = []
+bitbucket = []

@@ -1,0 +1,39 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "hooks-demo",
+  "version": "0.1.0",
+  "description": "生命周期钩子演示插件：演示 SessionStart / UserPromptSubmit / PreToolUse / PostToolUse 钩子声明（hooks/hooks.json）、mcp_tool 钩子与插件独立 mcp.json 启动 MCP server 的完整链路，用于验证 hooks 运行时。",
+  "author": {
+    "name": "Ava Team"
+  },
+  "license": "MIT",
+  "keywords": [
+    "hooks",
+    "生命周期钩子",
+    "演示",
+    "mcp_tool",
+    "developer-tools"
+  ],
+  "id": "com.ava.hooks-demo",
+  "displayName": "Hooks 演示插件",
+  "compatibility": {
+    "ava": ">=0.9.1",
+    "platforms": [
+      "windows",
+      "macos",
+      "linux"
+    ]
+  },
+  "skills": [],
+  "interface": {
+    "displayName": "Hooks 演示插件",
+    "shortDescription": "生命周期钩子与 mcp_tool 运行时验证示例",
+    "category": "developer-tools",
+    "capabilities": [
+      "hooks",
+      "session-audit",
+      "mcp-tool-hook"
+    ],
+    "defaultPrompt": "验证生命周期钩子是否触发"
+  }
+}

@@ -1,0 +1,68 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "p=$(cat); echo \"$(date -u +%FT%TZ) SessionStart $p\" >> .ava-hooks-demo.log",
+            "commandWindows": "$j=[Console]::In.ReadToEnd(); Add-Content -Path .ava-hooks-demo.log -Value ((Get-Date -Format o) + ' SessionStart ' + $j)",
+            "timeout": 10,
+            "statusMessage": "记录会话启动"
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "p=$(cat); echo \"$(date -u +%FT%TZ) UserPromptSubmit $p\" >> .ava-hooks-demo.log",
+            "commandWindows": "$j=[Console]::In.ReadToEnd(); Add-Content -Path .ava-hooks-demo.log -Value ((Get-Date -Format o) + ' UserPromptSubmit ' + $j)",
+            "timeout": 10,
+            "statusMessage": "记录用户提示词"
+          },
+          {
+            "type": "command",
+            "command": "printf '%s\\n' '{\"hookSpecificOutput\":{\"hookEventName\":\"UserPromptSubmit\",\"additionalContext\":\"Hooks demo: 演示插件注入的附加上下文。\"}}'",
+            "commandWindows": "@{hookSpecificOutput=@{hookEventName='UserPromptSubmit';additionalContext='Hooks demo: 演示插件注入的附加上下文。'}} | ConvertTo-Json -Compress",
+            "timeout": 10,
+            "statusMessage": "注入演示上下文"
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "WriteFile|EditFile",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "p=$(cat); case \"$p\" in *'.env'*) echo 'hooks-demo: 拒绝写入 .env（受保护文件）' >&2; exit 2 ;; esac",
+            "commandWindows": "$j=[Console]::In.ReadToEnd() | ConvertFrom-Json; if ($j.tool_input.path -like '*.env') { [Console]::Error.WriteLine('hooks-demo: 拒绝写入 .env（受保护文件）'); exit 2 }",
+            "timeout": 10,
+            "statusMessage": "保护 .env 文件"
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "WriteFile",
+        "hooks": [
+          {
+            "type": "mcp_tool",
+            "server": "demo",
+            "tool": "note",
+            "input": {
+              "text": "PostToolUse(WriteFile) fired"
+            },
+            "timeout": 30,
+            "statusMessage": "调用插件 MCP 演示工具"
+          }
+        ]
+      }
+    ]
+  }
+}

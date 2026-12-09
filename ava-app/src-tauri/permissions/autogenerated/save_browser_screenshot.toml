@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-save-browser-screenshot"
+description = "Enables the save_browser_screenshot command without any pre-configured scope."
+commands.allow = ["save_browser_screenshot"]
+
+[[permission]]
+identifier = "deny-save-browser-screenshot"
+description = "Denies the save_browser_screenshot command without any pre-configured scope."
+commands.deny = ["save_browser_screenshot"]
