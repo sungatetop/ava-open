@@ -64,10 +64,20 @@ jobs:
       # 说明：examples（冒烟示例脚本）存在与 workspace 严格 lints 不兼容的存量
       # 代码，暂不纳入 CI 门禁；lib/bins/tests（生产代码与测试）全覆盖。
 
+      # sherpa-onnx-sys build.rs 编译期直连下载偶发截断且解压不报错（链接阶段
+      # 才报缺库），先预下载并校验完整性，clippy/test 经本地归档解压。
+      - name: Fetch sherpa-onnx prebuilt archive
+        shell: bash
+        run: bash scripts/fetch-sherpa-archive.sh 1.13.8 "$PWD/sherpa-archive"
+
       - name: Clippy (workspace lints deny)
+        env:
+          SHERPA_ONNX_ARCHIVE_DIR: ${{ github.workspace }}/sherpa-archive
         run: cargo clippy --workspace --lib --bins --tests --locked -- -D warnings
 
       - name: Test (workspace, e2e gated by #[ignore])
+        env:
+          SHERPA_ONNX_ARCHIVE_DIR: ${{ github.workspace }}/sherpa-archive
         run: cargo test --workspace --lib --bins --tests --locked
 
   web:

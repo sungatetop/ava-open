@@ -1,0 +1,2 @@
+# Shell 脚本强制 LF：CI 的 shell: bash（含 Windows Git Bash）对 CRLF 敏感。
+*.sh text eol=lf
