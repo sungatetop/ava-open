@@ -273,11 +273,17 @@ async fn serve_file_response(
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
     *req.headers_mut() = headers;
     use tower::ServiceExt as _;
-    tower_http::services::ServeFile::new(path)
+    // tower-http 0.7 起 ServeFile 的 Service 错误类型为 Infallible（不可能失败），
+    // 无需 map_err；空 match 消费不可达错误分支。
+    let response = match tower_http::services::ServeFile::new(path)
         .oneshot(req)
         .await
         .map(|res| res.map(axum::body::Body::new))
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))
+    {
+        Ok(response) => response,
+        Err(e) => match e {},
+    };
+    Ok(response)
 }
 
 /// GET /v1/files/raw?path=... 流式返回文件字节（供 `<video>`/`<audio>`/`<img>`/

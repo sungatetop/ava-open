@@ -159,7 +159,7 @@ pub async fn evolve(
             .map(|o| (o.cwd.clone(), o.project_name.clone()))
             .unwrap_or_else(|| (String::new(), pid.clone()));
         let runtime =
-            SkillLearningRuntime::new(pid.clone(), project_name, cwd, Some(root.clone()), false);
+            SkillLearningRuntime::new(pid, project_name, cwd, Some(root.clone()), false);
         runtime.schedule();
         processed += 1;
     }
