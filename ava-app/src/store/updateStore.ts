@@ -25,6 +25,40 @@ export function inTauri(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 }
 
+/** GitHub Release 页（Windows update.json 清单所在 Release + macOS 手动重装升级入口）。 */
+export const RELEASES_PAGE_URL = "https://github.com/sungatetop/ava-open/releases/latest";
+
+/** GitHub API：最新 Release 元数据（macOS 检测新版本用；未认证限额 60 次/小时/IP，够用）。 */
+const LATEST_RELEASE_API = "https://api.github.com/repos/sungatetop/ava-open/releases/latest";
+
+/** 是否 macOS：更新策略与 Windows 不同——不走 updater 自动安装，检测到新版本后引导到 GitHub Release 下载 DMG 重装。 */
+export function isMacOS(): boolean {
+  return typeof navigator !== "undefined" && /Mac/.test(navigator.userAgent);
+}
+
+/** 拉取 GitHub 最新 Release 版本号（tag 去掉 v 前缀）。 */
+async function fetchMacLatestVersion(): Promise<string> {
+  const res = await fetch(LATEST_RELEASE_API, { headers: { Accept: "application/vnd.github+json" } });
+  if (!res.ok) throw new Error(`GitHub API ${res.status}`);
+  const data = (await res.json()) as { tag_name?: string };
+  return (data.tag_name ?? "").replace(/^v/, "");
+}
+
+/** 语义化版本比较：a > b 返回 true；解析失败时按「字符串不等」兜底视为有更新。 */
+function isNewerVersion(a: string, b: string): boolean {
+  const pa = a.split(".").map((n) => Number.parseInt(n, 10));
+  const pb = b.split(".").map((n) => Number.parseInt(n, 10));
+  if (pa.length >= 2 && pb.length >= 2 && pa.every((n) => !Number.isNaN(n)) && pb.every((n) => !Number.isNaN(n))) {
+    for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+      const x = pa[i] ?? 0;
+      const y = pb[i] ?? 0;
+      if (x !== y) return x > y;
+    }
+    return false;
+  }
+  return a !== b;
+}
+
 /** 提取 updater 抛出的可读错误串：插件错误形如 `{ code, message }`，其余兜底 String()。 */
 function stringifyUpdaterError(err: unknown): string {
   if (err && typeof err === "object" && "message" in err && typeof (err as { message: unknown }).message === "string") {
@@ -44,11 +78,11 @@ interface UpdateState {
   rawError: string;
   /** 边车已停但安装失败：后端进程不在，需引导用户重启应用。 */
   needsRestart: boolean;
+  /** macOS 手动升级：检测到的新版本号（空串表示无；macOS 不走 updater 自动安装）。 */
+  manualVersion: string;
   checkForUpdate: () => Promise<void>;
   downloadAndInstall: () => Promise<void>;
   restartApp: () => Promise<void>;
-  /** 启动静默检查结果落库：仅在无进行中流程时采纳，避免覆盖用户操作中的状态。 */
-  applyStartupCheck: (update: Update | null) => void;
 }
 
 export const useUpdateStore = create<UpdateState>((set, get) => ({
@@ -59,14 +93,24 @@ export const useUpdateStore = create<UpdateState>((set, get) => ({
   error: "",
   rawError: "",
   needsRestart: false,
+  manualVersion: "",
 
   checkForUpdate: async () => {
     if (!inTauri()) return;
     if (get().status === "downloading" || get().status === "installing") return;
     set({ status: "checking", error: "", rawError: "" });
     try {
-      const update = await check();
-      set({ available: update ?? null, status: update ? "available" : "upToDate" });
+      if (isMacOS()) {
+        // macOS：无应用内自动更新，走 GitHub Release 检测新版本 + 引导手动重装。
+        const latest = await fetchMacLatestVersion();
+        const current = get().currentVersion || (await getVersion());
+        if (current) set({ currentVersion: current });
+        const hasNew = current ? isNewerVersion(latest, current) : false;
+        set({ manualVersion: hasNew ? latest : "", status: hasNew ? "available" : "upToDate" });
+      } else {
+        const update = await check();
+        set({ available: update ?? null, status: update ? "available" : "upToDate" });
+      }
     } catch (err) {
       console.error("[updater] check failed:", err);
       set({
@@ -118,16 +162,6 @@ export const useUpdateStore = create<UpdateState>((set, get) => ({
 
   restartApp: async () => {
     await relaunch();
-  },
-
-  applyStartupCheck: (update) => {
-    const { status } = get();
-    if (status !== "idle" && status !== "upToDate" && status !== "available") {
-      // 已有检查/下载流程进行中，丢弃启动检查结果。
-      void update?.close();
-      return;
-    }
-    set({ available: update, status: update ? "available" : "upToDate" });
   },
 }));
 

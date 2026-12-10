@@ -48,7 +48,7 @@ import { useAuthStore } from "../../store/authStore";
 import { useToastStore } from "../../store/toastStore";
 import { apiErrorMessage } from "../../api/client";
 import { useAppViewStore } from "../../store/appViewStore";
-import { useUpdateStore, inTauri } from "../../store/updateStore";
+import { useUpdateStore, inTauri, RELEASES_PAGE_URL } from "../../store/updateStore";
 import { workspacesApi } from "../../api/workspaces";
 import { Modal } from "../common/Modal";
 import { PopoverPanel } from "../common/PopoverPanel";
@@ -206,6 +206,7 @@ export function Sidebar({ currentView, setCurrentView, width, setWidth, isCollap
   // 软件更新入口（面板「设置」下方常驻；浏览器环境 updater 不可用，隐藏）
   const updateStatus = useUpdateStore((s) => s.status);
   const updateAvailable = useUpdateStore((s) => s.available);
+  const updateManualVersion = useUpdateStore((s) => s.manualVersion);
   const updateProgress = useUpdateStore((s) => s.progress);
   const updateNeedsRestart = useUpdateStore((s) => s.needsRestart);
   const updateError = useUpdateStore((s) => s.error);
@@ -1083,7 +1084,9 @@ export function Sidebar({ currentView, setCurrentView, width, setWidth, isCollap
                 <Tooltip
                   content={
                     updateStatus === "available"
-                      ? "下载并安装更新"
+                      ? updateAvailable
+                        ? "下载并安装更新"
+                        : "前往 GitHub Release 重装升级"
                       : updateStatus === "error"
                         ? updateRawError
                           ? `${updateError}（详细信息：${updateRawError}）`
@@ -1100,7 +1103,12 @@ export function Sidebar({ currentView, setCurrentView, width, setWidth, isCollap
                       if (updateStatus === "downloaded" || updateNeedsRestart) {
                         void restartApp();
                       } else if (updateStatus === "available" || (updateStatus === "error" && updateAvailable)) {
-                        void downloadAndInstall();
+                        if (updateStatus === "available" && !updateAvailable) {
+                          // macOS：无 updater 句柄（手动重装流程），打开 GitHub Release 页。
+                          openExternal(RELEASES_PAGE_URL);
+                        } else {
+                          void downloadAndInstall();
+                        }
                       } else if (updateStatus !== "downloading" && updateStatus !== "installing" && updateStatus !== "checking") {
                         void useUpdateStore.getState().checkForUpdate();
                       }
@@ -1162,7 +1170,9 @@ export function Sidebar({ currentView, setCurrentView, width, setWidth, isCollap
                                   ? "已是最新"
                                   : updateAvailable
                                     ? `v${updateAvailable.version}`
-                                    : ""}
+                                    : updateManualVersion
+                                      ? `v${updateManualVersion}`
+                                      : ""}
                   </span>
                   <ChevronRight size={14} className="shrink-0 text-[var(--color-text-tertiary)]" />
                   </button>

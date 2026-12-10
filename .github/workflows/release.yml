@@ -184,7 +184,8 @@ jobs:
         working-directory: ava-app
         # tauri.conf.json 开启 createUpdaterArtifacts（updater 签名）。
         # 签名密钥经仓库 Secrets 注入（TAURI_SIGNING_PRIVATE_KEY*），构建产物
-        # 自带 minisign 签名（*.sig / *.app.tar.gz.sig），可接入 OSS 自动更新链路。
+        # 自带 minisign 签名（*.sig），供 Windows 自动更新清单 update.json 使用
+        # （macOS 走 GitHub Release 手动重装，无需 .app.tar.gz 更新包）。
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
@@ -203,6 +204,28 @@ jobs:
           $sidecarZip = "ava-sidecars-${{ matrix.platform }}.zip"
           if ($IsWindows) {
             Compress-Archive -Path "target/release/ava-server$exe", "target/release/ava-daemon$exe" -DestinationPath "$dist/$sidecarZip" -Force
+            # 生成 Tauri updater 清单 update.json（发布为 Release 资产）：客户端
+            # endpoint 为 GitHub latest/download/update.json（重定向到最新 Release
+            # 的同名资产）。signature 为 NSIS 安装包 .exe.sig 原文；version 不带 v
+            # 前缀（updater 用 semver 解析）；URL 指向固定 tag 的下载地址。
+            $setup = Get-ChildItem "$dist/*-setup.exe" | Select-Object -First 1
+            $setupSig = if ($setup) { "$($setup.FullName).sig" } else { $null }
+            if ($setup -and (Test-Path $setupSig)) {
+              $tag = "${{ github.ref_name }}"
+              $update = [ordered]@{
+                version = "${{ steps.ver.outputs.version }}"
+                notes = "ava $tag"
+                pub_date = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+                platforms = [ordered]@{
+                  "windows-x86_64" = [ordered]@{
+                    signature = (Get-Content $setupSig -Raw).Trim()
+                    url = "https://github.com/${{ github.repository }}/releases/download/$tag/$($setup.Name)"
+                  }
+                }
+              }
+              $update | ConvertTo-Json -Depth 5 | Set-Content "$dist/update.json" -Encoding utf8NoBOM
+              Get-Content "$dist/update.json"
+            }
           } else {
             # Unix 用 zip 保留可执行权限位。
             zip -j "$dist/$sidecarZip" "target/release/ava-server$exe" "target/release/ava-daemon$exe"
