@@ -538,10 +538,7 @@ async fn handle_command(
             json!({ "type": "mailbox_pull" }).to_string()
         }
     };
-    if sink.send(WsFrame::Text(frame_text.into())).await.is_err() {
-        return true;
-    }
-    false
+    sink.send(WsFrame::Text(frame_text.into())).await.is_err()
 }
 
 /// 处理入站帧：应答帧归位 pending；广播帧分发事件。

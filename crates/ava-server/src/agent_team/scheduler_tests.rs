@@ -575,7 +575,7 @@ fn phase_directive_differs_by_team_mode() {
             "形态 {mode:?} 的指令缺少形态前缀「{keyword}」：{d}"
         );
         assert!(
-            seen.insert(d.clone()),
+            seen.insert(d),
             "形态 {mode:?} 的指令与其他形态完全相同"
         );
     }
