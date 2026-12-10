@@ -96,12 +96,12 @@ impl WelcomeAgent {
     ) -> Vec<Arc<dyn AgentTool>> {
         let mut tools: Vec<Arc<dyn AgentTool>> = vec![
             Arc::new(WelcomeQueryTool::new(
-                self.store.clone(),
+                self.store,
                 ctx.clone(),
                 self.partition.clone(),
             )),
             Arc::new(WelcomeGenerateTool::new(
-                self.store.clone(),
+                self.store,
                 ctx.clone(),
                 written,
                 self.partition.clone(),

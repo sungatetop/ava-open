@@ -10,9 +10,9 @@ fn tmpdir(name: &str) -> PathBuf {
     dir
 }
 
-fn options(root: &PathBuf) -> crate::observation::ObservationStoreOptions {
+fn options(root: &Path) -> crate::observation::ObservationStoreOptions {
     crate::observation::ObservationStoreOptions {
-        root_dir: Some(root.clone()),
+        root_dir: Some(root.to_path_buf()),
         ..Default::default()
     }
 }

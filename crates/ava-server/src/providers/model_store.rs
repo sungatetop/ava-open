@@ -456,8 +456,7 @@ impl ModelStore {
                 [],
             )
         } else {
-            let placeholders = std::iter::repeat("?")
-                .take(keep_ids.len())
+            let placeholders = std::iter::repeat_n("?", keep_ids.len())
                 .collect::<Vec<_>>()
                 .join(", ");
             conn.execute(

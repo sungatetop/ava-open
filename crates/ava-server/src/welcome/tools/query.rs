@@ -82,7 +82,7 @@ impl AgentTool for WelcomeQueryTool {
         _update: ToolProgressFn,
     ) -> BoxFuture<'_, Result<AgentToolResult, ToolFailure>> {
         let arguments = call.arguments.clone();
-        let store = self.store.clone();
+        let store = self.store;
         let ctx = self.ctx.clone();
         let partition = self.partition.clone();
         let cancel = cancel.clone();

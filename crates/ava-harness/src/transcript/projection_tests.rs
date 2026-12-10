@@ -60,6 +60,9 @@ fn header_from_session_extracts_fields() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// 观察者回调捕获的条目记录：(item_type, uuid) 列表。
+type CapturedItems = Arc<Mutex<Vec<(String, Option<String>)>>>;
+
 /// append 落盘成功后触发观察者（回调收到 item 的类型与 uuid）。
 #[test]
 fn append_notifies_observers_after_persist() {
@@ -68,7 +71,7 @@ fn append_notifies_observers_after_persist() {
     let ws = dir.join("ws");
     let mut session = Session::start(&store_dir, &ws).expect("新开会话");
 
-    let seen: Arc<Mutex<Vec<(String, Option<String>)>>> = Arc::new(Mutex::new(Vec::new()));
+    let seen: CapturedItems = Arc::new(Mutex::new(Vec::new()));
     let sink = Arc::clone(&seen);
     let observer: ProjectionObserver = Arc::new(move |item: &TranscriptItem| {
         sink.lock().expect("观察者计数锁").push((

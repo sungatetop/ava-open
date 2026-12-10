@@ -109,7 +109,7 @@ impl AgentTool for WelcomeGenerateTool {
         _update: ToolProgressFn,
     ) -> BoxFuture<'_, Result<AgentToolResult, ToolFailure>> {
         let arguments = call.arguments.clone();
-        let store = self.store.clone();
+        let store = self.store;
         let ctx = self.ctx.clone();
         let written = Arc::clone(&self.written);
         let partition = self.partition.clone();

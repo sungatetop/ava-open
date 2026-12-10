@@ -52,6 +52,9 @@ pub struct SyncOutcome {
 
 /// 登录收尾 / 手动同步共用的注入入口。任一步失败即返回 Err（调用方降级
 /// `model_sync:"failed"`，不影响登录本身）。
+// 各参数分属不同存储/网关组件且生命周期各异，聚合结构体反而模糊依赖关系，
+// 豁免参数数量上限。
+#[allow(clippy::too_many_arguments)]
 pub async fn sync_builtin_models(
     partition: &UserPartition,
     models: &ModelStore,

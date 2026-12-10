@@ -33,7 +33,7 @@ impl Registry {
         let mut order = Vec::new();
         for tool in tools {
             let def = tool.definition();
-            let name = def.name.clone();
+            let name = def.name;
             if by_name.contains_key(&name) {
                 continue; // 重名去重，保留先注册者。
             }

@@ -776,6 +776,9 @@ impl GroupChatService {
     /// 字段（旧消息与纯文本不受影响）。
     ///
     /// 发布成功后本地乐观落镜像（回环消息按 id 去重不会重复）。
+    // 参数为消息发送所需的完整上下文（归属/目标/角色/内容/附件/来源），均为独立
+    // 业务维度，强行聚合结构体会把各调用点差异揉进构造逻辑，豁免参数数量上限。
+    #[allow(clippy::too_many_arguments)]
     pub async fn send_message(
         &self,
         partition: &UserPartition,

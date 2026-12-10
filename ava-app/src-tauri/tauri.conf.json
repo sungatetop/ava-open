@@ -54,8 +54,6 @@
       }
     },
     "resources": {
-      "resources/ava-server.exe": "ava-server.exe",
-      "resources/ava-daemon.exe": "ava-daemon.exe",
       "resources/runtimes/node.zip": "runtimes/node.zip",
       "resources/runtimes/python.zip": "runtimes/python.zip",
       "resources/builtin_plugins/": "resources/builtin_plugins/",

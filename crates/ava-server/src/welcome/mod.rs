@@ -175,7 +175,7 @@ impl WelcomeService {
         ctx: WelcomeContext,
     ) -> Result<WelcomeData, String> {
         WelcomeAgent::new(
-            self.store.clone(),
+            self.store,
             Arc::clone(&self.router),
             self.default_model.clone(),
             partition.clone(),

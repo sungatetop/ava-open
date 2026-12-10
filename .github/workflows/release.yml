@@ -21,9 +21,11 @@
 #     归档布局（外层包装目录 + bin/node / bin/python3 入口）由
 #     runtimes::detect_runtime_root_dir 自动识别。
 #
-# 平台差异配置：tauri.macos.conf.json / tauri.linux.conf.json 覆盖 bundle.resources
-# 中边车的目标名（无 .exe 后缀），与 sidecar.rs / browser_control.rs 的
-# 非 Windows 分支定位名一致。
+# 平台差异配置：平台配置文件与基础 tauri.conf.json 的 bundle.resources（map）
+# 为深合并（键并集，非整体替换），故平台差异条目必须分散放置——Windows 专属
+# 的 .exe 边车只在 tauri.windows.conf.json，macOS / Linux 的无后缀边车只在
+# tauri.macos.conf.json / tauri.linux.conf.json，与 sidecar.rs /
+# browser_control.rs 的平台分支定位名一致。基础配置只放各平台共有的条目。
 
 name: Release
 

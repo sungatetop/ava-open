@@ -46,10 +46,10 @@ fn rename_rejects_blank_and_overlong_names() {
     let (service, id, dir) = registered_service("rename_invalid");
     let partition = UserPartition::public(&dir);
     assert!(service.rename(&partition, &id, "   ").is_err());
-    let overlong: String = std::iter::repeat("名").take(61).collect();
+    let overlong: String = "名".repeat(61);
     assert!(service.rename(&partition, &id, &overlong).is_err());
     // 60 字符恰好允许（上限内边界）。
-    let max: String = std::iter::repeat("名").take(60).collect();
+    let max: String = "名".repeat(60);
     assert!(service.rename(&partition, &id, &max).is_ok());
     let _ = std::fs::remove_dir_all(&dir);
 }

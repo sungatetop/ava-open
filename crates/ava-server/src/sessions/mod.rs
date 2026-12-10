@@ -932,6 +932,9 @@ impl SessionService {
         Ok(info)
     }
 
+    // create_impl 聚合会话创建的全部维度（分区/工作区/类型/工具/物化/父会话/
+    // 预分配 id），是内部统一入口而非零散 API，豁免参数数量上限。
+    #[allow(clippy::too_many_arguments)]
     async fn create_impl(
         &self,
         partition: &UserPartition,
