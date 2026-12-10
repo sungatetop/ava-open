@@ -66,12 +66,12 @@ impl TurnChangesRecorder {
         // sidecar 历史回灌先行：seq 计数器水合到 sidecar max+1，重启后新记录
         // 续接不撞号（每会话每进程仅首次真正读盘）。
         store.ensure_loaded(&session_id, sidecar.as_deref());
-        // Windows canonicalize 产物为 verbatim 形式（`\\?\C:\...`）：工具参数
-        // 与 git 输出均为普通绝对路径，strip_prefix 直接失配导致 path/display
-        // 回退绝对路径；统一剥离 verbatim 前缀后再作路径换算锚点。
-        let cwd = PathBuf::from(ava_harness::transcript::strip_verbatim_prefix(
-            &cwd.to_string_lossy(),
-        ));
+        // 路径换算锚点统一 canonical 化：git（`rev-parse --show-toplevel`）与
+        // `std::env::temp_dir`（Windows 下可能为 8.3 短路径）产出的路径形态与
+        // 入参 cwd 可能不一致，strip_prefix 失配会导致 path/display 回退绝对
+        // 路径、捕获补漏去重失效（同一文件重复列出）；canonical 化消除短路径
+        // 与分隔符差异，Windows verbatim 前缀（`\\?\C:\...`）一并剥离。
+        let cwd = canonical_path(&cwd);
         let scratch_dir = std::env::temp_dir().join(format!(
             "ava-turn-changes-{}",
             ava_harness::transcript::next_uuid()
@@ -474,6 +474,17 @@ async fn repo_toplevel(cwd: &Path) -> Option<PathBuf> {
         .ok()
         .map(|out| PathBuf::from(out.trim()))
         .filter(|p| !p.as_os_str().is_empty())
+        .map(|p| canonical_path(&p))
+}
+
+/// canonical 绝对路径：解析 8.3 短路径与符号链接，剥离 Windows verbatim 前缀
+/// （`\\?\C:\...`）；目标不存在等失败场景回退原路径。
+fn canonical_path(path: &Path) -> PathBuf {
+    std::fs::canonicalize(path)
+        .map(|p| {
+            PathBuf::from(ava_harness::transcript::strip_verbatim_prefix(&p.to_string_lossy()))
+        })
+        .unwrap_or_else(|_| path.to_path_buf())
 }
 
 fn home_dir() -> Option<PathBuf> {
