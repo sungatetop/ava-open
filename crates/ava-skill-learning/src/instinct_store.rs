@@ -242,7 +242,7 @@ pub fn decay_instinct_confidence(
         if (next_conf - stored.instinct.confidence).abs() < f64::EPSILON {
             continue;
         }
-        let mut updated = stored.clone();
+        let mut updated = stored;
         updated.instinct.confidence = next_conf;
         updated.instinct.updated_at = now_iso();
         save_instinct(updated, options)?;

@@ -96,7 +96,6 @@ pub fn extract_tool_error_resolutions(
                 .unwrap_or_else(|| format!("{tool_name} failed")),
             success
                 .tool_output
-                .clone()
                 .unwrap_or_else(|| format!("{tool_name} succeeded")),
         ];
         base.evidence_outcome = Some(ObservationOutcome::Success);
