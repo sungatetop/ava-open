@@ -80,6 +80,11 @@ async fn assembled_output_drives_agent_loop() {
         std::env::temp_dir().join(format!("ava_assembly_loop_data_{}", std::process::id()));
     std::fs::create_dir_all(&ws).unwrap();
     std::fs::create_dir_all(&data_dir).unwrap();
+    // Windows TEMP 可能解析为 8.3 短路径（如 RUNNER~1）；装配层以 canonical
+    // 长路径注入 system_prompt，断言须对齐同一形态（剥离 verbatim 前缀）。
+    let ws = std::path::PathBuf::from(ava_harness::transcript::strip_verbatim_prefix(
+        &std::fs::canonicalize(&ws).unwrap().to_string_lossy(),
+    ));
 
     let mut router = ava_server::providers::ProviderRouter::new();
     router.register_openai_route(
