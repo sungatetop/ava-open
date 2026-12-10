@@ -61,6 +61,14 @@ jobs:
       - name: Rust cache
         uses: Swatinem/rust-cache@v2
 
+      # sherpa-onnx-sys build.rs 对 target/sherpa-onnx-prebuilt/<stem>/lib 只判
+      # 目录存在不验内容；历史上截断下载留下的残缺目录会被 rust-cache 跨 run
+      # 复用，导致链接期 could not find native static library。构建前清掉，
+      # 强制从 fetch 步骤校验过的归档重新解压。
+      - name: Purge sherpa prebuilt cache
+        shell: bash
+        run: rm -rf target/sherpa-onnx-prebuilt
+
       # 说明：examples（冒烟示例脚本）存在与 workspace 严格 lints 不兼容的存量
       # 代码，暂不纳入 CI 门禁；lib/bins/tests（生产代码与测试）全覆盖。
 
