@@ -310,6 +310,10 @@ impl SandboxManager for RecordingSandbox {
 async fn sandbox_exec_receives_single_element_command_contract() {
     let root = tmp_root("exec_contract");
     fs::create_dir_all(&root).unwrap();
+    // Windows TEMP 可能解析为 8.3 短路径；Workspace::new 内部 canonicalize
+    // 展开短名并剥离 verbatim 前缀，cwd 断言锚点须与其对齐（workspace_tests
+    // 同款约定）。
+    let root = crate::workspace::canonicalize_or(root);
     let sandbox = Arc::new(RecordingSandbox::new());
     let run_shell = tool(&root, false)
         .with_sandbox(sandbox.clone())
