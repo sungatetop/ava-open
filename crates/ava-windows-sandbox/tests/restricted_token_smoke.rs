@@ -13,7 +13,6 @@ use std::ffi::c_void;
 use std::path::Path;
 
 use windows_sys::Win32::Foundation::HANDLE;
-use windows_sys::Win32::Security::TokenElevationType;
 
 /// 用当前进程 token 创建只读受限 token。
 fn make_restricted_token() -> anyhow::Result<HANDLE> {
@@ -39,23 +38,25 @@ fn restricted_token_has_capability_sid_and_write_restriction() {
     let has_users_sid = groups.iter().any(|g| g.sid == users_sid);
     assert!(has_users_sid, "受限 token 应包含 BUILTIN\\Users capability SID");
 
-    // 2. restriction flag 应该生效：LUA_TOKEN / WRITE_RESTRICTED 标志后，
-    //    TokenElevationType 应为 Limited（非 Full/Default）。
-    let mut elev: u32 = 0;
+    // 2. restriction flag 应该生效：CreateRestrictedToken 产物必须带 restricted
+    //    标记（TokenIsRestricted）。不用 TokenElevationType 断言——它反映宿主
+    //    启动上下文（UAC 语境）：服务拉起的 CI 进程为 Default(1)、管理员提权
+    //    进程为 Full(2)、普通用户为 Limited(3)，与本测试的限制性无关。
+    let mut restricted: u32 = 0;
     let mut needed: u32 = 0;
     let ok = unsafe {
         windows_sys::Win32::Security::GetTokenInformation(
             token,
-            TokenElevationType,
-            &mut elev as *mut u32 as *mut c_void,
+            windows_sys::Win32::Security::TokenIsRestricted,
+            &mut restricted as *mut u32 as *mut c_void,
             4,
             &mut needed,
         )
     };
-    assert_ne!(ok, 0, "GetTokenInformation(TokenElevationType) 失败");
-    assert_eq!(
-        elev, 3, // TokenElevationTypeLimited
-        "受限 token 应该是 Limited elevation，实际 {elev}"
+    assert_ne!(ok, 0, "GetTokenInformation(TokenIsRestricted) 失败");
+    assert_ne!(
+        restricted, 0,
+        "CreateRestrictedToken 产物应为 restricted token"
     );
 }
 
