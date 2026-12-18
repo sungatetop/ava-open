@@ -17,6 +17,8 @@ use std::path::Path;
 use serde_json::json;
 use serde_json::Value;
 
+use crate::app_identity::{normalize_app_key, AppIdentity, UNKNOWN_APP_KEY};
+
 /// 一个已枚举的可见顶层窗口（纯数据，便于归组与单测）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct AppWindow {
@@ -341,9 +343,46 @@ unsafe fn describe_window(hwnd: windows_sys::Win32::Foundation::HWND) -> Option<
 /// 供 `UiAction` 由 ref 登记项的 pid 反查应用身份（ADR-003 D5）。
 /// Windows 由 UIA 后端使用；macOS 由 `ui_action_tool` 授权判定使用（AX 后端）。
 pub(crate) fn app_key_of_pid(pid: u32) -> String {
-    query_process_exe(pid)
-        .map(|path| crate::app_identity::normalize_app_key(&path))
-        .unwrap_or_else(|| crate::app_identity::UNKNOWN_APP_KEY.to_string())
+    identity_of_pid(pid).app_key
+}
+
+/// 进程 pid → 应用授权身份（`app_id` + `app_key` + exe 路径）。
+///
+/// 供审批目标识别由 ref 登记项的 pid 反查应用身份（ADR-018 D2）；exe 取不到
+/// （如更高完整性级别进程）时各项回退 [`UNKNOWN_APP_KEY`] / 空串。
+pub(crate) fn identity_of_pid(pid: u32) -> AppIdentity {
+    identity_of_exe(query_process_exe(pid).as_deref())
+}
+
+/// 窗口标题 → 应用授权身份（精确匹配，大小写不敏感）。
+///
+/// 供审批目标识别在既无 `app_id` 也无 ref pid 时兜底（ADR-018 D2）。
+pub(crate) fn identity_of_window_title(title: &str) -> Option<AppIdentity> {
+    let want = title.trim();
+    if want.is_empty() {
+        return None;
+    }
+    enumerate_windows()
+        .ok()?
+        .into_iter()
+        .find(|window| window.title.eq_ignore_ascii_case(want))
+        .map(|window| identity_of_exe(window.exe_path.as_deref()))
+}
+
+/// exe 路径 → 应用授权身份（取不到时回退 [`UNKNOWN_APP_KEY`] / 空串）。
+fn identity_of_exe(exe_path: Option<&str>) -> AppIdentity {
+    match exe_path {
+        Some(path) => AppIdentity {
+            app_id: derive_app_id(Some(path), UNKNOWN_APP_KEY),
+            app_key: normalize_app_key(path),
+            exe_path: path.to_string(),
+        },
+        None => AppIdentity {
+            app_id: UNKNOWN_APP_KEY.to_string(),
+            app_key: UNKNOWN_APP_KEY.to_string(),
+            exe_path: String::new(),
+        },
+    }
 }
 
 /// `app_id` → 规范化应用授权键（按 `app_id` 归组可见窗口取 exe 路径）。

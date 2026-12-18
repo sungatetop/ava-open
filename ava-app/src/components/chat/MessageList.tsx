@@ -47,6 +47,18 @@ const turnListVariants: Variants = {
   visible: { transition: { staggerChildren: 0.04 } },
 };
 
+/** 在途卡 React key（ADR-018 D5）：审批卡以 `tool_call_id` 为身份，计划/目录卡用
+ *  内容键；缺标识时退回下标（历史行为），避免整列重挂或同请求叠加多张卡。 */
+function approvalKeyOf(approval: PendingApproval, index: number): string {
+  const ev = approval.event;
+  if (ev.type === "permission_required" && ev.request.tool_call_id) {
+    return `approval-${ev.request.tool_call_id}`;
+  }
+  if (ev.type === "plan_proposed") return `plan-${ev.plan}`;
+  if (ev.type === "directory_requested") return `directory-${ev.path}`;
+  return `approval-${index}`;
+}
+
 export function MessageList({ messages, isLoading, onSuggestionClick, approvals, onSubmitApproval, sessionId, onEditMessage, onForkMessage, onCancelSteering, onEditSteering, onRetry, onContinue }: MessageListProps) {
   const storePendingApprovals = useChatStore((s) => s.pendingApprovals);
   const currentSessionId = useChatStore((s) => s.currentSessionId);
@@ -291,7 +303,7 @@ export function MessageList({ messages, isLoading, onSuggestionClick, approvals,
           {pendingApprovals
             .map((p, i) => (
               <ApprovalCard
-                key={`approval-${i}`}
+                key={approvalKeyOf(p, i)}
                 event={p.event}
                 sessionId={sessionId}
                 onSubmit={onSubmitApproval}

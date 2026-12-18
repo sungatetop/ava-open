@@ -78,8 +78,8 @@ mod rules;
 
 // 会话权限判定层供 bridges::approval 审批桥复用（M7 审批流，M10 装配切换）。
 pub use mode::{
-    plan_mode_text, ApprovalTier, SessionModeState, SessionPermissionEngine, TierExecModeSource,
-    WorkflowState,
+    plan_mode_text, ApprovalTier, Capability, SessionModeState, SessionPermissionEngine,
+    TierExecModeSource, WorkflowState,
 };
 pub use rules::{Pattern, PermissionRuleStore, Rule, RuleBehavior, SessionRuleSet};
 
@@ -186,6 +186,9 @@ pub struct SessionService {
     max_consecutive_wakes: Option<u32>,
     /// 共享工作区信任存储（会话钩子 trust 门控：未受信任工作区不触发任何钩子）。
     trust: Arc<std::sync::Mutex<crate::trust::WorkspaceTrustStore>>,
+    /// 电脑操作审批目标识别器（ADR-018）：与 `ui_toolset` 共享同一 `UiState`，
+    /// 由 `build_run_handle` 注入会话审批桥。`None` = 未装配（测试 / 非桌面平台）。
+    cua_targets: Option<ava_computer::CuaApprovalTargets>,
     /// 记忆索引注入（M2）：装配期把 `MEMORY.md` 索引注入系统提示词（零轮次
     /// 被动召回）；`None` = 关闭（`AVA_MEMORY_INJECTION=off` 或未装配）。
     memory_injection: Option<crate::assembly::MemoryInjection>,
@@ -286,6 +289,7 @@ impl SessionService {
             consecutive_wake_runs: std::sync::Mutex::new(HashMap::new()),
             max_consecutive_wakes: None,
             trust,
+            cua_targets: None,
             memory_injection: None,
             memory: None,
             app_settings: None,
@@ -308,6 +312,16 @@ impl SessionService {
     /// 对齐 dsh `maxConsecutiveWakes` unset 默认。
     pub fn with_wake_budget(mut self, max: u32) -> Self {
         self.max_consecutive_wakes = Some(max);
+        self
+    }
+
+    /// 装配期注入电脑操作审批目标识别器（ADR-018）：`ui_toolset` 产出的识别器
+    /// 由构建方回填，会话审批桥据此对只读动作免批、对应用身份留痕。
+    pub fn with_cua_targets(
+        mut self,
+        targets: ava_computer::CuaApprovalTargets,
+    ) -> Self {
+        self.cua_targets = Some(targets);
         self
     }
 
@@ -428,7 +442,7 @@ impl SessionService {
     /// / 尚未持久化 meta 时返回 `None`）。
     fn changes_sidecar_path(&self, partition: &UserPartition, session_id: &str) -> Option<PathBuf> {
         let ws = self
-            .load_meta(partition)
+            .load_meta(&partition)
             .get(session_id)?
             .workspace_path
             .clone();
@@ -602,7 +616,7 @@ impl SessionService {
         // 级别 2：会话内选择（已落盘 meta 或 lazy creation 进程内登记）。
         if let Some(sid) = session_id {
             let from_meta = self
-                .load_meta(partition)
+                .load_meta(&partition)
                 .get(sid)
                 .and_then(|m| m.model_selection.clone());
             let selection = from_meta.or_else(|| {
@@ -1837,7 +1851,7 @@ impl SessionService {
     ///
     /// transcript 路径与 [`Self::build_registry`] 的 `todo_store` 派生同源：
     /// workspace_path → SessionStore 项目目录 → `<sessionId>.jsonl` 反扫，
-    /// 供前端会话恢复时拉取。
+    /// 供前端会话恢复时拉取（对齐 Qbot「快照 + 增量事件」模式）。
     pub fn todos(
         &self,
         partition: &UserPartition,
@@ -2421,7 +2435,7 @@ impl SessionService {
             workspace_path: workspace_paths
                 .get(&workspace_id)
                 .cloned()
-                .unwrap_or(workspace_id),
+                .unwrap_or_else(|| workspace_id),
             session_type,
             updated_at: file_mtime_str(&path),
             agent_type: None,

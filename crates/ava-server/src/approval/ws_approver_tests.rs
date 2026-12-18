@@ -18,6 +18,8 @@ fn request(tool_name: &str, arguments: Value) -> PermissionRequest {
         reason: "test".into(),
         tool_call_id: Some("call-1".into()),
         source_agent_id: None,
+        subject: None,
+        suggest: None,
     }
 }
 

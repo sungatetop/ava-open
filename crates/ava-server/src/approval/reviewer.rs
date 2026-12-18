@@ -1,9 +1,10 @@
-//! 自动审批档 AI 审核（Reviewer）：Auto 档命中 Critical 时先经单次 LLM 调用三态裁决
-//! （`approve` / `escalate` / `deny`）。
+//! 自动审批档 AI 审核（Reviewer）：**只在确定要弹卡后**运行，用一句话说明「这次
+//! 操作看起来要做什么」并给出建议默认项（ADR-019）。
 //!
-//! 设计权威：`docs/ava-server/solutions/auto-approval-reviewer-plan.md`。对齐 onion
-//! `LlmReviewer` 的单次调用 / 30s 硬超时 / fail-closed 形态，额外引入用户意图快照
-//! 与三态裁决（存疑转人工而非直接拒绝）。
+//! 设计权威：`docs/ava-server/solutions/auto-approval-reviewer-plan.md`、
+//! `docs/ava-computer/decisions/adr-019-reviewer-advisory-on-card.md`。审核结论不再
+//! 改变判定：`Approve` / `Deny` 统一降级为卡片建议项；调用失败 / 超时 / 输出无法
+//! 解析时卡片照常弹出，理由前缀标注 `AI 审核未完成：`。
 //!
 //! 非目标：不做规则学习（`deny` 不写规则层）、不引入 agent loop、不改判定内核。
 
@@ -48,14 +49,14 @@ pub struct ReviewInput {
     pub intent: IntentSnapshot,
 }
 
-/// 三态裁决。
+/// 三态裁决（审核结论，ADR-019 D2：不再决定放行/阻断，只作卡片建议项）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ReviewDecision {
-    /// 自动放行。
+    /// 建议放行（卡片照弹，默认项指向「仅允许本次」）。
     Approve { reason: String },
-    /// 存疑：转人工审批卡（附审核意见）。
+    /// 存疑：弹卡并附审核意见（不预设默认项）。
     Escalate { reason: String },
-    /// 阻断（reason 对模型可见）。
+    /// 建议拒绝（卡片照弹，默认项指向「拒绝」）。
     Deny { reason: String },
 }
 
@@ -143,7 +144,8 @@ impl Default for ReviewerConfig {
         Self {
             enabled: true,
             model: None,
-            timeout_ms: 30_000,
+            // ADR-019 D4：审核发生在弹卡之前，用户等待上限压到 5s；超时即「照弹 + 未完成」。
+            timeout_ms: 5_000,
             intent_messages: 6,
             intent_tool_calls: 8,
             intent_max_bytes: 6144,
@@ -364,7 +366,8 @@ fn truncate_chars(text: &str, max_chars: usize) -> String {
 }
 
 /// 基于 Provider 的审核器：单次非流式调用，禁止思考（思考型模型会把预算耗在
-/// reasoning 上），30s 硬超时，失败/超时一律 `Escalate`（fail-closed 到人工）。
+/// reasoning 上），5s 硬超时；失败 / 超时 / 输出无法解析一律 `Escalate` 并在理由
+/// 前缀标注 `AI 审核未完成：`（ADR-019 D3：卡片照弹，不隐含放行或拒绝）。
 pub struct LlmAutoReviewer {
     provider: Arc<dyn Provider>,
     model: String,
@@ -372,7 +375,7 @@ pub struct LlmAutoReviewer {
 }
 
 impl LlmAutoReviewer {
-    pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
+    pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(5);
 
     pub fn new(provider: Arc<dyn Provider>, model: impl Into<String>) -> Self {
         Self {
@@ -440,7 +443,7 @@ impl LlmAutoReviewer {
                     }
                     "escalate" | "ask" => {
                         return ReviewDecision::Escalate {
-                            reason: default_reason(reason, "AI 审核存疑，转人工确认"),
+                            reason: default_reason(reason, "AI 审核存疑"),
                         };
                     }
                     "deny" | "reject" => {
@@ -462,7 +465,7 @@ impl LlmAutoReviewer {
         }
         if lower.starts_with("escalate") || lower.starts_with("ask") {
             return ReviewDecision::Escalate {
-                reason: default_reason(reason, "AI 审核存疑，转人工确认"),
+                reason: default_reason(reason, "AI 审核存疑"),
             };
         }
         if lower.starts_with("deny") || lower.starts_with("reject") {
@@ -471,7 +474,7 @@ impl LlmAutoReviewer {
             };
         }
         ReviewDecision::Escalate {
-            reason: "审核输出无法解析，转人工确认".to_string(),
+            reason: "AI 审核未完成：审核输出无法解析".to_string(),
         }
     }
 }
@@ -485,13 +488,16 @@ impl AutoReviewer for LlmAutoReviewer {
             {
                 Ok(Ok(response)) => Self::parse_decision(&response.text()),
                 Ok(Err(err)) => {
-                    tracing::warn!(error = %err, "AI 审核调用失败，转人工");
+                    tracing::warn!(error = %err, "AI 审核调用失败，卡片照弹");
                     ReviewDecision::Escalate {
-                        reason: format!("审核调用失败：{err}"),
+                        reason: format!("AI 审核未完成：调用失败（{err}）"),
                     }
                 }
                 Err(_) => ReviewDecision::Escalate {
-                    reason: format!("审核超时（{}ms），转人工", self.timeout.as_millis()),
+                    reason: format!(
+                        "AI 审核未完成：审核超时（{}ms）",
+                        self.timeout.as_millis()
+                    ),
                 },
             }
         })

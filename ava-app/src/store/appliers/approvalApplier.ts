@@ -7,6 +7,22 @@ import type { EngineEvent } from "../../types/engine";
 import { updateMessage } from "./shared";
 import type { ChatRuntimeCtx, ChatRuntimeState } from "./shared";
 
+/** 在途卡去重键（ADR-018 D5）：审批卡以 `tool_call_id` 为身份——WS 重连重放或
+ *  同一请求重复下发时不再叠加第二张卡；计划/目录卡沿用其内容键（与
+ *  `approval_resolved` 的 `kind+key` 口径一致）。 */
+function pendingKeyOf(event: EngineEvent): string | null {
+  switch (event.type) {
+    case "permission_required":
+      return event.request.tool_call_id ? `approval:${event.request.tool_call_id}` : null;
+    case "plan_proposed":
+      return `plan:${event.plan}`;
+    case "directory_requested":
+      return `directory:${event.path}`;
+    default:
+      return null;
+  }
+}
+
 export function applyApprovalEvent(
   prev: ChatRuntimeState,
   event: EngineEvent,
@@ -41,11 +57,16 @@ export function applyApprovalEvent(
 
     case "permission_required":
     case "plan_proposed":
-    case "directory_requested":
+    case "directory_requested": {
+      const key = pendingKeyOf(event);
+      if (key && prev.pendingApprovals.some((p) => pendingKeyOf(p.event) === key)) {
+        return prev;
+      }
       return {
         ...prev,
         pendingApprovals: [...prev.pendingApprovals, { event }],
       };
+    }
 
     case "approval_resolved": {
       // 审批/提问/目录/计划卡唯一权威收口信号（无超时审批设计）：按 kind+key

@@ -11,6 +11,8 @@ fn usage_stats_maps_snapshot_fields() {
         input_tokens: 10,
         output_tokens: 5,
         cached_tokens: 0,
+        cache_read_tokens: 0,
+        cache_write_tokens: 0,
         cost_usd: 0.0,
     };
     let stats = UsageStats {

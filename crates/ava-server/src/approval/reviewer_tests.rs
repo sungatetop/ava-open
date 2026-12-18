@@ -179,25 +179,31 @@ async fn provider_reply_maps_to_decision() {
 
 #[tokio::test]
 #[serial]
-async fn provider_error_escalates() {
+async fn provider_error_escalates_with_incomplete_prefix() {
+    // ADR-019 D3：失败不拒绝，卡片照弹，理由前缀标注「AI 审核未完成：」。
     let decision = reviewer(StubBehavior::Fail).review(input()).await;
-    assert!(
-        matches!(decision, ReviewDecision::Escalate { .. }),
-        "{decision:?}"
-    );
+    match decision {
+        ReviewDecision::Escalate { reason } => {
+            assert!(reason.starts_with("AI 审核未完成："), "reason={reason}");
+        }
+        other => panic!("期望 Escalate：{other:?}"),
+    }
 }
 
 #[tokio::test]
 #[serial]
-async fn timeout_escalates() {
+async fn timeout_escalates_with_incomplete_prefix() {
     let decision = reviewer(StubBehavior::Slow(Duration::from_millis(200)))
         .with_timeout(Duration::from_millis(10))
         .review(input())
         .await;
-    assert!(
-        matches!(decision, ReviewDecision::Escalate { .. }),
-        "{decision:?}"
-    );
+    match decision {
+        ReviewDecision::Escalate { reason } => {
+            assert!(reason.starts_with("AI 审核未完成："), "reason={reason}");
+            assert!(reason.contains("审核超时"), "reason={reason}");
+        }
+        other => panic!("期望 Escalate：{other:?}"),
+    }
 }
 
 #[test]
@@ -217,7 +223,8 @@ fn config_defaults_apply_when_section_missing() {
     let config = ReviewerConfig::from_settings(&json!({}));
     // 配置缺省时启用（环境逃生舱可能关闭，此处只断言结构与默认值口径）。
     assert_eq!(config.model, None);
-    assert_eq!(config.timeout_ms, 30_000);
+    // ADR-019 D4：审核在弹卡前运行，默认 5s 硬超时（超时即「照弹 + 未完成」）。
+    assert_eq!(config.timeout_ms, 5_000);
     assert_eq!(config.intent_messages, 6);
     assert_eq!(config.intent_tool_calls, 8);
     assert_eq!(config.intent_max_bytes, 6144);

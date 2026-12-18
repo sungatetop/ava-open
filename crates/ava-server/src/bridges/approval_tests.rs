@@ -8,7 +8,7 @@ use crate::approval::reviewer::{
     AutoReview, AutoReviewer, IntentSnapshot, ReviewDecision, ReviewInput, ReviewRecord,
 };
 use crate::sessions::{
-    ApprovalTier, Rule, RuleBehavior, SessionModeState, SessionRuleSet, WorkflowState,
+    ApprovalTier, Capability, Rule, RuleBehavior, SessionModeState, SessionRuleSet, WorkflowState,
 };
 use futures_util::future::BoxFuture;
 
@@ -406,17 +406,17 @@ fn auto_bridge_with(
 }
 
 #[tokio::test]
-async fn auto_tier_reviewer_approve_passes_without_manual_card() {
+async fn auto_tier_reviewer_approve_only_suggests_on_card() {
     let emitted: Emitted = Arc::new(Mutex::new(Vec::new()));
     let records = Arc::new(Mutex::new(Vec::new()));
-    // 人工审批器固定 Deny：若误走人工路径必然阻断，可反证短路面。
+    // 人工审批器固定 Once：审核若越权放行则不会弹卡，可反证「只建议不判定」（ADR-019 D2）。
     let reviewer = StubReviewer::new(ReviewDecision::Approve {
         reason: "与意图一致".into(),
     });
     let bridge = auto_bridge_with(
         ApprovalTier::Auto,
         Arc::clone(&reviewer),
-        Arc::new(FakeApprover::new(ApprovalOutcome::Deny)),
+        Arc::new(FakeApprover::new(ApprovalOutcome::Once)),
         Arc::clone(&emitted),
         Arc::clone(&records),
     );
@@ -429,10 +429,16 @@ async fn auto_tier_reviewer_approve_passes_without_manual_card() {
         .await
         .is_none());
     assert_eq!(reviewer.calls(), 1);
-    assert!(emitted
+    let emitted = emitted
         .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .is_empty());
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    assert_eq!(emitted.len(), 1, "Approve 仍必须弹卡");
+    assert_eq!(emitted[0].suggest.as_deref(), Some("approve"));
+    assert!(
+        emitted[0].reason.contains("AI 建议放行") && emitted[0].reason.contains("与意图一致"),
+        "reason={}",
+        emitted[0].reason
+    );
     let records = records
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -444,27 +450,37 @@ async fn auto_tier_reviewer_approve_passes_without_manual_card() {
 }
 
 #[tokio::test]
-async fn auto_tier_reviewer_deny_blocks_with_review_reason() {
+async fn auto_tier_reviewer_deny_only_suggests_on_card() {
+    let emitted: Emitted = Arc::new(Mutex::new(Vec::new()));
     let reviewer = StubReviewer::new(ReviewDecision::Deny {
         reason: "与用户意图无关的破坏性操作".into(),
     });
-    // 人工审批器固定 Once（若误走人工路径会放行），反证阻断来自审核裁决。
+    // 人工审批器固定 Once：Deny 若仍阻断则 handle 返回 Some(block)（ADR-019 D2 已移除阻断）。
     let bridge = auto_bridge_with(
         ApprovalTier::Auto,
         reviewer,
         Arc::new(FakeApprover::new(ApprovalOutcome::Once)),
-        Arc::new(Mutex::new(Vec::new())),
+        Arc::clone(&emitted),
         Arc::new(Mutex::new(Vec::new())),
     );
-    let result = bridge
+    assert!(bridge
         .handle(call(
             "PowerShell",
             serde_json::json!({"command": "rm -rf /"}),
         ))
         .await
-        .expect("blocked");
-    assert!(result.block);
-    assert_eq!(result.reason.as_deref(), Some("与用户意图无关的破坏性操作"));
+        .is_none());
+    let emitted = emitted
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    assert_eq!(emitted.len(), 1, "Deny 仍必须弹卡");
+    assert_eq!(emitted[0].suggest.as_deref(), Some("deny"));
+    assert!(
+        emitted[0].reason.contains("AI 建议拒绝")
+            && emitted[0].reason.contains("与用户意图无关的破坏性操作"),
+        "reason={}",
+        emitted[0].reason
+    );
 }
 
 #[tokio::test]
@@ -558,4 +574,107 @@ fn effective_metadata_unknown_tool_falls_back_to_default() {
     let m = bridge.effective_metadata(&call("Mystery", serde_json::json!({})));
     assert!(m.risk_level.is_empty());
     assert!(!m.requires_approval);
+}
+
+/// 注入电脑操作目标识别器的审批桥（ADR-018）：`computer` / `UiAction` 均按高风险
+/// 登记，用于验证只读豁免、会话托管与能力授权的免卡行为。
+fn cua_bridge(
+    tier: ApprovalTier,
+    state: Arc<SessionModeState>,
+    emitted: Emitted,
+) -> Arc<ApprovalBridge> {
+    let mut metadata = HashMap::new();
+    metadata.insert("computer".to_string(), meta("high"));
+    metadata.insert("UiAction".to_string(), meta("high"));
+    Arc::new(
+        ApprovalBridge::new(
+            SessionPermissionEngine { state },
+            metadata,
+            Arc::new(FakeApprover::new(ApprovalOutcome::Once)),
+            CancellationToken::new(),
+            collector_emitter(emitted),
+        )
+        .with_cua_targets(CuaApprovalTargets::default()),
+    )
+}
+
+fn emitted_requests(emitted: &Emitted) -> Vec<PermissionRequest> {
+    emitted
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone()
+}
+
+#[tokio::test]
+async fn read_only_computer_action_skips_card() {
+    // ADR-018 D3：screenshot / wait / cursor_position 二次修正为 low 免批。
+    let emitted: Emitted = Arc::new(Mutex::new(Vec::new()));
+    let bridge = cua_bridge(
+        ApprovalTier::Auto,
+        Arc::new(SessionModeState::new(ApprovalTier::Auto)),
+        Arc::clone(&emitted),
+    );
+    for action in ["screenshot", "wait", "cursor_position"] {
+        assert!(bridge
+            .handle(call("computer", serde_json::json!({ "action": action })))
+            .await
+            .is_none());
+    }
+    assert!(emitted_requests(&emitted).is_empty(), "只读动作不应弹卡");
+}
+
+#[tokio::test]
+async fn system_input_asks_once_per_session() {
+    // ADR-018 D5：无已授权目标应用的键鼠注入按会话能力询问一次。
+    let emitted: Emitted = Arc::new(Mutex::new(Vec::new()));
+    let state = Arc::new(SessionModeState::new(ApprovalTier::Auto));
+    let bridge = cua_bridge(ApprovalTier::Auto, Arc::clone(&state), Arc::clone(&emitted));
+    let args = serde_json::json!({ "action": "type", "text": "hi" });
+
+    assert!(bridge.handle(call("computer", args.clone())).await.is_none());
+    let asked = emitted_requests(&emitted);
+    assert_eq!(asked.len(), 1, "首次键鼠注入应弹一张卡");
+    assert_eq!(
+        asked[0].subject.as_ref().map(|s| s.kind.as_str()),
+        Some("system_input")
+    );
+
+    state.grant_capability(Capability::SystemInput);
+    assert!(bridge.handle(call("computer", args)).await.is_none());
+    assert_eq!(emitted_requests(&emitted).len(), 1, "授予能力后不再弹卡");
+}
+
+#[tokio::test]
+async fn unknown_ui_target_asks_once_per_session() {
+    // ADR-018 D6：目标身份不可识别（无 ref / 无 app_id）→ 会话能力 unknown_app。
+    let emitted: Emitted = Arc::new(Mutex::new(Vec::new()));
+    let state = Arc::new(SessionModeState::new(ApprovalTier::Auto));
+    let bridge = cua_bridge(ApprovalTier::Auto, Arc::clone(&state), Arc::clone(&emitted));
+    let args = serde_json::json!({ "ref": 7, "action": "click" });
+
+    assert!(bridge.handle(call("UiAction", args.clone())).await.is_none());
+    let asked = emitted_requests(&emitted);
+    assert_eq!(asked.len(), 1, "未识别目标首次应弹一张卡");
+    assert_eq!(
+        asked[0].subject.as_ref().map(|s| s.kind.as_str()),
+        Some("unknown_app")
+    );
+
+    state.grant_capability(Capability::UnknownAppTarget);
+    assert!(bridge.handle(call("UiAction", args)).await.is_none());
+    assert_eq!(emitted_requests(&emitted).len(), 1, "授予能力后不再弹卡");
+}
+
+#[tokio::test]
+async fn manual_tier_ignores_session_trust() {
+    // ADR-018 D1：托管只在 `Auto` 档生效，`Manual` 保持逐次确认。
+    let emitted: Emitted = Arc::new(Mutex::new(Vec::new()));
+    let state = Arc::new(SessionModeState::new(ApprovalTier::Manual));
+    state.grant_capability(Capability::SystemInput);
+    state.allow_session_app("notepad");
+    let bridge = cua_bridge(ApprovalTier::Manual, state, Arc::clone(&emitted));
+
+    let args = serde_json::json!({ "action": "type", "text": "hi" });
+    assert!(bridge.handle(call("computer", args.clone())).await.is_none());
+    assert_eq!(emitted_requests(&emitted).len(), 1, "manual 档逐次确认");
 }

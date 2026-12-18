@@ -97,9 +97,16 @@ function PreviewCard({ entry }: { entry: PreviewWindowState }) {
           叶子元素上，父容器的属性对子元素无效。 */}
       <div className="flex h-7 shrink-0 items-center gap-1.5 px-2" data-tauri-drag-region>
         <MonitorPlay size={12} className="shrink-0 text-[var(--color-accent)]" />
-        <span className="min-w-0 flex-1 truncate text-11 font-medium text-[var(--color-text-primary)]" data-tauri-drag-region>
-          {entry.title}
-        </span>
+        <Tooltip
+          content={entry.title}
+          variant="multiline"
+          side="bottom"
+          wrapperClassName="flex min-w-0 flex-1"
+        >
+          <span className="min-w-0 flex-1 truncate text-11 font-medium text-[var(--color-text-primary)]" data-tauri-drag-region>
+            {entry.title}
+          </span>
+        </Tooltip>
         <Tooltip content={entry.pinned ? "已固定（不随空闲/回合结束自动关闭）" : "固定预览"} side="bottom" wrapperClassName="inline-flex shrink-0">
           <button
             type="button"

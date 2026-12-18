@@ -28,6 +28,23 @@ pub enum ApprovalOutcome {
     Deny,
 }
 
+/// 审批目标主题（通用结构，不绑定具体工具 crate）：说明本次调用「在操作什么」，
+/// 供审批卡展示与按类别提供授权选项（应用 / 系统键鼠 / 未知目标）。
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ApprovalSubject {
+    /// 主题类别：`app`（可识别归属应用）/ `system_input`（系统级键鼠接管）/
+    /// `unknown_app`（目标应用不可识别，如高权限进程）。
+    pub kind: String,
+    /// 展示标签（应用名 / 「系统级键鼠」等），供卡片标题使用。
+    pub label: String,
+    /// 目标应用 id（`kind=app` 时有值）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app_id: Option<String>,
+    /// 目标应用可执行文件路径（便于用户辨识，可能为空）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exe_path: Option<String>,
+}
+
 /// 权限请求（审批的 out-of-band 载荷）。
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct PermissionRequest {
@@ -39,6 +56,13 @@ pub struct PermissionRequest {
     /// 发起请求的子智能体 id（权限桥接时由宿主注入，供审批 UI 展示来源徽标）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_agent_id: Option<String>,
+    /// 审批目标主题（电脑操作等「有明确操作对象」的工具填写；旧客户端忽略）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subject: Option<ApprovalSubject>,
+    /// AI 审核的「建议默认项」（ADR-019 D2）：`approve` / `deny`；审核未完成或未
+    /// 启用时为空（卡片照弹，不隐式推荐）。仅作 UI 提示，不影响判定结果。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub suggest: Option<String>,
 }
 
 /// 权限审批回调（out-of-band，业务层实现 —— 例如转为 Inbox item）。

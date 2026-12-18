@@ -9,6 +9,8 @@ fn permission_request(call_id: &str) -> ava_harness::tools::PermissionRequest {
         reason: "需要执行命令".to_string(),
         tool_call_id: Some(call_id.to_string()),
         source_agent_id: None,
+        subject: None,
+        suggest: None,
     }
 }
 

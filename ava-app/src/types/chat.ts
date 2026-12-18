@@ -1,7 +1,7 @@
 export type MessageRole = "user" | "assistant" | "system" | "tool" | "notice";
 
 import type { MentionData } from "../utils/mentionConstants";
-import type { ContextEntry } from "./engine";
+import type { ContextEntry, TokenUsage } from "./engine";
 import type { ReasoningEffort } from "./models";
 
 export interface Message {
@@ -87,12 +87,7 @@ export interface Message {
   steerChannel?: "steer" | "queue";
   /** 本步真实用量（step_end 事件回填到该步的 assistant 消息；live-only，历史回读缺省）。
    *  轨迹视图据此展示真实 token 与耗时，替代按消息时间戳推算。 */
-  stepUsage?: {
-    input_tokens: number;
-    output_tokens: number;
-    cached_tokens: number;
-    cost_usd: number;
-  };
+  stepUsage?: TokenUsage;
   /** 本步完成时刻（step_end 到达时间，ISO 8601；live-only）。 */
   completedAt?: string;
   /** 本步所属请求边界（step_end 的 turn/step；live-only）。

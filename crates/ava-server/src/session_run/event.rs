@@ -22,25 +22,34 @@ use ava_providers::Usage;
 pub type ContextUsage = TranscriptContextUsage;
 
 /// 一轮 run 的用量快照（`usage_updated` / `run_end` / `step_end` 载荷；
-/// `cached_tokens` 含提示缓存读写，`cost_usd` 为 run 内累计美元成本）。
+/// `input_tokens` 为未命中缓存的新鲜输入，`cache_read_tokens` / `cache_write_tokens`
+/// 为提示缓存读/写分项，`cached_tokens` 恒等于两者之和（保留给既有消费方），
+/// `cost_usd` 为 run 内累计美元成本）。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 pub struct UsageSnapshot {
     pub input_tokens: u64,
     pub output_tokens: u64,
     pub cached_tokens: u64,
+    pub cache_read_tokens: u64,
+    pub cache_write_tokens: u64,
     pub cost_usd: f64,
 }
 
 impl From<&Usage> for UsageSnapshot {
     /// 内核 provider 用量 → 会话快照（E3 转换收敛：单次模型调用的换算口径
     /// 收敛到唯一实现，`step_end` / `usage_updated` / run 内累计三处消费
-    /// 同一入口）。`cached_tokens` 合并 cache read/write；`cost_usd` 在
+    /// 同一入口）。`cached_tokens` 为 cache read/write 之和；读写分项一并下发，
+    /// 供前端按 `read / (input + read + write)` 派生缓存命中率。`cost_usd` 在
     /// provider 层不可得，取零（成本只在子代理 presentation 路径累计）。
     fn from(usage: &Usage) -> Self {
+        let cache_read_tokens = usage.cache_read as u64;
+        let cache_write_tokens = usage.cache_write as u64;
         Self {
             input_tokens: usage.input_tokens as u64,
             output_tokens: usage.output_tokens as u64,
-            cached_tokens: (usage.cache_read + usage.cache_write) as u64,
+            cached_tokens: cache_read_tokens + cache_write_tokens,
+            cache_read_tokens,
+            cache_write_tokens,
             cost_usd: 0.0,
         }
     }
@@ -54,6 +63,8 @@ impl std::ops::AddAssign<&Usage> for UsageSnapshot {
         self.input_tokens += delta.input_tokens;
         self.output_tokens += delta.output_tokens;
         self.cached_tokens += delta.cached_tokens;
+        self.cache_read_tokens += delta.cache_read_tokens;
+        self.cache_write_tokens += delta.cache_write_tokens;
     }
 }
 

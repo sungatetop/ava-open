@@ -30,7 +30,7 @@ function ApprovalCardInner({ event, onSubmit, sessionId }: ApprovalCardProps) {
   const [rejecting, setRejecting] = useState(false);
   const [feedback, setFeedback] = useState("");
 
-  const doReply = async (payload: { decision?: ApprovalDecision; answer?: string; granted?: boolean; plan?: string; mode?: "interactive" | "auto"; feedback?: string; verdict?: "approve" | "keep_planning" | "dismissed" }) => {
+  const doReply = async (payload: { decision?: ApprovalDecision; answer?: string; granted?: boolean; plan?: string; mode?: "interactive" | "auto"; feedback?: string; verdict?: "approve" | "keep_planning" | "dismissed"; capability?: "system_input" | "unknown_app" }) => {
     if (!currentSessionId) return;
     setSubmitting(true);
     const tool_call_id =
@@ -45,12 +45,20 @@ function ApprovalCardInner({ event, onSubmit, sessionId }: ApprovalCardProps) {
       mode: payload.mode,
       feedback: payload.feedback,
       verdict: payload.verdict,
+      capability: payload.capability,
     });
     setSubmitting(false);
   };
 
   if (event.type === "permission_required") {
     const { request } = event;
+    // 审批目标（ADR-018 D5/D6）：后端按目标类型下发 `subject`，卡片据此收敛选项——
+    // 可识别应用给「本会话 / 总是」，系统键鼠与未识别目标只给「本会话」（会话内存
+    // 态，不落盘）。旧后端无 `subject` 时退回既有选项（带 `app_id` 的走每应用授权）。
+    const subject = request.subject ?? null;
+    const appTarget = subject?.kind === "app" || (!subject && typeof request.arguments?.app_id === "string");
+    const capability: "system_input" | "unknown_app" | null =
+      subject?.kind === "system_input" || subject?.kind === "unknown_app" ? subject.kind : null;
     // M9 来源徽标：子代理审批桥的请求带 `subagent:{agent_id}`，提示授权作用于子 run。
     const subagentId = request.source_agent_id?.startsWith("subagent:")
       ? request.source_agent_id.slice("subagent:".length)
@@ -87,6 +95,12 @@ function ApprovalCardInner({ event, onSubmit, sessionId }: ApprovalCardProps) {
             {REASON_LABELS[request.reason] ?? request.reason}
           </div>
         )}
+        {subject && (
+          <div className="mb-3 text-12 text-[var(--color-text-tertiary)]">
+            目标：<span className="font-semibold text-[var(--color-text-secondary)]">{subject.label}</span>
+            {subject.kind === "unknown_app" && <span className="ml-1">（身份不可识别，仅本会话有效）</span>}
+          </div>
+        )}
         {request.arguments && Object.keys(request.arguments).length > 0 && (
           <pre className="mb-3 max-h-40 overflow-auto rounded-sm bg-[var(--color-bg-input)] p-2 text-12 text-[var(--color-text-secondary)]">
             {JSON.stringify(request.arguments, null, 2)}
@@ -96,19 +110,31 @@ function ApprovalCardInner({ event, onSubmit, sessionId }: ApprovalCardProps) {
           {/* 主按钮「仅允许本次」（走查 C-3）：原「允许一次」易被读成「一次之后
               还要再确认」；「仅」明确作用域只到本次调用。 */}
           <button disabled={submitting} onClick={() => doReply({ decision: "once" })} className="px-3 py-1.5 text-12 font-semibold rounded-sm bg-[var(--color-accent)] text-[var(--color-text-on-accent)] hover:bg-[var(--color-accent-hover)] disabled:opacity-50">
-            仅允许本次
+            仅允许本次{request.suggest === "approve" ? "（AI 建议）" : ""}
           </button>
-          <button disabled={submitting} onClick={() => doReply({ decision: "always_tool" })} className="px-3 py-1.5 text-12 font-semibold rounded-sm border border-[var(--color-border-default)] text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)] disabled:opacity-50">
-            始终允许该工具
-          </button>
-          {/* 每应用授权（ADR-003 D8）：仅语义通道操作带 app_id 时提供，限定为「该应用」而非「该工具」。 */}
-          {typeof request.arguments?.app_id === "string" && (
+          {!subject && (
+            <button disabled={submitting} onClick={() => doReply({ decision: "always_tool" })} className="px-3 py-1.5 text-12 font-semibold rounded-sm border border-[var(--color-border-default)] text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)] disabled:opacity-50">
+              始终允许该工具
+            </button>
+          )}
+          {appTarget && (
+            <button disabled={submitting} onClick={() => doReply({ decision: "session_app" })} className="px-3 py-1.5 text-12 font-semibold rounded-sm border border-[var(--color-border-default)] text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)] disabled:opacity-50">
+              本会话允许此应用
+            </button>
+          )}
+          {/* 每应用授权（ADR-003 D8）：仅可识别应用提供，限定为「该应用」而非「该工具」。 */}
+          {appTarget && (
             <button disabled={submitting} onClick={() => doReply({ decision: "always_app" })} className="px-3 py-1.5 text-12 font-semibold rounded-sm border border-[var(--color-border-default)] text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)] disabled:opacity-50">
               总是允许此应用
             </button>
           )}
+          {capability && (
+            <button disabled={submitting} onClick={() => doReply({ decision: "session_capability", capability })} className="px-3 py-1.5 text-12 font-semibold rounded-sm border border-[var(--color-border-default)] text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)] disabled:opacity-50">
+              {capability === "system_input" ? "本会话允许键鼠接管" : "本会话允许该目标"}
+            </button>
+          )}
           <button disabled={submitting} onClick={() => doReply({ decision: "deny" })} className="px-3 py-1.5 text-12 font-semibold rounded-sm border border-[var(--color-error-muted)] text-[var(--color-error)] hover:bg-[var(--color-error-subtle)] disabled:opacity-50">
-            拒绝
+            拒绝{request.suggest === "deny" ? "（AI 建议）" : ""}
           </button>
         </div>
       </div>

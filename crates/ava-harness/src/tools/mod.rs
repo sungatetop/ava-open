@@ -22,7 +22,9 @@ pub use image_budget::{
     resolve_file_image_refs, resolve_file_image_refs_async, strip_all_media, IMAGE_TOKEN_ESTIMATE,
     MAX_CONTEXT_IMAGES, MAX_FILE_BYTES, MAX_IMAGE_BYTES, MAX_IMAGE_PIXELS, MAX_REQUEST_BODY_BYTES,
 };
-pub use permission::{ApprovalOutcome, Approver, Decision, PermissionEngine, PermissionRequest};
+pub use permission::{
+    ApprovalOutcome, ApprovalSubject, Approver, Decision, PermissionEngine, PermissionRequest,
+};
 pub use ports::{
     DirectoryRequester, PlanApprover, PlanDecision, PlanMode, QuestionAsker, SessionContext,
     SessionObserver, ToolOutcomeKind,

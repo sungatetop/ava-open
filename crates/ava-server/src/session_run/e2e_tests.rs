@@ -579,6 +579,7 @@ impl SessionRunHost {
             session_approval: std::sync::OnceLock::new(),
             escalation_emit: Arc::new(std::sync::OnceLock::new()),
             auto_review: None,
+            cua_targets: None,
         }
     }
 }

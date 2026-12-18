@@ -170,6 +170,10 @@ pub(crate) struct SessionRunHandle {
     pub(crate) escalation_emit: Arc<OnceLock<ApprovalEmitter>>,
     /// AI 审核装配（Auto 档 Critical 调用的三态裁决；`None` = 未启用）。
     pub(crate) auto_review: Option<Arc<AutoReview>>,
+    /// 电脑操作审批目标识别器（ADR-018 D2/D3）：注入审批桥后只读动作降级为
+    /// 免审批，并让 `ref` / 窗口标题反查出的应用身份进入审计留痕。
+    /// `None` = 未装配（测试 / 非桌面平台），退回逐动作审核。
+    pub(crate) cua_targets: Option<ava_computer::CuaApprovalTargets>,
 }
 
 impl SessionRunHandle {
@@ -320,6 +324,11 @@ impl SessionRunHandle {
         };
         let bridge = match &self.auto_review {
             Some(auto_review) => bridge.with_auto_review(Arc::clone(auto_review)),
+            None => bridge,
+        };
+        // 电脑操作目标识别（ADR-018 D2/D3）：唯一收口点，主/共享两条桥同源注入。
+        let bridge = match &self.cua_targets {
+            Some(targets) => bridge.with_cua_targets(targets.clone()),
             None => bridge,
         };
         bridge.with_review_emit(review_emit)

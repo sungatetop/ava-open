@@ -1,11 +1,16 @@
 //! 信任 / 授权 / 审批 / 提问 / 计划回填端点。
 
+use std::sync::Arc;
+
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::Json;
 use serde_json::{json, Value};
 
+use ava_computer::AppIdentity;
+use ava_server::approval::ws_approver::ReplyMatch;
 use ava_server::sessions::autotitle::title_from;
+use ava_server::sessions::{Capability, SessionModeState};
 use ava_server::ws::handle_ws;
 
 use crate::SharedState;
@@ -78,6 +83,49 @@ fn session_id_of(body: &Value) -> String {
         .to_string()
 }
 
+/// 回填命中项的目标应用身份（ADR-018 D2）：优先用回填时由 `ref` / `window_title`
+/// 反查出的 `app_key`（模型未携带 `app_id` 时仍可落盘），否则退回 `arguments.app_id`
+/// 反查。`unknown`（未识别目标）不参与应用级信任，返回 `None`。
+fn reply_app_identity(reply: &ReplyMatch) -> Option<AppIdentity> {
+    match (reply.app_key.clone(), reply.app_id.clone()) {
+        (Some(app_key), Some(app_id)) if app_key != ava_computer::UNKNOWN_APP_KEY => {
+            Some(AppIdentity {
+                app_id,
+                app_key,
+                exe_path: reply.exe_path.clone().unwrap_or_default(),
+            })
+        }
+        _ => reply
+            .app_id
+            .as_deref()
+            .and_then(ava_computer::resolve_app_identity),
+    }
+}
+
+/// 会话两轴状态（先水合，防旁路缺省创建使重启后 plan 门禁丢失）；会话不存在
+/// 或读元数据失败时返回 `None`（会话级信任不生效，仅本次放行）。
+async fn mode_state_of(
+    state: &SharedState,
+    identity: &Identity,
+    session_id: &str,
+) -> Option<Arc<SessionModeState>> {
+    use std::path::Path;
+    let info = state
+        .sessions
+        .get(identity.partition(), session_id)
+        .await
+        .ok()?;
+    state
+        .sessions
+        .ensure_mode_hydrated(identity.partition(), session_id);
+    Some(
+        state
+            .sessions
+            .session_modes()
+            .state_for_workspace(session_id, Path::new(&info.workspace_path)),
+    )
+}
+
 /// POST /v1/approvals/reply：前端回填审批决策。
 ///
 /// 载荷：`{ session_id, decision, tool_call_id, answer?, granted? }`。
@@ -91,6 +139,9 @@ fn session_id_of(body: &Value) -> String {
 /// `always_app` 决策（CUA 审批卡「总是允许此应用」，ADR-003 D8 / ADR-005）只
 /// 放行本次调用，并把目标应用写入 `always/allow` 每应用授权；**不**落工具级
 /// 会话授权，否则会在本会话内对所有应用免批。
+///
+/// `session_app` / `session_capability` 决策（ADR-018 D5/D6）把信任写进会话
+/// 内存态（`SessionModeState`），不落任何磁盘文件，程序重启即失效。
 pub async fn approval_reply(
     State(state): State<SharedState>,
     identity: Identity,
@@ -112,7 +163,8 @@ pub async fn approval_reply(
         .unwrap_or_default()
         .to_string();
 
-    let outcome = match body.get("decision").and_then(|v| v.as_str()) {
+    let decision = body.get("decision").and_then(|v| v.as_str());
+    let outcome = match decision {
         Some("once") => ApprovalOutcome::Once,
         Some("always_tool") => ApprovalOutcome::AlwaysTool,
         Some("always_command") => ApprovalOutcome::AlwaysCommand,
@@ -120,9 +172,27 @@ pub async fn approval_reply(
         // 应用级授权由下方副作用写入。不能映射为 AlwaysTool——那会让**所有**
         // 应用在本会话内免批，与该按钮语义相反。
         Some("always_app") => ApprovalOutcome::Once,
+        // 「本会话允许此应用」/「本会话内不再询问此类目标」（ADR-018 D5/D6）：同样
+        // 只放行本次调用，会话级信任写 `SessionModeState`（内存态，不落盘）。
+        Some("session_app" | "session_capability") => ApprovalOutcome::Once,
         _ => ApprovalOutcome::Deny,
     };
-    let always_app = body.get("decision").and_then(|v| v.as_str()) == Some("always_app");
+    let always_app = decision == Some("always_app");
+    let session_app = decision == Some("session_app");
+    // 会话能力（ADR-018 D6）：`capability` 为必填；非法值在回填前即拒绝，避免
+    // 「卡片已收敛但会话授权未生效」的静默不一致。
+    let capability = if decision == Some("session_capability") {
+        let raw = body.get("capability").and_then(|v| v.as_str()).ok_or((
+            StatusCode::BAD_REQUEST,
+            "missing capability".to_string(),
+        ))?;
+        Some(Capability::from_capability_str(raw).ok_or((
+            StatusCode::BAD_REQUEST,
+            format!("unknown capability: {raw}"),
+        ))?)
+    } else {
+        None
+    };
 
     let matched = {
         // 归属校验（阶段 C）：恢复表登记的会话即唯一合法回填方；session_id
@@ -183,31 +253,47 @@ pub async fn approval_reply(
             }
         }
     }
+    // 会话级信任（ADR-018 D5/D6）：只写 `SessionModeState`（内存），既不落
+    // `permission-rules.json` 也不落 `cua-consents.json`；新会话重新询问一次。
+    if session_app && matched.is_some() {
+        match matched.as_ref().and_then(reply_app_identity) {
+            Some(ident) => {
+                if let Some(mode_state) = mode_state_of(&state, &identity, &session_id).await {
+                    mode_state.allow_session_app(&ident.app_key);
+                }
+            }
+            None => eprintln!(
+                "[ava-server] session_app: cannot resolve target app, approved once only"
+            ),
+        }
+    }
+    if let Some(capability) = capability {
+        if matched.is_some() {
+            if let Some(mode_state) = mode_state_of(&state, &identity, &session_id).await {
+                mode_state.grant_capability(capability);
+            }
+        }
+    }
     // 「总是允许此应用」（ADR-003 D8 / ADR-005 D2）：把目标应用写入 `always/allow`
     // 每应用授权，后续同应用的语义操作经免批分支（D7）放行，其他应用仍需审批。
     // 应用身份不可解析或回填未命中的，退化为一次性放行，不落任何持久授权（D4）。
-    if always_app {
-        if let (Some(app_id), true) = (
-            matched.as_ref().and_then(|reply| reply.app_id.clone()),
-            matched.is_some(),
-        ) {
-            match ava_computer::resolve_app_identity(&app_id) {
-                Some(ident) => {
-                    if let Err(err) = state.cua_consents.set_in(
-                        identity.partition(),
-                        &ident.app_key,
-                        ava_server::cua_consent::ConsentDecision::Allow,
-                        ava_server::cua_consent::ConsentScope::Always,
-                        &ident.app_id,
-                        &ident.exe_path,
-                    ) {
-                        eprintln!("[ava-server] per-app consent write failed: {err}");
-                    }
+    if always_app && matched.is_some() {
+        match matched.as_ref().and_then(reply_app_identity) {
+            Some(ident) => {
+                if let Err(err) = state.cua_consents.set_in(
+                    identity.partition(),
+                    &ident.app_key,
+                    ava_server::cua_consent::ConsentDecision::Allow,
+                    ava_server::cua_consent::ConsentScope::Always,
+                    &ident.app_id,
+                    &ident.exe_path,
+                ) {
+                    eprintln!("[ava-server] per-app consent write failed: {err}");
                 }
-                None => eprintln!(
-                    "[ava-server] always_app: cannot resolve app '{app_id}', approved once only"
-                ),
             }
+            None => eprintln!(
+                "[ava-server] always_app: cannot resolve target app, approved once only"
+            ),
         }
     }
     if matched.is_none() {

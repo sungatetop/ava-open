@@ -704,7 +704,7 @@ async fn build_state(
         });
     }
     // Computer Use 原子工具（截屏 + 键鼠控制）+ 语义化桌面操作（Windows UIA，T4c 原生化）。
-    // `enabled=false` 时不注册 `computer`；`ui_tools` 语义通道不受该开关限制（ADR-002 D4/D5）。
+    // `enabled=false` 时不注册 `computer`；`ui_toolset` 语义通道不受该开关限制（ADR-002 D4/D5）。
     // 每应用授权门同时接入后台输入路由（键鼠 action 携带窗口目标时 deny 短路，ADR-008 D6）。
     // 访问钩子驱动实时预览订阅（ADR-008 D7 / ADR-015 D4）。
     if computer_use.enabled() {
@@ -717,7 +717,9 @@ async fn build_state(
             Some(cua_preview.access_hook()),
         ));
     }
-    sessions_extra_native.extend(ava_computer::ui_tools(cua_consents.gate()));
+    // 语义化桌面工具集与其审批目标识别器（ADR-018：应用级托管的身份反查入口）。
+    let (ui_tools, cua_targets) = ava_computer::ui_toolset(cua_consents.gate());
+    sessions_extra_native.extend(ui_tools);
     // 广场（ava_square）协作工具（T4c 原生化）：发现实例 / 论坛 / 资源。
     // 以本实例身份（instance_id）作为 author_id；registry_url 从 app_settings 的
     // square 分节读取（缺省时跳过装配，避免无广场地址时暴露不可用工具）。
@@ -818,8 +820,11 @@ async fn build_state(
         .collect();
     // 会话级 WS 审批器：引擎审批请求经前端审批卡片回填（`POST /v1/approvals/reply`）。
     // 注入每应用授权查询（ADR-003 D7）：已授权应用的语义操作直接免批。
+    // 注入目标识别器（ADR-018 D2）：`ref` / 窗口标题同样能反查出应用身份。
     let ws_approver = Arc::new(
-        ava_server::approval::WsApprover::new().with_app_consent(cua_consents.gate()),
+        ava_server::approval::WsApprover::new()
+            .with_app_consent(cua_consents.gate())
+            .with_cua_targets(cua_targets.clone()),
     );
     let approver: Arc<dyn Approver> = Arc::clone(&ws_approver) as Arc<dyn Approver>;
     // 会话级 WS 提问回填器：引擎 `AskUserQuestion` 回答经前端提问卡片回填（`POST /v1/questions/answer`）。
@@ -964,7 +969,8 @@ async fn build_state(
         .with_memory_injection(memory_injection)
         .with_app_settings(app_settings.clone())
         .with_model_store(Arc::clone(&models_store))
-        .with_auth(Arc::clone(&auth)),
+        .with_auth(Arc::clone(&auth))
+        .with_cua_targets(cua_targets),
     );
     // CUA 预览回合结束倒计时（ADR-008 D6 / ADR-015）：挂接 RunEnd 观察者扇出
     // （与 butler 结算回灌共存），任一会话回合结束全体预览进入 10s 倒计时。

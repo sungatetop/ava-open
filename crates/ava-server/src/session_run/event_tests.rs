@@ -85,6 +85,8 @@ fn serializes_to_flat_engine_shaped_json() {
             reason: "write".into(),
             tool_call_id: Some("c1".into()),
             source_agent_id: None,
+            subject: None,
+            suggest: None,
         },
     });
     let v = serde_json::to_value(&e).unwrap();
@@ -117,6 +119,8 @@ fn turn_end_run_end_and_tool_end_field_names_match_engine_contract() {
             input_tokens: 100,
             output_tokens: 20,
             cached_tokens: 5,
+            cache_read_tokens: 5,
+            cache_write_tokens: 0,
             cost_usd: 0.1
         },
         context: Some(ContextUsage {
@@ -136,7 +140,7 @@ fn turn_end_run_end_and_tool_end_field_names_match_engine_contract() {
             "outcome": "completed",
             "reason": "completed",
             "iterations": 2,
-            "usage": {"input_tokens": 100, "output_tokens": 20, "cached_tokens": 5, "cost_usd": 0.1},
+            "usage": {"input_tokens": 100, "output_tokens": 20, "cached_tokens": 5, "cache_read_tokens": 5, "cache_write_tokens": 0, "cost_usd": 0.1},
             "context": {"used_tokens": 120, "max_tokens": 200000, "used_percent": 1},
             "uuid": "u-re",
         })
@@ -161,7 +165,7 @@ fn turn_end_run_end_and_tool_end_field_names_match_engine_contract() {
             "outcome": "model_error",
             "reason": "error",
             "iterations": 1,
-            "usage": {"input_tokens": 0, "output_tokens": 0, "cached_tokens": 0, "cost_usd": 0.0},
+            "usage": {"input_tokens": 0, "output_tokens": 0, "cached_tokens": 0, "cache_read_tokens": 0, "cache_write_tokens": 0, "cost_usd": 0.0},
             "context": null,
             "errors": ["boom"],
             "uuid": "",
@@ -400,6 +404,8 @@ fn loop_event_wire_snapshots() {
             input_tokens: 10,
             output_tokens: 5,
             cached_tokens: 2,
+            cache_read_tokens: 2,
+            cache_write_tokens: 0,
             cost_usd: 0.01
         },
     });
@@ -409,7 +415,7 @@ fn loop_event_wire_snapshots() {
             "type": "step_end",
             "turn": 1,
             "step": 1,
-            "usage": {"input_tokens": 10, "output_tokens": 5, "cached_tokens": 2, "cost_usd": 0.01},
+            "usage": {"input_tokens": 10, "output_tokens": 5, "cached_tokens": 2, "cache_read_tokens": 2, "cache_write_tokens": 0, "cost_usd": 0.01},
         })
     );
 
@@ -418,6 +424,8 @@ fn loop_event_wire_snapshots() {
             input_tokens: 10,
             output_tokens: 5,
             cached_tokens: 2,
+            cache_read_tokens: 2,
+            cache_write_tokens: 0,
             cost_usd: 0.01
         },
         context: Some(ContextUsage {
@@ -430,7 +438,7 @@ fn loop_event_wire_snapshots() {
         serde_json::to_value(&e).unwrap(),
         json!({
             "type": "usage_updated",
-            "usage": {"input_tokens": 10, "output_tokens": 5, "cached_tokens": 2, "cost_usd": 0.01},
+            "usage": {"input_tokens": 10, "output_tokens": 5, "cached_tokens": 2, "cache_read_tokens": 2, "cache_write_tokens": 0, "cost_usd": 0.01},
             "context": {"used_tokens": 120, "max_tokens": 200000, "used_percent": 1},
         })
     );
@@ -453,6 +461,8 @@ fn loop_event_wire_snapshots() {
             input_tokens: 10,
             output_tokens: 5,
             cached_tokens: 2,
+            cache_read_tokens: 2,
+            cache_write_tokens: 0,
             cost_usd: 0.01
         },
         context: None,
@@ -467,7 +477,7 @@ fn loop_event_wire_snapshots() {
             "outcome": "completed",
             "reason": "completed",
             "iterations": 3,
-            "usage": {"input_tokens": 10, "output_tokens": 5, "cached_tokens": 2, "cost_usd": 0.01},
+            "usage": {"input_tokens": 10, "output_tokens": 5, "cached_tokens": 2, "cache_read_tokens": 2, "cache_write_tokens": 0, "cost_usd": 0.01},
             "context": null,
             "uuid": "u-re",
         })
@@ -485,6 +495,8 @@ fn domain_event_wire_snapshots_approval_and_compaction() {
             reason: "执行命令".into(),
             tool_call_id: Some("c3".into()),
             source_agent_id: None,
+            subject: None,
+            suggest: None,
         },
     });
     assert_eq!(
@@ -846,4 +858,36 @@ fn domain_event_wire_snapshots_subagent_and_live_only() {
             ],
         })
     );
+}
+
+/// 缓存分项换算：`cached_tokens` 恒等于读写之和，读写分项可区分（ADR-016 D1）。
+#[test]
+fn usage_snapshot_splits_cache_read_and_write() {
+    let usage = ava_providers::Usage {
+        input_tokens: 900,
+        output_tokens: 40,
+        cache_read: 2400,
+        cache_write: 100,
+    };
+    assert_eq!(
+        UsageSnapshot::from(&usage),
+        UsageSnapshot {
+            input_tokens: 900,
+            output_tokens: 40,
+            cached_tokens: 2500,
+            cache_read_tokens: 2400,
+            cache_write_tokens: 100,
+            cost_usd: 0.0,
+        }
+    );
+
+    let mut accumulated = UsageSnapshot::default();
+    accumulated += &usage;
+    accumulated += &usage;
+    assert_eq!(
+        accumulated.cached_tokens,
+        accumulated.cache_read_tokens + accumulated.cache_write_tokens
+    );
+    assert_eq!(accumulated.cache_read_tokens, 4800);
+    assert_eq!(accumulated.cache_write_tokens, 200);
 }

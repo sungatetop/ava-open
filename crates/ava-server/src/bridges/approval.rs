@@ -9,9 +9,11 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
+use ava_computer::{CuaApprovalTargets, CuaAskTarget};
 use ava_harness::hooks::{BeforeToolCall, BeforeToolCallInput, BeforeToolCallResult};
 use ava_harness::tools::{
-    ApprovalOutcome, Approver, PermissionEngine, PermissionRequest, RiskClass, ToolMetadata,
+    ApprovalOutcome, ApprovalSubject, Approver, PermissionEngine, PermissionRequest, RiskClass,
+    ToolMetadata,
 };
 use ava_providers::ToolCall;
 use ava_toolkit::{SandboxEscalationDecision, SandboxEscalationRequest, SandboxEscalator};
@@ -20,7 +22,7 @@ use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
 use crate::approval::reviewer::{AutoReview, ReviewDecision, ReviewInput, ReviewRecord};
-use crate::sessions::{ApprovalTier, SessionPermissionEngine};
+use crate::sessions::{ApprovalTier, Capability, SessionPermissionEngine};
 
 /// 审批请求下发通道。M10 由装配方接会话 WS 广播 + 未决审批表（页面刷新恢复）；
 /// 测试注入收集器。保持类型化（`PermissionRequest`），信封序列化属 M10 适配层。
@@ -68,6 +70,9 @@ pub struct ApprovalBridge {
     auto_review: Option<Arc<AutoReview>>,
     /// 审核结果下发通道（None = 不下发）。
     review_emit: Option<ReviewEmitter>,
+    /// 电脑操作审批目标识别器（None = 未装配桌面工具集：电脑操作走逐动作审批；
+    /// 注入后启用只读动作豁免与应用级托管的身份反查，见 ADR-018）。
+    cua_targets: Option<CuaApprovalTargets>,
 }
 
 impl ApprovalBridge {
@@ -90,6 +95,7 @@ impl ApprovalBridge {
             audit: None,
             auto_review: None,
             review_emit: None,
+            cua_targets: None,
         }
     }
 
@@ -114,6 +120,7 @@ impl ApprovalBridge {
             audit: None,
             auto_review: None,
             review_emit: None,
+            cua_targets: None,
         }
     }
 
@@ -136,6 +143,81 @@ impl ApprovalBridge {
         self
     }
 
+    /// 注入电脑操作目标识别器（ADR-018）：启用只读动作豁免（D3）与审批审计的
+    /// `cua_kind` / `app_key` 留痕。不注入即维持逐动作审核（可回滚）。
+    pub fn with_cua_targets(mut self, targets: CuaApprovalTargets) -> Self {
+        self.cua_targets = Some(targets);
+        self
+    }
+
+    /// 电脑操作审批目标（未注入识别器 → [`CuaAskTarget::None`]）。
+    fn cua_target_of(&self, call: &ToolCall) -> CuaAskTarget {
+        self.cua_targets
+            .as_ref()
+            .map_or(CuaAskTarget::None, |targets| {
+                targets.classify(&call.name, &call.arguments)
+            })
+    }
+
+    /// 审批目标主题（ADR-018 D4）：把识别结果翻译成通用 [`ApprovalSubject`]，
+    /// 供审批卡展示「在操作什么」并按类别给出授权选项。
+    fn subject_of(&self, call: &ToolCall) -> Option<ApprovalSubject> {
+        let text = |key: &str| {
+            call.arguments
+                .get(key)
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        };
+        match self.cua_target_of(call) {
+            CuaAskTarget::App(identity) => Some(ApprovalSubject {
+                kind: "app".into(),
+                label: identity.app_id.clone(),
+                app_id: Some(identity.app_id),
+                exe_path: Some(identity.exe_path).filter(|path| !path.is_empty()),
+            }),
+            CuaAskTarget::SystemInput => Some(ApprovalSubject {
+                kind: "system_input".into(),
+                label: "系统级键鼠".into(),
+                app_id: None,
+                exe_path: None,
+            }),
+            CuaAskTarget::UnknownApp => {
+                let app_id = text("app_id");
+                let label = app_id
+                    .clone()
+                    .or_else(|| text("window_title"))
+                    .unwrap_or_else(|| "未识别目标".into());
+                Some(ApprovalSubject {
+                    kind: "unknown_app".into(),
+                    label,
+                    app_id,
+                    exe_path: None,
+                })
+            }
+            CuaAskTarget::None | CuaAskTarget::ReadOnly => None,
+        }
+    }
+
+    /// 会话级托管判定（ADR-018 D5/D6）：本会话已托管该应用，或已授予对应能力
+    /// （系统键鼠 / 未知目标）时静默放行，不再逐次弹卡。
+    ///
+    /// 持久每应用授权由 [`Approver::pre_approved`] 覆盖；此处只覆盖会话内存态。
+    /// `system_input_enabled` 仍是工具层硬门禁，本豁免只免除逐次询问。
+    fn session_trusted(&self, call: &ToolCall) -> bool {
+        let state = &self.permissions.state;
+        // ADR-018 D1：应用/能力托管只在 `Auto` 档生效；`Manual` 用户显式选择逐次确认，
+        // 不因会话内曾授予过信任而静默放行。
+        if state.tier() != ApprovalTier::Auto {
+            return false;
+        }
+        match self.cua_target_of(call) {
+            CuaAskTarget::App(identity) => state.has_session_app(&identity.app_key),
+            CuaAskTarget::SystemInput => state.has_capability(Capability::SystemInput),
+            CuaAskTarget::UnknownApp => state.has_capability(Capability::UnknownAppTarget),
+            CuaAskTarget::None | CuaAskTarget::ReadOnly => false,
+        }
+    }
+
     /// 落一条审批审计事件（无 sink 静默跳过）。
     fn audit_append(&self, kind: &str, payload: Value) {
         if let Some(audit) = &self.audit {
@@ -145,16 +227,22 @@ impl ApprovalBridge {
 
     /// 落 `approval/asked`（请求已下发，pending 决策）。
     fn audit_asked(&self, id: &str, call: &ToolCall, metadata: &ToolMetadata, reason: &str) {
-        self.audit_append(
-            "approval/asked",
-            serde_json::json!({
-                "id": id,
-                "tool": call.name,
-                "call_id": call.id,
-                "risk": metadata.risk_level,
-                "reason": reason,
-            }),
-        );
+        let target = self.cua_target_of(call);
+        let mut payload = serde_json::json!({
+            "id": id,
+            "tool": call.name,
+            "call_id": call.id,
+            "risk": metadata.risk_level,
+            "reason": reason,
+        });
+        // 电脑操作留痕（ADR-018 后果）：事后可回溯该卡片属于哪类目标、哪个应用。
+        if target != CuaAskTarget::None {
+            payload["cua_kind"] = Value::String(target.kind().to_string());
+            if let CuaAskTarget::App(identity) = &target {
+                payload["app_key"] = Value::String(identity.app_key.clone());
+            }
+        }
+        self.audit_append("approval/asked", payload);
     }
 
     /// 落 `approval/decided`（决策已知：用户决策 / 取消；asked 必有 decided）。
@@ -198,16 +286,27 @@ impl ApprovalBridge {
     /// 未知（未登记）失败关闭回退元工具自身元数据。其余直查侧表，未命中
     /// `unwrap_or_default()`（risk_level="" → `RiskClass::Read`）。
     fn effective_metadata(&self, call: &ToolCall) -> ToolMetadata {
-        let metadata = self.metadata.lock().unwrap_or_else(PoisonError::into_inner);
-        let wrapper = metadata.get(&call.name).cloned().unwrap_or_default();
-        if call.name != "ExecuteDeferredTool" {
-            return wrapper;
+        let mut metadata = {
+            let metadata = self.metadata.lock().unwrap_or_else(PoisonError::into_inner);
+            let wrapper = metadata.get(&call.name).cloned().unwrap_or_default();
+            if call.name != "ExecuteDeferredTool" {
+                wrapper
+            } else {
+                call.arguments
+                    .get("tool_name")
+                    .and_then(Value::as_str)
+                    .and_then(|name| metadata.get(name).cloned())
+                    .unwrap_or(wrapper)
+            }
+        };
+        // 只读电脑动作豁免（ADR-018 D3）：`screenshot` / `wait` / `cursor_position`
+        // 不注入任何输入、不改变桌面状态，按低风险免审批处理。与 `ExecuteDeferredTool`
+        // 转发同一机制（元数据层二次修正），避免只读观测也要打断用户。
+        if self.cua_target_of(call) == CuaAskTarget::ReadOnly {
+            metadata.risk_level = "low".into();
+            metadata.requires_approval = false;
         }
-        call.arguments
-            .get("tool_name")
-            .and_then(Value::as_str)
-            .and_then(|name| metadata.get(name).cloned())
-            .unwrap_or(wrapper)
+        metadata
     }
 
     /// Auto 档 + Exec/External 风险类时返回审核器（其余档位/风险类不走审核：
@@ -249,15 +348,28 @@ impl ApprovalBridge {
             reason: decision.reason.clone(),
             tool_call_id: Some(call.id.clone()),
             source_agent_id: None,
+            subject: self.subject_of(call),
+            suggest: None,
         };
         // 常驻授权前置检查：命中静默放行，
         // 不下发审批事件，避免已授权工具闪出审批卡。
-        if self.approver.pre_approved(&request).await {
+        // 电脑操作的每应用授权属「托管」范畴（ADR-018 D1），仅 `Auto` 档生效：
+        // `Manual` 档用户显式要求逐次确认，不因曾选过「总是允许此应用」而免批；
+        // 非 CUA 调用（`always_tool` / `always_command`）不受此收窄影响。
+        let managed_ok = self.permissions.state.tier() == ApprovalTier::Auto
+            || matches!(self.cua_target_of(call), CuaAskTarget::None);
+        if managed_ok && self.approver.pre_approved(&request).await {
             return None;
         }
-        // AI 审核（Auto 档 Critical）：先经 Reviewer 三态裁决——approve 直接放行、
-        // deny 阻断、escalate 转人工（审核意见并入审批卡理由）。取消竞速语义同
-        // 下方审批等待（返回 None 交还 harness preflight 复查取消）。
+        // 会话级托管（ADR-018 D5/D6）：本会话已托管该应用 / 已授予对应能力时
+        // 静默放行，免去同一应用反复弹卡（只存内存，新会话重新询问一次）。
+        if self.session_trusted(call) {
+            return None;
+        }
+        // AI 审核（ADR-019 D1）：仅在**确定要弹卡**之后运行——此处已越过常驻授权与
+        // 会话托管两道免批，说明卡片必然下发；已授权调用不承担审核延迟。
+        // 审核结论不改变判定（D2）：`Approve` / `Deny` 只写入卡片建议默认项与理由，
+        // 放行或拒绝都由用户在同一次点击里决定。
         if let Some(auto_review) = self.review_candidate(&metadata) {
             let started = std::time::Instant::now();
             let input = ReviewInput {
@@ -285,20 +397,24 @@ impl ApprovalBridge {
             let review_id = ava_harness::transcript::next_uuid();
             match review {
                 ReviewDecision::Approve { reason } => {
-                    self.audit_decided(&review_id, "auto-approved", Some(&reason));
-                    return None;
+                    self.audit_decided(&review_id, "suggested-approve", Some(&reason));
+                    request.suggest = Some("approve".into());
+                    request.reason = format!("{} · AI 建议放行：{}", decision.reason, reason);
                 }
                 ReviewDecision::Deny { reason } => {
-                    self.audit_decided(&review_id, "auto-rejected", Some(&reason));
-                    return Some(BeforeToolCallResult {
-                        block: true,
-                        reason: Some(reason),
-                        terminate: false,
-                    });
+                    self.audit_decided(&review_id, "suggested-deny", Some(&reason));
+                    request.suggest = Some("deny".into());
+                    request.reason = format!("{} · AI 建议拒绝：{}", decision.reason, reason);
                 }
                 ReviewDecision::Escalate { reason } => {
                     self.audit_decided(&review_id, "escalated", Some(&reason));
-                    request.reason = format!("{} · AI 审核：{}", decision.reason, reason);
+                    // 失败/超时/无法解析自带「AI 审核未完成：」前缀（ADR-019 D3），
+                    // 直接呈现；真正的存疑结论加「AI 审核：」标签。
+                    request.reason = if reason.starts_with("AI 审核") {
+                        format!("{} · {reason}", decision.reason)
+                    } else {
+                        format!("{} · AI 审核：{reason}", decision.reason)
+                    };
                 }
             }
         }
@@ -360,6 +476,8 @@ impl ApprovalBridge {
             reason: reason.clone(),
             tool_call_id: Some(call.id.clone()),
             source_agent_id: None,
+            subject: self.subject_of(call),
+            suggest: None,
         };
         // 审计同 handle：钩子 Ask 路径的 asked/decided 成对落盘。
         let ask_id = ava_harness::transcript::next_uuid();
@@ -448,6 +566,8 @@ impl SandboxEscalator for HostSandboxEscalator {
                 reason: req.denial_reason.clone(),
                 tool_call_id: Some(self.call_id(req)),
                 source_agent_id: None,
+                subject: None,
+                suggest: None,
             };
             // 常驻授权前置检查：命中静默放行，不下发审批卡（对齐 ApprovalBridge::handle）。
             if self.approver.pre_approved(&request).await {

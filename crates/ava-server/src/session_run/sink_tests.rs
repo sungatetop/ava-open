@@ -1,4 +1,4 @@
-#![allow(deprecated)]
+﻿#![allow(deprecated)]
 //! `sink` 模块单元测试（经 `#[path]` 挂载为兄弟测试模块）。
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -219,7 +219,7 @@ fn full_run_maps_to_engine_shaped_sequence() {
     let v = serde_json::to_value(&events[8]).unwrap();
     assert_eq!(
         v["usage"],
-        json!({"input_tokens": 190, "output_tokens": 15, "cached_tokens": 0, "cost_usd": 0.0})
+        json!({"input_tokens": 190, "output_tokens": 15, "cached_tokens": 0, "cache_read_tokens": 0, "cache_write_tokens": 0, "cost_usd": 0.0})
     );
     assert_eq!(v["context"]["used_tokens"], json!(100));
     assert_eq!(v["context"]["max_tokens"], json!(4096));
@@ -445,6 +445,8 @@ fn max_turns_and_denied_and_worker_fail() {
                 reason: "write".into(),
                 tool_call_id: Some("t2".into()),
                 source_agent_id: None,
+                subject: None,
+                suggest: None,
             },
         },
     );
@@ -681,7 +683,7 @@ fn spawn_agent_result_usage_aggregates_into_run_usage() {
     assert_eq!(v["type"], json!("run_end"));
     assert_eq!(
         v["usage"],
-        json!({"input_tokens": 850, "output_tokens": 65, "cached_tokens": 0, "cost_usd": 0.05})
+        json!({"input_tokens": 850, "output_tokens": 65, "cached_tokens": 0, "cache_read_tokens": 0, "cache_write_tokens": 0, "cost_usd": 0.05})
     );
 }
 

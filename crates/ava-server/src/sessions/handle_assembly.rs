@@ -599,6 +599,7 @@ pub(super) async fn build_run_handle(
         session_approval: std::sync::OnceLock::new(),
         escalation_emit: Arc::new(std::sync::OnceLock::new()),
         auto_review,
+        cua_targets: svc.cua_targets.clone(),
     });
     // 指令注入通知文案已迁至 instructions source 首轮基线注入时的回调下发
     // （on_first_baseline，通知时点与真实注入同 poll）。
@@ -616,31 +617,31 @@ pub(super) async fn get_or_load_handle(
     if let Some(handle) = svc.runtime.run_host.get().and_then(|host| host.handle(id)) {
         return Ok(handle);
     }
-    let meta = svc.load_meta(partition);
+    let meta = svc.load_meta(&partition);
     let m = match meta.get(id).cloned() {
         Some(m) => m,
         // 索引完好但缺该条目（历史损坏恢复遗漏/转正漏写）而 transcript 在盘：
         // 单条目自愈补建后继续恢复。磁盘即真相——列表本就扫盘可见，恢复句柄
         // 不得对同一会话报「未知会话」。
         None => svc
-            .heal_missing_meta(partition, id)
+            .heal_missing_meta(&partition, id)
             .ok_or_else(|| format!("未知会话: {id}"))?,
     };
     // butler 会话：transcript 落保留目录 `projects/_butler/`（与 create 路径
     // 一致，设计 §5.8）；其余会话按 meta.workspace_path 指纹恢复。
     let (ws, store) = if m.session_type == crate::butler::BUTLER_SESSION_TYPE {
         let ws = ava_harness::transcript::canonical_workspace_root(&svc.data_dir.join("butler"));
-        let store = SessionStore::butler_in(partition).map_err(|e| e.to_string())?;
+        let store = SessionStore::butler_in(&partition).map_err(|e| e.to_string())?;
         (ws, store)
     } else {
         let ws = PathBuf::from(&m.workspace_path);
         let ws = ava_harness::transcript::canonical_workspace_root(&ws);
-        let store = SessionStore::in_partition(partition, &ws).map_err(|e| e.to_string())?;
+        let store = SessionStore::in_partition(&partition, &ws).map_err(|e| e.to_string())?;
         (ws, store)
     };
     let session = store.load(id).map_err(|e| e.to_string())?;
     let (restore_scope, restore_tools) = svc
-        .restore_scope_and_tools(partition, &m.session_type, id)
+        .restore_scope_and_tools(&partition, &m.session_type, id)
         .await;
     // 会话级智能体绑定恢复（重启/重载后身份保持）；绑定的智能体已被删除 →
     // 清除绑定回退主智能体（容错，不阻塞会话）。主会话（未绑定专家）默认
@@ -662,11 +663,11 @@ pub(super) async fn get_or_load_handle(
                     "恢复会话：绑定的智能体已删除，回退主智能体并清除绑定"
                 );
                 agent_type = None;
-                let mut meta = svc.load_meta(partition);
+                let mut meta = svc.load_meta(&partition);
                 if let Some(m) = meta.get_mut(id) {
                     m.agent_type = None;
                 }
-                svc.save_meta(partition, &meta);
+                svc.save_meta(&partition, &meta);
             }
         }
     }
@@ -681,7 +682,7 @@ pub(super) async fn get_or_load_handle(
         .and_then(|host| host.resident_inbox(id));
     let handle = build_run_handle(
         svc,
-        partition,
+        &partition,
         &ws,
         id,
         &m.session_type,

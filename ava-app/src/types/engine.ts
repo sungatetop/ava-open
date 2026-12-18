@@ -10,6 +10,16 @@ import type { MessageDto } from "../api/sessions";
 import type { PresentedFileRef } from "./deliverables";
 import type { ProjectionKey } from "./projection";
 
+/** 审批目标（镜像 ava_harness::tools::ApprovalSubject）。 */
+export interface ApprovalSubject {
+  /** 目标类型：app（可识别应用）/ system_input（系统级键鼠）/ unknown_app（身份不可解析） */
+  kind: "app" | "system_input" | "unknown_app";
+  /** 展示名：应用名（`app_id`）或「系统级键鼠」等固定文案 */
+  label: string;
+  app_id?: string | null;
+  exe_path?: string | null;
+}
+
 /** 权限请求载荷（镜像 ava_tools::PermissionRequest）。 */
 export interface PermissionRequest {
   tool_name: string;
@@ -18,16 +28,41 @@ export interface PermissionRequest {
   tool_call_id?: string | null;
   /** 发起方标识（M9 子代理桥 / 阶段 6 A2A）：子代理审批桥填 `subagent:{agent_id}`；A2A 调用方轮次填 `name(instance_id)` 身份摘要；主会话为空。 */
   source_agent_id?: string | null;
+  /** 审批目标（ADR-018）：驱动卡片按目标类型渲染授权选项；非 CUA 工具缺省为空。 */
+  subject?: ApprovalSubject | null;
+  /** AI 审核建议默认项（ADR-019 D2）：approve / deny；未启用或审核未完成时为空。 */
+  suggest?: "approve" | "deny" | null;
 }
 
-/** 审批决策（镜像 ava_engine::ApprovalDecision）。`always_app` 仅用于 CUA 语义操作卡片的「总是允许此应用」。 */
-export type ApprovalDecision = "once" | "always_tool" | "always_command" | "always_app" | "deny";
+/** 审批决策（镜像 ava_engine::ApprovalDecision）。`always_app` / `session_app` 仅用于 CUA 审批卡；
+ *  `session_capability` 授予会话级能力（系统键鼠 / 未识别目标），随附 `capability` 值。 */
+export type ApprovalDecision =
+  | "once"
+  | "always_tool"
+  | "always_command"
+  | "always_app"
+  | "session_app"
+  | "session_capability"
+  | "deny";
 
 /** 上下文占用快照（镜像 ava_engine::event::ContextUsage，随 run_end / usage_updated / compaction_end 下发）。 */
 export interface ContextUsage {
   used_tokens: number;
   max_tokens: number;
   used_percent: number;
+}
+
+/** 模型用量快照（镜像 ava-server `UsageSnapshot`，`step_end` / `usage_updated` / `run_end` 同构，ADR-016）。
+ *  `input_tokens` 为未命中缓存的新鲜输入；`cache_read_tokens` / `cache_write_tokens` 为提示缓存读/写分项；
+ *  `cached_tokens` 恒等于两者之和（保留给既有消费方）。缓存命中率由前端按
+ *  `cache_read / (input + cache_read + cache_write)` 派生，后端不下发比率。 */
+export interface TokenUsage {
+  input_tokens: number;
+  output_tokens: number;
+  cached_tokens: number;
+  cache_read_tokens: number;
+  cache_write_tokens: number;
+  cost_usd: number;
 }
 
 /** 单项上下文注入（镜像 ava_engine::event::ContextEntry）。 */
@@ -87,13 +122,13 @@ export type EngineEvent =
   /** 工具执行结束：is_error 区分成败（denied 形态 = is_error + reason 携带拒绝原因、result 为 null）；uuid 与 tool_result item 同源。 */
   | { type: "tool_end"; turn: number; step: number; call_id?: string; name: string; is_error: boolean; reason?: string | null; result?: string | null; uuid?: string }
   /** 一步结束（一次 LLM 调用计一步，finally 语义——错误/取消步同样发射；usage 为本步 assistant 用量）。 */
-  | { type: "step_end"; turn: number; step: number; usage: { input_tokens: number; output_tokens: number; cached_tokens: number; cost_usd: number } }
-  | { type: "usage_updated"; usage: { input_tokens: number; output_tokens: number; cached_tokens: number; cost_usd: number }; context?: ContextUsage | null }
+  | { type: "step_end"; turn: number; step: number; usage: TokenUsage }
+  | { type: "usage_updated"; usage: TokenUsage; context?: ContextUsage | null }
   /** 单轮收口（每 turn 一次轻载荷）：reason 为本 turn 收口原因；run 级终态由 run_end 权威携带（一帧说清）。 */
   | { type: "turn_end"; turn: number; reason: "completed" | "aborted" | "error" | "limit_reached" }
   /** run 终态单帧（对齐 cc result）：outcome = completed / interrupted / model_error / max_turns_exceeded；
    *  errors 仅 model_error 携带模型错误详情；iterations 为完成 turn 数（对齐 cc num_turns）；uuid 与 result item 同源。 */
-  | { type: "run_end"; run_id?: string; outcome: "completed" | "interrupted" | "model_error" | "max_turns_exceeded"; reason?: "completed" | "aborted" | "error" | "limit_reached"; iterations: number; usage: { input_tokens: number; output_tokens: number; cached_tokens: number; cost_usd: number }; context?: ContextUsage | null; errors?: string[]; uuid?: string }
+  | { type: "run_end"; run_id?: string; outcome: "completed" | "interrupted" | "model_error" | "max_turns_exceeded"; reason?: "completed" | "aborted" | "error" | "limit_reached"; iterations: number; usage: TokenUsage; context?: ContextUsage | null; errors?: string[]; uuid?: string }
   /** steering 插话已入队待注入（server 层广播，live-only）。 */
   | { type: "input_queued"; id: string; text: string }
   /** steering 插话已注入下一轮上下文并落盘（引擎 drain 时发射，live-only）。uuid = steering user 条目血缘 id（RFC A-7 R2）。 */
@@ -151,6 +186,8 @@ export interface ApprovalReply {
   feedback?: string;
   /** plan_proposed 三分支裁决（对齐 onion PlanVerdict）：approve 批准并执行；keep_planning 保持计划模式携反馈修订；dismissed 用户关闭评审 */
   verdict?: "approve" | "keep_planning" | "dismissed";
+  /** `session_capability` 决策授予的会话能力（ADR-018 D6）：system_input / unknown_app */
+  capability?: "system_input" | "unknown_app";
 }
 
 /** 提问回答请求（Webview → ava-server /v1/questions/answer），与审批线完全分离。 */
@@ -162,7 +199,7 @@ export interface QuestionAnswerReply {
   answer: string;
 }
 
-/** 表单字段类型。 */
+/** 表单字段类型（对齐 Qbot schema）。 */
 export type QuestionFieldType =
   | "text"
   | "number"
@@ -176,7 +213,7 @@ export type QuestionFieldType =
   | "file"
   | "file-upload";
 
-/** 单个表单字段。 */
+/** 单个表单字段（对齐 Qbot schema fields[]）。 */
 export interface QuestionField {
   name: string;
   label?: string;
@@ -197,7 +234,7 @@ export interface QuestionField {
   children?: QuestionField[];
 }
 
-/** 结构化提问 schema（{type:'form', title, description, submit_label, fields[]}）。 */
+/** 结构化提问 schema（对齐 Qbot：{type:'form', title, description, submit_label, fields[]}）。 */
 export interface QuestionSchema {
   type?: string;
   title?: string;

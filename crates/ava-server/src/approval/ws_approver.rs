@@ -33,6 +33,11 @@ pub struct ReplyMatch {
     pub command: Option<String>,
     /// 目标应用 `app_id`（`always_app` 决策落每应用授权时使用，ADR-003 D8）。
     pub app_id: Option<String>,
+    /// 目标应用规范化授权键（`always_app` 落盘主键；仅带 `ref` 的调用由此补全，
+    /// 见 ADR-018 D2）。
+    pub app_key: Option<String>,
+    /// 目标应用可执行文件路径（授权记录附带信息，便于用户辨识）。
+    pub exe_path: Option<String>,
 }
 
 /// 待审批项：携带 tool_name 与命令，供「始终允许」决策写入会话级授权。
@@ -40,6 +45,8 @@ struct PendingEntry {
     tool_name: String,
     command: Option<String>,
     app_id: Option<String>,
+    app_key: Option<String>,
+    exe_path: Option<String>,
     sender: oneshot::Sender<ApprovalOutcome>,
 }
 
@@ -52,6 +59,9 @@ pub struct WsApprover {
     grants: Arc<RwLock<SessionGrants>>,
     /// 每应用授权查询（ADR-003 D7）：命中 allow 且调用带 `app_id` 时免批。
     app_consent: Option<ava_computer::AppConsentGate>,
+    /// 电脑操作审批目标识别器（ADR-018 D2）：注入后 `ref` / `window_title` 也能
+    /// 反查出目标应用，不再要求模型携带 `app_id`。
+    cua_targets: Option<ava_computer::CuaApprovalTargets>,
 }
 
 impl WsApprover {
@@ -60,16 +70,56 @@ impl WsApprover {
             pending: Arc::new(Mutex::new(HashMap::new())),
             grants: Arc::new(RwLock::new(SessionGrants::new())),
             app_consent: None,
+            cua_targets: None,
         }
     }
 
     /// 注入每应用授权查询（ADR-003 D7）：已授权应用在审批前直接放行。
     ///
     /// 仅对携带 `arguments.app_id` 的请求生效；只有窗口标题的请求无法确定
-    /// 单一归属应用，仍需逐次审批。
+    /// 单一归属应用，仍需逐次审批。注入 [`Self::with_cua_targets`] 后该限制解除。
     pub fn with_app_consent(mut self, gate: ava_computer::AppConsentGate) -> Self {
         self.app_consent = Some(gate);
         self
+    }
+
+    /// 注入电脑操作审批目标识别器（ADR-018 D2）：由 `app_id` / `ref` / 窗口标题
+    /// 反查目标应用，使应用级授权对只带 `ref` 的调用同样生效。
+    pub fn with_cua_targets(mut self, targets: ava_computer::CuaApprovalTargets) -> Self {
+        self.cua_targets = Some(targets);
+        self
+    }
+
+    /// 电脑操作审批目标（未注入识别器 → [`CuaAskTarget::None`]）。
+    fn cua_target_of(
+        &self,
+        request: &PermissionRequest,
+    ) -> ava_computer::CuaAskTarget {
+        self.cua_targets
+            .as_ref()
+            .map_or(ava_computer::CuaAskTarget::None, |targets| {
+                targets.classify(&request.tool_name, &request.arguments)
+            })
+    }
+
+    /// 待审批项的应用身份三元组（`app_id` / `app_key` / exe 路径）。
+    ///
+    /// 识别出目标应用时取反查结果（`always_app` 由此在仅有 `ref` 时也能落盘）；
+    /// 否则退回参数里的 `app_id`（身份未知，不落盘）。
+    fn cua_identity_fields(
+        &self,
+        request: &PermissionRequest,
+    ) -> (Option<String>, Option<String>, Option<String>) {
+        if let ava_computer::CuaAskTarget::App(identity) = self.cua_target_of(request) {
+            let exe_path = Some(identity.exe_path).filter(|path| !path.is_empty());
+            return (Some(identity.app_id), Some(identity.app_key), exe_path);
+        }
+        let app_id = request
+            .arguments
+            .get("app_id")
+            .and_then(|v| v.as_str())
+            .map(String::from);
+        (app_id, None, None)
     }
 
     /// 会话级常驻授权（供设置页读取 / 写入）。
@@ -93,6 +143,8 @@ impl WsApprover {
                 tool_name: entry.tool_name.clone(),
                 command: entry.command.clone(),
                 app_id: entry.app_id.clone(),
+                app_key: entry.app_key.clone(),
+                exe_path: entry.exe_path.clone(),
             })
     }
 
@@ -124,6 +176,8 @@ impl WsApprover {
                     tool_name: entry.tool_name,
                     command: entry.command,
                     app_id: entry.app_id,
+                    app_key: entry.app_key,
+                    exe_path: entry.exe_path,
                 })
             }
             None => None,
@@ -158,13 +212,27 @@ impl Approver for WsApprover {
                 return true;
             }
         }
-        self.app_consent
-            .as_ref()
-            .zip(request.arguments.get("app_id").and_then(|v| v.as_str()))
-            .and_then(|(gate, app_id)| {
-                ava_computer::resolve_app_identity(app_id).map(|identity| gate(&identity.app_key))
-            })
-            .is_some_and(|consent| consent == ava_computer::AppConsent::Allow)
+        let Some(gate) = self.app_consent.as_ref() else {
+            return false;
+        };
+        // 每应用授权（ADR-018 D1/D2）：身份由识别器反查（`app_id` 快路径 → `ref`
+        // 的 pid → 窗口标题），因此模型只带 `ref` 也能命中免批；只读动作在
+        // `ApprovalBridge::effective_metadata` 已降级为免审批，这里再兜一次。
+        // 未注入识别器时退回「只认 `arguments.app_id`」的旧语义。
+        let app_key = match self.cua_target_of(request) {
+            ava_computer::CuaAskTarget::App(identity) => identity.app_key,
+            ava_computer::CuaAskTarget::ReadOnly => return true,
+            _ => {
+                let Some(app_id) = request.arguments.get("app_id").and_then(|v| v.as_str()) else {
+                    return false;
+                };
+                match ava_computer::resolve_app_identity(app_id) {
+                    Some(identity) => identity.app_key,
+                    None => return false,
+                }
+            }
+        };
+        gate(&app_key) == ava_computer::AppConsent::Allow
     }
 
     async fn approve(&self, request: &PermissionRequest) -> ApprovalOutcome {
@@ -177,6 +245,7 @@ impl Approver for WsApprover {
             return ApprovalOutcome::Deny;
         };
 
+        let (app_id, app_key, exe_path) = self.cua_identity_fields(request);
         let (tx, rx) = oneshot::channel();
         self.pending.lock().await.insert(
             tool_call_id.clone(),
@@ -187,11 +256,9 @@ impl Approver for WsApprover {
                     .get("command")
                     .and_then(|v| v.as_str())
                     .map(String::from),
-                app_id: request
-                    .arguments
-                    .get("app_id")
-                    .and_then(|v| v.as_str())
-                    .map(String::from),
+                app_id,
+                app_key,
+                exe_path,
                 sender: tx,
             },
         );

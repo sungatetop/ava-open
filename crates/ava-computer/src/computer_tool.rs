@@ -46,6 +46,12 @@ pub(crate) const SYSTEM_INPUT_ACTIONS: [&str; 9] = [
     "scroll",
 ];
 
+/// 只读观测 action 白名单：不注入任何输入，也不会改变桌面状态。
+///
+/// 与 [`SYSTEM_INPUT_ACTIONS`] 互补（12 个 action 全覆盖），供审批按「只读动作
+/// 免授权」分级（ADR-018 D3）。
+pub(crate) const READ_ONLY_ACTIONS: [&str; 3] = ["screenshot", "wait", "cursor_position"];
+
 /// 小窗截图放大阈值（P2-3）：任一维度低于该尺寸即按 2x 放大，避免视觉模型读出空串。
 const VISION_UPSCALE_MIN_WIDTH: u32 = 800;
 const VISION_UPSCALE_MIN_HEIGHT: u32 = 600;

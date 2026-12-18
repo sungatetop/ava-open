@@ -196,16 +196,32 @@ fn walk_subtree(ctx: &mut WalkCtx<'_>, element: &UIElement, indent: usize, remai
     }
 }
 
+/// 判断「窗口根元素本身」是否就是登记项指向的元素。
+///
+/// matcher 的 `from_ref` 只遍历后代、不含根自身，所以快照里指向顶层窗口
+/// （如 `Window '记事本'`）的 ref 进 matcher 必然落空、被误判 stale。
+/// 只认 RuntimeId 精确相等：子元素也可能与窗口同名同类型（且同样带窗口 HWND），
+/// 用 Name+ControlType 兜底会把动作打到窗口上，宁可不命中也不误触。
+fn root_matches(entry: &RefEntry, root_runtime_id: Option<&[i32]>) -> bool {
+    match entry.runtime_id.as_deref() {
+        Some(want) => root_runtime_id == Some(want),
+        None => false,
+    }
+}
+
 /// 在窗口内按登记项重解析元素（ADR-009 D1）。
 ///
-/// 优先级：UIA RuntimeId（桌面内唯一，最可靠）→ AutomationId → Name+ControlType。
-/// RuntimeId 命中即返回，避免「AutomationId 不唯一」导致的误触（如对话框里
-/// `AutomationId=1` 的按钮与列表项冲突）。
+/// 优先级：窗口根自身 → UIA RuntimeId（桌面内唯一，最可靠）→ AutomationId →
+/// Name+ControlType。RuntimeId 命中即返回，避免「AutomationId 不唯一」导致的误触
+/// （如对话框里 `AutomationId=1` 的按钮与列表项冲突）。
 pub(crate) fn resolve_in_window(
     automation: &UIAutomation,
     window: &UIElement,
     entry: &RefEntry,
 ) -> Option<UIElement> {
+    if root_matches(entry, window.get_runtime_id().ok().as_deref()) {
+        return Some(window.clone());
+    }
     if let Some(want) = entry.runtime_id.as_deref() {
         let want = want.to_vec();
         let found = automation
@@ -252,6 +268,30 @@ pub(crate) fn resolve_in_window(
                 .map(|control_type| control_type.to_string() == want_type)
                 .unwrap_or(false);
             Ok(name_matches && type_matches)
+        }))
+        .find_first()
+        .ok()
+}
+
+/// 窗口内解析失败后的兜底：按 RuntimeId 在桌面范围内重解析。
+///
+/// 菜单 flyout、模态对话框等弹层通常是独立顶层窗口（独立 HWND），不是快照目标
+/// 窗口的后代，从窗口出发的 matcher 必然找不到它们。RuntimeId 桌面内唯一，
+/// 因此整桌面搜索是安全兜底；再用 PID 复核，避免跨进程误命中。
+pub(crate) fn resolve_on_desktop(automation: &UIAutomation, entry: &RefEntry) -> Option<UIElement> {
+    let want = entry.runtime_id.clone()?;
+    let want_pid = entry.pid;
+    let root = automation.get_root_element().ok()?;
+    automation
+        .create_matcher()
+        .from_ref(&root)
+        .timeout(0)
+        .depth(50)
+        .filter_fn(Box::new(move |element: &UIElement| {
+            if element.get_runtime_id().ok().as_deref() != Some(want.as_slice()) {
+                return Ok(false);
+            }
+            Ok(want_pid == 0 || element.get_process_id().unwrap_or(0) == want_pid)
         }))
         .find_first()
         .ok()
@@ -664,8 +704,10 @@ fn perform_once(
     let automation =
         UIAutomation::new().map_err(|e| format!("Failed to initialize UI Automation: {e}"))?;
     let window = locate_window(&automation, &entry)?;
-    let element =
-        resolve_in_window(&automation, &window, &entry).ok_or_else(|| stale_message(&entry))?;
+    let element = match resolve_in_window(&automation, &window, &entry) {
+        Some(element) => element,
+        None => resolve_on_desktop(&automation, &entry).ok_or_else(|| stale_message(&entry))?,
+    };
     perform_action(&element, action, value.as_deref(), direction.as_deref())
 }
 

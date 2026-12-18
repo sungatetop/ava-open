@@ -60,3 +60,35 @@ impl WorkflowState {
         }
     }
 }
+
+/// 会话级能力（「本会话内不再重复询问」的授权单元）。
+///
+/// 只存内存（[`super::SessionModeState`]），**不落盘**——进程重启 / 新会话重新
+/// 询问一次。应用级托管不在此列（走每应用授权存储），见 ADR-018 D5/D6。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Capability {
+    /// 系统级键鼠接管（全局快捷键 / 无归属应用坐标操作）；`system_input_enabled`
+    /// 仍是硬门禁，本能力只免除逐次询问。
+    SystemInput,
+    /// 目标应用不可识别（高权限进程等）的电脑操作。
+    UnknownAppTarget,
+}
+
+impl Capability {
+    /// API 字符串形态（前端 `session_capability` 回填用）。
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::SystemInput => "system_input",
+            Self::UnknownAppTarget => "unknown_app",
+        }
+    }
+
+    /// 从 API 字符串解析（未知值 `None` → 路由层 400）。
+    pub fn from_capability_str(raw: &str) -> Option<Self> {
+        match raw {
+            "system_input" => Some(Self::SystemInput),
+            "unknown_app" => Some(Self::UnknownAppTarget),
+            _ => None,
+        }
+    }
+}

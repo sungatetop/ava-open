@@ -31,6 +31,33 @@ fn stale_message_includes_runtime_id() {
 }
 
 #[test]
+fn root_matches_hit_on_runtime_id() {
+    // 窗口根 ref 的重解析依赖此项：`from_ref` 不含根自身，须单独直判。
+    let entry = entry();
+    assert!(root_matches(&entry, Some(&[42, 7])));
+}
+
+#[test]
+fn root_matches_rejects_other_or_missing_root_runtime_id() {
+    // 只认真值相等：RuntimeId 不同、窗口根取不到 RuntimeId 均不命中。
+    let entry = entry();
+    assert!(!root_matches(&entry, Some(&[42, 8])));
+    assert!(!root_matches(&entry, None));
+}
+
+#[test]
+fn root_matches_ignores_entries_without_runtime_id() {
+    // 无 RuntimeId 时不得按 Name+ControlType 猜根：子元素与窗口同名同类型时
+    // 会把动作打到窗口上，宁可不命中、交给子树 matcher。
+    let mut entry = entry();
+    entry.runtime_id = None;
+    entry.name = "记事本".into();
+    entry.control_type = "Window".into();
+    assert!(!root_matches(&entry, Some(&[42, 7])));
+    assert!(!root_matches(&entry, None));
+}
+
+#[test]
 fn unverified_outcome_carries_guidance_note() {
     // P2-1：未做后置校验的动作必须带 verified=false 与重新快照提示。
     let outcome = unverified_outcome("Invoke", "pattern", "Invoke is asynchronous; call UiSnapshot to confirm the UI changed.");

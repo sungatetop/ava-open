@@ -36,7 +36,7 @@ pub use plan::{plan_mode_text, AutoExitPlanApprover};
 pub use registry::SessionModeRegistry;
 pub use state::SessionModeState;
 pub use tier_exec::TierExecModeSource;
-pub use types::{ApprovalTier, WorkflowState};
+pub use types::{ApprovalTier, Capability, WorkflowState};
 
 #[cfg(test)]
 #[path = "mode_tests.rs"]

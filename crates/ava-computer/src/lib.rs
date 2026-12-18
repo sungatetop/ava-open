@@ -17,6 +17,7 @@ use ava_providers::types::ContentBlock;
 pub use app_identity::{
     normalize_app_key, AppConsent, AppConsentGate, AppIdentity, UNKNOWN_APP_KEY,
 };
+pub use approval_targets::{CuaApprovalTargets, CuaAskTarget};
 pub use computer_tool::{ComputerTool, SystemInputGate, WindowAccess, WindowAccessHook};
 pub use computer_use_tool::ComputerUseTool;
 pub use input_gap::{IdleProbe, InputGap};
@@ -30,6 +31,7 @@ pub use ui_snapshot_tool::UiSnapshotTool;
 #[cfg(any(windows, target_os = "macos"))]
 mod app_discovery;
 mod app_identity;
+mod approval_targets;
 mod ax_api;
 mod ax_events;
 #[cfg(target_os = "macos")]
@@ -157,7 +159,8 @@ pub fn computer_tools(
     vec![Arc::new(tool)]
 }
 
-/// 生成语义化桌面操作工具（`ListApps` 应用发现 + `UiSnapshot` 观测 + `UiAction` 操作）。
+/// 生成语义化桌面操作工具（`ListApps` 应用发现 + `UiSnapshot` 观测 + `UiAction` 操作）
+/// 与配套的审批目标识别器。
 ///
 /// `consent_gate` 为每应用授权查询（ADR-003）：`UiAction` 命中 deny 时短路，
 /// `UiSnapshot` 以 `app_id` 定向时同样校验；`desktop` 目标无单一归属应用，不校验。
@@ -165,39 +168,25 @@ pub fn computer_tools(
 /// `UiSnapshot`/`UiAction` 共享同一 [`ui_state::UiState`]（ref 登记表），保证
 /// `UiSnapshot` 登记的 ref 能被 `UiAction` 重解析。Windows 后端为 UIA；macOS
 /// 后端为 AX（ADR-008，M2/M3 已接入）。装配点无需 `#[cfg]` 差异。
+///
+/// 返回的 [`CuaApprovalTargets`] 绑定同一份 ref 登记表，供业务层在审批钩子里把
+/// 调用反查为「目标应用 / 系统键鼠 / 未知目标」，实现应用级托管（ADR-018）。
 #[cfg(any(windows, target_os = "macos"))]
-pub fn ui_tools(consent_gate: AppConsentGate) -> Vec<Arc<dyn AgentTool>> {
-    #[cfg(windows)]
-    {
-        let state = Arc::new(ui_state::UiState::new());
-        vec![
-            Arc::new(ListAppsTool::new()),
-            Arc::new(
-                UiSnapshotTool::new(Arc::clone(&state))
-                    .with_consent_gate(Arc::clone(&consent_gate)),
-            ),
-            Arc::new(UiActionTool::new(state).with_consent_gate(consent_gate)),
-        ]
-    }
-    #[cfg(target_os = "macos")]
-    {
-        let state = Arc::new(ui_state::UiState::new());
-        vec![
-            Arc::new(ListAppsTool::new()),
-            Arc::new(
-                UiSnapshotTool::new(Arc::clone(&state))
-                    .with_consent_gate(Arc::clone(&consent_gate)),
-            ),
-            Arc::new(UiActionTool::new(state).with_consent_gate(consent_gate)),
-        ]
-    }
+pub fn ui_toolset(consent_gate: AppConsentGate) -> (Vec<Arc<dyn AgentTool>>, CuaApprovalTargets) {
+    let state = Arc::new(ui_state::UiState::new());
+    let tools: Vec<Arc<dyn AgentTool>> = vec![
+        Arc::new(ListAppsTool::new()),
+        Arc::new(UiSnapshotTool::new(Arc::clone(&state)).with_consent_gate(Arc::clone(&consent_gate))),
+        Arc::new(UiActionTool::new(Arc::clone(&state)).with_consent_gate(consent_gate)),
+    ];
+    (tools, CuaApprovalTargets::new(state))
 }
 
-/// 非 Windows/macOS 平台无语义化桌面操作能力，返回空列表。
+/// 非 Windows/macOS 平台无语义化桌面操作能力：返回空工具集与恒空的识别器。
 #[cfg(not(any(windows, target_os = "macos")))]
-pub fn ui_tools(consent_gate: AppConsentGate) -> Vec<Arc<dyn AgentTool>> {
+pub fn ui_toolset(consent_gate: AppConsentGate) -> (Vec<Arc<dyn AgentTool>>, CuaApprovalTargets) {
     let _ = consent_gate;
-    Vec::new()
+    (Vec::new(), CuaApprovalTargets::default())
 }
 
 /// `app_id` → 应用授权身份（`app_key` + exe 路径）。

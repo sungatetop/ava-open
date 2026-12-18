@@ -273,6 +273,8 @@ impl ApprovalGate {
             reason: decision.reason.clone(),
             tool_call_id: Some(call.id.clone()),
             source_agent_id: None,
+            subject: None,
+            suggest: None,
         };
         if self.approver.pre_approved(&request).await {
             return None;

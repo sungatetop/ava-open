@@ -1,9 +1,10 @@
 //! 会话权限状态 [`SessionModeState`]：两轴单一事实源。
 
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use super::types::{ApprovalTier, WorkflowState};
+use super::types::{ApprovalTier, Capability, WorkflowState};
 use crate::sessions::rules::{PermissionRuleStore, SessionRuleSet};
 
 /// 会话权限状态（单会话一个实例，多线程共享）。
@@ -21,6 +22,11 @@ pub struct SessionModeState {
     rule_store: PermissionRuleStore,
     /// 会话 ID（计划文件 slug 派生源；无会话装配/测试为空 → 无计划文件）。
     session_id: String,
+    /// 会话级能力（只存内存，不落盘；见 [`Capability`] 与 ADR-018 D5/D6）。
+    capabilities: Mutex<BTreeSet<Capability>>,
+    /// 本会话已托管的电脑操作应用（规范化 `app_key` 集合，只存内存）。
+    /// 「本会话允许此应用」写入此处；跨会话失效，且**不**污染 `cua-consents.json`。
+    session_apps: Mutex<BTreeSet<String>>,
 }
 
 impl Default for SessionModeState {
@@ -31,6 +37,8 @@ impl Default for SessionModeState {
             rules: Arc::new(Mutex::new(SessionRuleSet::default())),
             rule_store: PermissionRuleStore::default(),
             session_id: String::new(),
+            capabilities: Mutex::new(BTreeSet::new()),
+            session_apps: Mutex::new(BTreeSet::new()),
         }
     }
 }
@@ -138,5 +146,37 @@ impl SessionModeState {
             .rules
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = rules;
+    }
+
+    /// 授予会话级能力（本会话不再重复询问该类别；不落盘）。
+    pub fn grant_capability(&self, capability: Capability) {
+        self.capabilities
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(capability);
+    }
+
+    /// 会话是否已具备该能力。
+    pub fn has_capability(&self, capability: Capability) -> bool {
+        self.capabilities
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .contains(&capability)
+    }
+
+    /// 本会话托管该应用（「本会话允许此应用」；不落盘、跨会话失效）。
+    pub fn allow_session_app(&self, app_key: &str) {
+        self.session_apps
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(app_key.to_string());
+    }
+
+    /// 本会话是否已托管该应用。
+    pub fn has_session_app(&self, app_key: &str) -> bool {
+        self.session_apps
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .contains(app_key)
     }
 }
