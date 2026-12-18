@@ -64,15 +64,18 @@ fn bounded_output_with_spill_writes_file_and_appends_notice() {
     let bounded = shell.bounded_output(&acc, "call-9");
 
     assert!(bounded.truncated);
-    let path = root.join("spill").join("s1").join("powershell-output.txt");
+    // spill 基名随 RunShell 平台缺省名（Windows=PowerShell、其余=Bash）。
+    #[cfg(windows)]
+    let spill_name = "powershell-output.txt";
+    #[cfg(not(windows))]
+    let spill_name = "bash-output.txt";
+    let path = root.join("spill").join("s1").join(spill_name);
     assert!(
         bounded.text.contains(&format!(
             "Full formatted result stored at: {}",
             path.display()
         )),
-        "notice must carry the spill locator; expected path: {}; text tail: {:?}",
-        path.display(),
-        bounded.text.chars().rev().take(400).collect::<String>()
+        "notice must carry the spill locator"
     );
     assert_eq!(fs::read_to_string(&path).unwrap(), acc);
 
