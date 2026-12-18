@@ -6,6 +6,7 @@ import type { Message } from "../../types/chat";
 import type { ContextUsage, EngineEvent } from "../../types/engine";
 import { FILE_MUTATING_TOOLS, SUBAGENT_TOOLS, humanizeTool } from "../../constants/toolNames";
 import { messageQuestion } from "../../utils/questionResult";
+import { addUsage } from "../../utils/tokenUsage";
 import { nextId, parseSubagentAgentId, parseWorkflowRun, upsertAssistant, updateMessage } from "./shared";
 import type { ChatRuntimeCtx, ChatRuntimeState } from "./shared";
 
@@ -94,10 +95,13 @@ export function applyStreamEvent(
       // 一步（一次 LLM 调用）结束：把真实用量与完成时刻回填到该步的 assistant 消息，
       // 供轨迹视图展示真实 token / 耗时（替代按消息时间戳推算的固定 1s 刻度）。
       // 定位规则：从后往前找最近一条 assistant（含 pending），即本步产出的消息。
+      // 会话累计用量与消息回填解耦：即使本步无 assistant 可回填，累计仍须生效（ADR-016 D3）。
+      const sessionUsage = addUsage(prev.sessionUsage, event.usage);
       const isAssistant = (m: Message) => m.role === "assistant" && m.sessionId === sessionId;
-      if (!prev.messages.some(isAssistant)) return prev;
+      if (!prev.messages.some(isAssistant)) return { ...prev, sessionUsage };
       return {
         ...prev,
+        sessionUsage,
         messages: updateMessage(prev.messages, isAssistant, (m) => ({
           ...m,
           stepUsage: event.usage,

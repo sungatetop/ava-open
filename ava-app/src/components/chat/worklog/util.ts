@@ -1,5 +1,11 @@
 import type { ContextEntry } from "../../../types/engine";
 import type { Message, TodoStatus } from "../../../types/chat";
+import {
+  cacheHitRate,
+  formatCacheHitPercent,
+  sumCacheBuckets,
+  type CacheBuckets,
+} from "../../../utils/tokenUsage";
 
 /** 状态 → 颜色 / 文案 / 图标语义。 */
 export function statusMeta(status?: string) {
@@ -15,7 +21,7 @@ export function statusMeta(status?: string) {
   }
 }
 
-/** Todo 状态 → 中文标签。 */
+/** Todo 状态 → 中文标签（镜像 Qbot STATUS_LABELS）。 */
 export const TODO_STATUS_LABELS: Record<TodoStatus, string> = {
   pending: "待执行",
   in_progress: "进行中",
@@ -72,9 +78,35 @@ export function turnDurationText(turn: Turn): string | null {
   return `${Math.floor(totalSec / 60)}m ${totalSec % 60}s`;
 }
 
+/** 轮级缓存三桶汇总：遍历该轮当前版本的全部消息（每步 assistant 各带一条 stepUsage，
+ *  中间叙述与最终回答都计入）。无任何 stepUsage（历史回读 / 模型无缓存）返回 null。 */
+function turnCacheBuckets(turn: Turn): CacheBuckets | null {
+  const acc: CacheBuckets = { input_tokens: 0, cache_read_tokens: 0, cache_write_tokens: 0 };
+  let seen = false;
+  const take = (m?: Message) => {
+    const usage = m?.stepUsage;
+    if (!usage) return;
+    const next = sumCacheBuckets(seen ? acc : null, usage);
+    acc.input_tokens = next.input_tokens;
+    acc.cache_read_tokens = next.cache_read_tokens;
+    acc.cache_write_tokens = next.cache_write_tokens;
+    seen = true;
+  };
+  for (const block of turn.blocks) take(block.message);
+  take(turn.answer);
+  return seen ? acc : null;
+}
+
+/** 轮级缓存命中率文案（ADR-016 D3 第二展示面）：口径同会话级，三桶无活动返回 null。 */
+export function turnCacheHitText(turn: Turn): string | null {
+  const buckets = turnCacheBuckets(turn);
+  if (!buckets) return null;
+  const rate = cacheHitRate(buckets);
+  return rate === null ? null : `缓存命中 ${formatCacheHitPercent(rate)}`;
+}
+
 /** 判断 assistant 消息是否为"纯思考块"：无正文、仅有 thinking。
- *  这类消息是模型在工具调用之间输出的 reasoning，不单独结束回合。 */
-function isThinkingOnly(m: Message): boolean {
+ *  这类消息是模型在工具调用之间输出的 reasoning，不单独结束回合。 */function isThinkingOnly(m: Message): boolean {
   if (m.role !== "assistant") return false;
   const hasContent = typeof m.content === "string" && m.content.trim().length > 0;
   return !hasContent && Boolean(m.thinking);

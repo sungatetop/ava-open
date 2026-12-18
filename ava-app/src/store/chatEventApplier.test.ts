@@ -31,6 +31,7 @@ function emptyRuntime(): ChatRuntimeState {
     fileRevision: 0,
     todos: [],
     contextUsage: null,
+    sessionUsage: null,
     projectionSeq: 0,
     compacting: false,
     compactionSource: null,
@@ -112,6 +113,37 @@ describe("resolveApprovalCards", () => {
     const state = emptyRuntime();
     const next = resolveApprovalCards(state, { session_id: SID, decision: "once" });
     expect({ ...next, pendingApprovals: [] }).toEqual({ ...state, pendingApprovals: [] });
+  });
+});
+
+describe("会话累计用量（step_end → sessionUsage）", () => {
+  const usage = (input: number, read: number, write: number) => ({
+    input_tokens: input,
+    output_tokens: 10,
+    cached_tokens: read + write,
+    cache_read_tokens: read,
+    cache_write_tokens: write,
+    cost_usd: 0,
+  });
+
+  it("逐步逐桶累加，且无 assistant 可回填时累计仍生效", () => {
+    const next = reduceAll(emptyRuntime(), [
+      { type: "step_end", turn: 0, step: 1, usage: usage(100, 900, 40) },
+      { type: "step_end", turn: 0, step: 2, usage: usage(200, 800, 60) },
+    ]);
+    expect(next.sessionUsage).toEqual({
+      input_tokens: 300,
+      output_tokens: 20,
+      cached_tokens: 1800,
+      cache_read_tokens: 1700,
+      cache_write_tokens: 100,
+      cost_usd: 0,
+    });
+    expect(next.messages).toEqual([]);
+  });
+
+  it("尚未产生用量时保持 null（chip 据此整块隐藏）", () => {
+    expect(emptyRuntime().sessionUsage).toBeNull();
   });
 });
 

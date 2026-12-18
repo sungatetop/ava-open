@@ -2,7 +2,7 @@
 // 仅放跨事件族复用的小工具；单一事件族的逻辑留在对应子模块内。
 
 import { Message, TodoItem } from "../../types/chat";
-import { ContextUsage, EngineEvent } from "../../types/engine";
+import { ContextUsage, EngineEvent, TokenUsage } from "../../types/engine";
 import type { TurnDeliverables } from "../../types/deliverables";
 
 /** 模块级单调自增 id：并行工具/同毫秒事件用 Date.now() 会产生相同 key（R#15 碰撞）。 */
@@ -42,6 +42,9 @@ export interface ChatRuntimeState {
   todos: TodoItem[];
   /** 上下文占用快照（usage_updated / run_end / projection_baseline / projection_delta 下发，输入区 pill 展示）。 */
   contextUsage: ContextUsage | null;
+  /** 本会话累计用量（step_end 逐桶累加，live-only）：输入区缓存命中 chip 的会话口径来源。
+   *  历史回读不产生 step_end，故无累计值 → chip 整块隐藏（ADR-016 D8）。 */
+  sessionUsage: TokenUsage | null;
   /** 投影水位（Phase 3）：已应用的最后一个 context_usage delta 的 as_of_seq
    *  （baseline 整体归位）。此后仅接受水位更大的 projection_delta——订阅先于
    *  快照读取的缓冲窗口内，陈旧 delta 按水位丢弃防回退。turn_stats 键暂无

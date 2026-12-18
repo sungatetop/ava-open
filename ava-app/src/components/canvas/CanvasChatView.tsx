@@ -1,4 +1,4 @@
-// 画布内嵌聊天（Canvas Chat）。
+// 画布内嵌聊天（Canvas Chat）：对齐 Qbot 的 CanvasChatView。
 // 每个 chat 标签通过 artifact.content 绑定一个独立会话（{ sessionId }），
 // 标签间互不干扰：本组件维护自身独立的 messages / WS 连接 / 审批 / 提问，
 // 不依赖全局 chatStore 的会话状态，因此「新建会话」只影响当前标签。
@@ -64,6 +64,7 @@ const EMPTY_RUNTIME: ChatRuntimeState = {
   fileRevision: 0,
   todos: [],
   contextUsage: null,
+  sessionUsage: null,
   projectionSeq: 0,
   compacting: false,
   compactionSource: null,
@@ -96,7 +97,7 @@ export function CanvasChatView({ workspacePath }: CanvasChatViewProps) {
   const artifactId = activeArtifact?.id ?? null;
   const selectedWorkspace = workspaces.find((w) => w.id === currentWorkspaceId) ?? null;
 
-  // 工作区绝对路径。
+  // 工作区绝对路径（对齐 Qbot workspacePath prop）。
   const resolvedWorkspacePath = workspacePath ?? selectedWorkspace?.path ?? undefined;
 
   // 订阅当前绑定会话的事件流：每个 chat 标签独立一条 WS 连接，互不干扰。

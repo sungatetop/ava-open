@@ -8,7 +8,7 @@ import { MessageItem } from "../MessageItem";
 import { ProcessRowSeat } from "./ProcessRowSeat";
 import { AgentResponsePlaceholder } from "./AgentResponsePlaceholder";
 import { groupFileToolBlocks, ToolStepGroup, type FileGroupNode } from "./ToolStepGroup";
-import { turnDurationText, type Turn, type TurnBlock } from "./util";
+import { turnCacheHitText, turnDurationText, type Turn, type TurnBlock } from "./util";
 import { todoListOf } from "../../../utils/todoDisplay";
 import { humanizeEngineError } from "../../../utils/engineErrorText";
 import { Collapse } from "../../common/Collapse";
@@ -110,6 +110,7 @@ function TaskSummary({
   onToggle: () => void;
 }) {
   const duration = turnDurationText(turn);
+  const hitText = turnCacheHitText(turn);
   const label = duration
     ? `已完成，用时 ${duration}`
     : stepCount > 0
@@ -121,7 +122,10 @@ function TaskSummary({
       className="flex items-center gap-1.5 self-start rounded-sm px-2 py-1 text-left text-[length:var(--wl-sub-size)] text-[var(--color-text-tertiary)] transition-colors hover:bg-[var(--color-bg-hover)] hover:text-[var(--color-text-secondary)]"
       onClick={onToggle}
     >
-      <span>{label}</span>
+      <span>
+        {label}
+        {hitText && ` · ${hitText}`}
+      </span>
       <ChevronRight
         size={12}
         className={`shrink-0 transition-transform ${open ? "rotate-90" : ""}`}
@@ -361,6 +365,8 @@ export function TurnGroup({ turn, streaming, showPlaceholder, renderAnswer, agen
       : null;
   // 轮耗时（user → answer 时间差）：纯文本轮完成页脚使用（有过程区轮次由 TaskSummary 自行计算）。
   const duration = turnDurationText(turn);
+  // 轮级缓存命中（ADR-016 D3 第二展示面）：无 stepUsage（历史回读）或无缓存活动时为 null。
+  const hitText = turnCacheHitText(turn);
 
   return (
     <div className="flex flex-col">
@@ -464,6 +470,7 @@ export function TurnGroup({ turn, streaming, showPlaceholder, renderAnswer, agen
       {!streaming && !hasProcess && answer && (
         <div className="px-2 text-[length:var(--wl-sub-size)] text-[var(--color-text-tertiary)]">
           {duration ? `已完成，用时 ${duration}` : "已完成"}
+          {hitText && ` · ${hitText}`}
         </div>
       )}
       {errorReply && (

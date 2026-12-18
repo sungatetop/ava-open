@@ -330,6 +330,7 @@ export function createSessionActions(deps: ChatSessionActionDeps): ChatSessionAc
           activeQuestion: null,
           todos: [],
           contextUsage: null,
+          sessionUsage: null,
           projectionSeq: 0,
           compacting: false,
           compactionSource: null,
@@ -442,6 +443,8 @@ export function createSessionActions(deps: ChatSessionActionDeps): ChatSessionAc
           activeAgent: null,
           // 上下文快照/压缩态按会话隔离：切换即清空，下方拉取时回填快照。
           contextUsage: null,
+          // 会话累计用量同样按会话隔离（live-only，切会话即清零，不跨会话继承）。
+          sessionUsage: null,
           projectionSeq: 0,
           compacting: runningPhase.compacting,
           compactionSource: null,
@@ -526,6 +529,7 @@ export function createSessionActions(deps: ChatSessionActionDeps): ChatSessionAc
         activeAgent: null,
         // 上下文快照/压缩态按会话隔离：切换即清空，下方拉取时回填快照。
         contextUsage: null,
+        sessionUsage: null,
         compacting: runningPhase.compacting,
         compactionSource: null,
         // 轮尾卡片/交付登记按会话隔离：切换即清空（交付 live-only；改动卡片历史

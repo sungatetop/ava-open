@@ -47,6 +47,35 @@ export function formatTokens(tokens: number): string {
   return `${abbreviate(tokens / 1_000_000, abs < 100_000_000)}M`;
 }
 
+/** 三桶逐项累加（会话累计 / 轮级汇总共用）；`prev` 为 null 时以 `delta` 起算。 */
+export function sumCacheBuckets(prev: CacheBuckets | null, delta: CacheBuckets): CacheBuckets {
+  if (!prev) {
+    return {
+      input_tokens: delta.input_tokens,
+      cache_read_tokens: delta.cache_read_tokens,
+      cache_write_tokens: delta.cache_write_tokens,
+    };
+  }
+  return {
+    input_tokens: prev.input_tokens + delta.input_tokens,
+    cache_read_tokens: prev.cache_read_tokens + delta.cache_read_tokens,
+    cache_write_tokens: prev.cache_write_tokens + delta.cache_write_tokens,
+  };
+}
+
+/** 完整用量逐项累加（含输出与成本）：会话累计器用，与三桶累加保持同一口径。 */
+export function addUsage(prev: TokenUsage | null, delta: TokenUsage): TokenUsage {
+  if (!prev) return { ...delta };
+  return {
+    input_tokens: prev.input_tokens + delta.input_tokens,
+    output_tokens: prev.output_tokens + delta.output_tokens,
+    cached_tokens: prev.cached_tokens + delta.cached_tokens,
+    cache_read_tokens: prev.cache_read_tokens + delta.cache_read_tokens,
+    cache_write_tokens: prev.cache_write_tokens + delta.cache_write_tokens,
+    cost_usd: prev.cost_usd + delta.cost_usd,
+  };
+}
+
 /** 精确 token 数：千分位（用于明细与 tooltip）。 */
 export function formatExactTokens(tokens: number): string {
   return Math.round(tokens).toLocaleString("en-US");

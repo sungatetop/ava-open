@@ -4,9 +4,63 @@
 import { useEffect, useMemo, useState } from "react";
 import { CheckCircle2, Info, Sparkles, User as UserIcon, Wrench, X, XCircle } from "lucide-react";
 import type { Message } from "../../types/chat";
+import type { TokenUsage } from "../../types/engine";
 import type { RowKind } from "./layout";
 import { toolArgsText } from "./kindStyle";
 import { Tooltip } from "../common/Tooltip";
+import { cacheHitRate, formatCacheHitPercent } from "../../utils/tokenUsage";
+
+/** 单步用量明细行（ADR-016 D3 第三展示面）：未缓存输入 / 缓存读 / 缓存写 / 输出 / 命中率 / 费用。
+ *  命中率为三桶派生（读 ÷ 三桶之和），无缓存活动时不显示命中率行（不显示 0%）。 */
+function StepUsageDetail({ usage }: { usage: TokenUsage }) {
+  const hitRate = cacheHitRate(usage);
+  return (
+    <>
+      <div className="flex gap-2">
+        <dt className="shrink-0 text-[var(--color-text-tertiary)]">未缓存输入</dt>
+        <dd className="font-mono text-[var(--color-text-primary)] tabular-nums">
+          {usage.input_tokens.toLocaleString()}
+        </dd>
+      </div>
+      {usage.cache_read_tokens > 0 && (
+        <div className="flex gap-2">
+          <dt className="shrink-0 text-[var(--color-text-tertiary)]">缓存读</dt>
+          <dd className="font-mono text-[var(--color-text-primary)] tabular-nums">
+            {usage.cache_read_tokens.toLocaleString()}
+          </dd>
+        </div>
+      )}
+      {usage.cache_write_tokens > 0 && (
+        <div className="flex gap-2">
+          <dt className="shrink-0 text-[var(--color-text-tertiary)]">缓存写</dt>
+          <dd className="font-mono text-[var(--color-text-primary)] tabular-nums">
+            {usage.cache_write_tokens.toLocaleString()}
+          </dd>
+        </div>
+      )}
+      {hitRate !== null && (
+        <div className="flex gap-2">
+          <dt className="shrink-0 text-[var(--color-text-tertiary)]">缓存命中</dt>
+          <dd className="font-mono text-[var(--color-text-primary)] tabular-nums">
+            {formatCacheHitPercent(hitRate)}
+          </dd>
+        </div>
+      )}
+      <div className="flex gap-2">
+        <dt className="shrink-0 text-[var(--color-text-tertiary)]">输出</dt>
+        <dd className="font-mono text-[var(--color-text-primary)] tabular-nums">
+          {usage.output_tokens.toLocaleString()}
+        </dd>
+      </div>
+      <div className="flex gap-2">
+        <dt className="shrink-0 text-[var(--color-text-tertiary)]">费用</dt>
+        <dd className="font-mono text-[var(--color-text-primary)] tabular-nums">
+          ${usage.cost_usd.toFixed(4)}
+        </dd>
+      </div>
+    </>
+  );
+}
 
 /** 详情面板 Tab 键（对齐 dsh detailTabs 的 kind 矩阵）。 */
 type DetailTab = "overview" | "preview" | "raw" | "source" | "payload" | "result" | "timing";
@@ -180,33 +234,7 @@ export function TrajectoryDetailPanel({
               <dt className="shrink-0 text-[var(--color-text-tertiary)]">状态</dt>
               <dd className="text-[var(--color-text-primary)]">{message.toolStatus ?? "—"}</dd>
             </div>
-            {message.stepUsage && (
-              <>
-                <div className="flex gap-2">
-                  <dt className="shrink-0 text-[var(--color-text-tertiary)]">输入</dt>
-                  <dd className="font-mono text-[var(--color-text-primary)] tabular-nums">
-                    {message.stepUsage.input_tokens.toLocaleString()}
-                    {message.stepUsage.cached_tokens > 0 && (
-                      <span className="ml-1 text-[var(--color-text-tertiary)]">
-                        （缓存 {message.stepUsage.cached_tokens.toLocaleString()}）
-                      </span>
-                    )}
-                  </dd>
-                </div>
-                <div className="flex gap-2">
-                  <dt className="shrink-0 text-[var(--color-text-tertiary)]">输出</dt>
-                  <dd className="font-mono text-[var(--color-text-primary)] tabular-nums">
-                    {message.stepUsage.output_tokens.toLocaleString()}
-                  </dd>
-                </div>
-                <div className="flex gap-2">
-                  <dt className="shrink-0 text-[var(--color-text-tertiary)]">费用</dt>
-                  <dd className="font-mono text-[var(--color-text-primary)] tabular-nums">
-                    ${message.stepUsage.cost_usd.toFixed(4)}
-                  </dd>
-                </div>
-              </>
-            )}
+            {message.stepUsage && <StepUsageDetail usage={message.stepUsage} />}
             {message.toolReason && (
               <div className="flex gap-2">
                 <dt className="shrink-0 text-[var(--color-text-tertiary)]">说明</dt>

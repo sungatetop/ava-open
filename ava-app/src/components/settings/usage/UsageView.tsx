@@ -21,6 +21,7 @@ import {
 import { Tooltip } from "../../common/Tooltip";
 import { useToastStore } from "../../../store/toastStore";
 import { useAuthStore } from "../../../store/authStore";
+import { setUsageDisplayMode, useUsageDisplayMode, type UsageDisplayMode } from "../../../hooks/useUsageDisplay";
 import { useSquareCredits } from "../../../hooks/useSquareCredits";
 import { useSquareUsage } from "../../../hooks/useSquareUsage";
 import { useSquareUsageLogs } from "../../../hooks/useSquareUsageLogs";
@@ -82,7 +83,7 @@ function formatDateTime(raw: string): string {
 }
 
 /** 分段筛选（与个人中心排版偏好同款交互：即时生效，无独立提交）。 */
-function Segmented<T extends number>({
+function Segmented<T extends number | string>({
   value,
   options,
   onChange,
@@ -165,6 +166,31 @@ function UsageEntry({
         <span className="ml-1 text-11 text-[var(--color-text-quaternary)]">{unit}</span>
       </div>
     </div>
+  );
+}
+
+/** 缓存命中展示偏好（ADR-016 D5）：默认「详细」，本地即时生效并落 localStorage。
+ *  与账号体系无关，故本地账号（下方空态）也照常可见。 */
+const CACHE_DISPLAY_OPTIONS: { value: UsageDisplayMode; label: string }[] = [
+  { value: "concise", label: "简洁" },
+  { value: "detailed", label: "详细" },
+];
+
+function CacheDisplaySection() {
+  const mode = useUsageDisplayMode();
+  return (
+    <SectionShell icon={<Gauge size={14} />} title="对话中的缓存命中">
+      <p className="mb-3 text-xs leading-relaxed text-[var(--color-text-tertiary)]">
+        命中率 = 缓存读取 ÷（未缓存输入 + 缓存读取 + 缓存写入），仅在本会话产生缓存活动时显示；
+        无缓存活动（含历史会话回读）时整块隐藏，不显示 0%。
+      </p>
+      <div className="flex items-center gap-2">
+        <Segmented value={mode} options={CACHE_DISPLAY_OPTIONS} onChange={setUsageDisplayMode} />
+        <span className="text-xs text-[var(--color-text-tertiary)]">
+          {mode === "concise" ? "仅显示命中百分比" : "显示百分比，并附读 / 写 / 未缓存输入明细"}
+        </span>
+      </div>
+    </SectionShell>
   );
 }
 
@@ -343,7 +369,8 @@ export function UsageView() {
       <div className="flex h-full flex-col">
         <PageHeader />
         <div className="flex-1 overflow-y-auto p-6">
-          <div className="mx-auto max-w-3xl">
+          <div className="mx-auto max-w-3xl space-y-5">
+            <CacheDisplaySection />
             <EmptyState />
           </div>
         </div>
@@ -368,6 +395,8 @@ export function UsageView() {
 
       <div className="flex-1 overflow-y-auto p-6">
         <div className="mx-auto max-w-3xl space-y-5">
+          {/* 缓存命中展示偏好（本地偏好，置于用量页首位，企业/本地账号都可见） */}
+          <CacheDisplaySection />
           {/* 积分总览大卡：当前可用积分（大数字）+ 账期 + 右侧升级/刷新 */}
           <section className="surface-card p-6">
             {creditsError ? (

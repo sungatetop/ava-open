@@ -15,7 +15,7 @@ import {
   type ReasoningEffortChoice,
 } from "./chatStoreSupport";
 import { Attachment, Message, SendMessageOptions, TodoItem } from "../types/chat";
-import { ContextUsage, EngineEvent, ApprovalReply } from "../types/engine";
+import { ContextUsage, EngineEvent, ApprovalReply, TokenUsage } from "../types/engine";
 import type { TurnDeliverables } from "../types/deliverables";
 import type { ActiveAgentInfo } from "../types/agent";
 import { sessionsApi } from "../api/sessions";
@@ -103,6 +103,8 @@ export interface ChatState {
   todos: TodoItem[];
   /** 当前会话上下文占用快照（usage_updated / run_end / projection 事件下发，输入区 pill 展示） */
   contextUsage: ContextUsage | null;
+  /** 当前会话累计用量（step_end 逐桶累加，live-only）：输入区缓存命中 chip 的会话口径来源。 */
+  sessionUsage: TokenUsage | null;
   /** 投影水位（Phase 3，随 ChatRuntimeState 同名语义：已应用的最后一个
    *  context_usage delta 的 as_of_seq，baseline 整体归位）。 */
   projectionSeq: number;
@@ -489,6 +491,7 @@ export const useChatStore = create<ChatState>((set, get) => {
           fileRevision: s.fileRevision,
           todos: s.todos,
           contextUsage: s.contextUsage,
+          sessionUsage: s.sessionUsage,
           projectionSeq: s.projectionSeq,
           compacting: s.compacting,
           compactionSource: s.compactionSource,
@@ -541,6 +544,7 @@ export const useChatStore = create<ChatState>((set, get) => {
     fileRevision: 0,
     todos: [],
     contextUsage: null,
+    sessionUsage: null,
     projectionSeq: 0,
     compacting: false,
     compactionSource: null,
@@ -605,6 +609,7 @@ export const useChatStore = create<ChatState>((set, get) => {
         activeQuestion: null,
         todos: [],
         contextUsage: null,
+        sessionUsage: null,
         projectionSeq: 0,
         compacting: false,
         compactionSource: null,

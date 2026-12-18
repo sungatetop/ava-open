@@ -3,7 +3,14 @@
 
 import { describe, expect, it } from "vitest";
 
-import { cacheHitRate, formatCacheHitPercent, formatExactTokens, formatTokens } from "./tokenUsage";
+import {
+  addUsage,
+  cacheHitRate,
+  formatCacheHitPercent,
+  formatExactTokens,
+  formatTokens,
+  sumCacheBuckets,
+} from "./tokenUsage";
 
 describe("cacheHitRate", () => {
   it("分母为三桶之和（含缓存写入，避免 Anthropic 路径高估）", () => {
@@ -54,5 +61,48 @@ describe("formatTokens", () => {
 describe("formatExactTokens", () => {
   it("千分位", () => {
     expect(formatExactTokens(12345)).toBe("12,345");
+  });
+});
+
+describe("累加（会话累计 / 轮级汇总）", () => {
+  it("sumCacheBuckets 逐桶相加，null 起算等价于拷贝", () => {
+    expect(sumCacheBuckets(null, { input_tokens: 100, cache_read_tokens: 900, cache_write_tokens: 40 })).toEqual(
+      { input_tokens: 100, cache_read_tokens: 900, cache_write_tokens: 40 }
+    );
+    expect(
+      sumCacheBuckets(
+        { input_tokens: 100, cache_read_tokens: 900, cache_write_tokens: 40 },
+        { input_tokens: 200, cache_read_tokens: 800, cache_write_tokens: 60 }
+      )
+    ).toEqual({ input_tokens: 300, cache_read_tokens: 1700, cache_write_tokens: 100 });
+  });
+
+  it("addUsage 连 cached_tokens 与 cost_usd 一起累加，保持 cached = read + write", () => {
+    const first = {
+      input_tokens: 100,
+      output_tokens: 10,
+      cached_tokens: 940,
+      cache_read_tokens: 900,
+      cache_write_tokens: 40,
+      cost_usd: 0.5,
+    };
+    const second = {
+      input_tokens: 200,
+      output_tokens: 20,
+      cached_tokens: 860,
+      cache_read_tokens: 800,
+      cache_write_tokens: 60,
+      cost_usd: 0.25,
+    };
+    const merged = addUsage(addUsage(null, first), second);
+    expect(merged).toEqual({
+      input_tokens: 300,
+      output_tokens: 30,
+      cached_tokens: 1800,
+      cache_read_tokens: 1700,
+      cache_write_tokens: 100,
+      cost_usd: 0.75,
+    });
+    expect(merged.cached_tokens).toBe(merged.cache_read_tokens + merged.cache_write_tokens);
   });
 });

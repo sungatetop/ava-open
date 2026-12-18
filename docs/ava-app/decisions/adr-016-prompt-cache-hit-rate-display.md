@@ -12,7 +12,7 @@ category: decisions
 
 ## 状态
 
-已采纳（accepted）。D1（事件契约拆分字段）、D2（前端派生）与 D4 的格式化部分已落地：`UsageSnapshot` 新增读写分项、前端 `TokenUsage` 镜像与 `utils/tokenUsage.ts`（`cacheHitRate` / `formatCacheHitPercent` / `formatTokens` / `formatExactTokens`）；四个展示面、会话累计与简洁/详细开关待落地。生效范围：`ava/crates/ava-server/src/session_run/event.rs`（事件载荷）、`ava/ava-app/src/types/engine.ts` 与 `types/chat.ts`（TS 镜像）、`ava-app/src/store/`（累计器）、输入区 / 轮尾 / 轨迹面板 / 上下文 pill 四个展示面、设置「用量统计」页的显示偏好。术语口径见 [提示缓存计量术语表](../references/glossary-prompt-cache.md)。
+已采纳（accepted）。D1–D6 已全部落地：事件契约拆分读写分项（`UsageSnapshot`）、前端 `TokenUsage` 镜像与 `utils/tokenUsage.ts` 派生/格式化、会话累计器（`step_end` 逐桶累加 → `sessionUsage`）、四个展示面（输入区 chip、轮尾页脚、轨迹面板步级明细、上下文 pill tooltip）、简洁/详细偏好（`hooks/useUsageDisplay.ts` + 设置 → 用量统计）。生效范围：`ava/crates/ava-server/src/session_run/event.rs`（事件载荷）、`ava/ava-app/src/types/engine.ts` 与 `types/chat.ts`（TS 镜像）、`ava-app/src/store/`（累计器）、输入区 / 轮尾 / 轨迹面板 / 上下文 pill 四个展示面、设置「用量统计」页的显示偏好。术语口径见 [提示缓存计量术语表](../references/glossary-prompt-cache.md)。
 
 ## 背景
 

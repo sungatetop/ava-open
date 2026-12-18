@@ -4,7 +4,7 @@ import type { Workspace } from "../../api/workspaces";
 import { useChatStore } from "../../store/chatStore";
 import { useBrowserElementStore } from "../../store/browserElementStore";
 import type { Attachment } from "../../types/chat";
-import type { ContextUsage } from "../../types/engine";
+import type { ContextUsage, TokenUsage } from "../../types/engine";
 import type { MentionData } from "../../utils/mentionConstants";
 import { extractMentions } from "../../utils/mentionConstants";
 import { FileChip } from "../common/FileChip";
@@ -15,6 +15,7 @@ import { MentionOverlay } from "./input/MentionOverlay";
 import { PermissionModeMenu } from "./input/PermissionModeMenu";
 import { PlanChip } from "./input/PlanChip";
 import { ContextUsageButton } from "./input/ContextUsageButton";
+import { CacheHitChip } from "./input/CacheHitChip";
 import { ModelSelector } from "./input/ModelSelector";
 import { SendButton } from "./input/SendButton";
 import { VoiceButton } from "./input/VoiceButton";
@@ -39,6 +40,8 @@ interface MessageInputProps {
   onAttachmentsChange?: (attachments: Attachment[]) => void;
   /** 上下文占用快照覆盖（Canvas 内嵌聊天等本地 runtime 场景传入；缺省读全局 chatStore）。 */
   contextUsage?: ContextUsage | null;
+  /** 本会话累计用量覆盖（Canvas 内嵌聊天等本地 runtime 场景传入；缺省读全局 chatStore）。 */
+  sessionUsage?: TokenUsage | null;
   /** 压缩进行中覆盖（缺省读全局 chatStore）。 */
   compacting?: boolean;
   /** 手动压缩回调覆盖（缺省用全局 chatStore.compactSession）。 */
@@ -61,6 +64,7 @@ export function MessageInput({
   attachments,
   onAttachmentsChange,
   contextUsage: contextUsageProp,
+  sessionUsage: sessionUsageProp,
   compacting: compactingProp,
   onCompact,
   onSteerNow,
@@ -82,7 +86,7 @@ export function MessageInput({
     useMessageVoice(insertMentionRef);
 
   // 内置浏览器拾取元素：事件中枢暂存到 store，这里逐个以 `#BrowserElement:{JSON}` token
-  // 插入输入区渲染为 pill block，插入完成后清空暂存。
+  // 插入输入区渲染为 pill block（对齐 Qbot），插入完成后清空暂存。
   const pendingElements = useBrowserElementStore((s) => s.pendingElements);
   const clearPendingElements = useBrowserElementStore((s) => s.clearAll);
   useEffect(() => {
@@ -113,6 +117,8 @@ export function MessageInput({
   const storeCompacting = useChatStore((s) => s.compacting);
   const storeCompactSession = useChatStore((s) => s.compactSession);
   const contextUsage = contextUsageProp !== undefined ? contextUsageProp : storeContextUsage;
+  const storeSessionUsage = useChatStore((s) => s.sessionUsage);
+  const sessionUsage = sessionUsageProp !== undefined ? sessionUsageProp : storeSessionUsage;
   const compacting = compactingProp !== undefined ? compactingProp : storeCompacting;
   const handleCompact = onCompact ?? storeCompactSession;
 
@@ -243,10 +249,14 @@ export function MessageInput({
                 />
               )}
 
+              {/* 缓存命中率（本会话累计）：无缓存活动时自身隐藏 */}
+              <CacheHitChip usage={sessionUsage} />
+
               <ContextUsageButton
                 isLoading={isLoading}
                 compacting={compacting}
                 contextUsage={contextUsage}
+                sessionUsage={sessionUsage}
                 onCompact={handleCompact}
               />
             </div>
