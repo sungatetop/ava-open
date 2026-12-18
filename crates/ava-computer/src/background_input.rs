@@ -39,9 +39,11 @@ pub(crate) fn backgroundable(action: &str) -> bool {
 }
 
 /// UWP 宿主进程名（D4：应用内容在独立 core window，PostMessage 不可达）。
+#[cfg_attr(not(windows), allow(dead_code))]
 const UWP_HOST_EXE: &str = "applicationframehost.exe";
 
 /// 预检输入快照（纯数据；Win32 采集与判定解耦，判定可跨平台单测）。
+#[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) struct TargetFacts {
     /// 目标进程 exe 文件名（小写）；查询失败为 `None`（fail-open 不误伤）。
     pub process_name: Option<String>,
@@ -53,6 +55,7 @@ pub(crate) struct TargetFacts {
 
 /// 预检判定（ADR-008 D4/D12）：UWP → 不降级拒绝；最小化 → 结构化错误（绝不
 /// 自动还原）；DPI 虚拟化 → 可诊断错误。
+#[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) fn precheck(facts: &TargetFacts) -> Result<(), String> {
     if let Some(name) = &facts.process_name {
         if name == UWP_HOST_EXE {
@@ -487,6 +490,7 @@ fn parse_coordinate(arguments: &Value) -> Result<(i32, i32), String> {
 ///
 /// `offset` 为客户区原点在窗口矩形内的偏移（含标题栏），坐标不做任何缩放
 /// （截图即坐标基准，2x/1x 物理口径一致）。
+#[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) fn client_point(
     point: (i32, i32),
     offset: (i32, i32),
@@ -780,6 +784,7 @@ mod keyboard_state {
 /// 后台组合键的固有限制说明（随 `key` 结果下发）：修饰键按下态经线程输入队列
 /// 共享模拟，只对用 `GetKeyState` 判断修饰键的 Win32 控件有效；浏览器等按事件
 /// 标志判断修饰键的进程收不到按下态。
+#[cfg_attr(not(windows), allow(dead_code))]
 const MODIFIER_NOTE: &str = "Held modifier keys are simulated through the shared thread input \
     queue, so they only reach targets that read modifier state via GetKeyState (classic Win32 \
     controls). Apps that infer modifiers from the input event itself (browsers, Electron, UWP) \

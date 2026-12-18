@@ -17,6 +17,7 @@ pub(crate) struct WindowFrame {
 }
 
 /// 窗口矩形 → `(width, height)`；非正尺寸视为不可截图（最小化/零尺寸窗口）。
+#[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) fn rect_size(left: i32, top: i32, right: i32, bottom: i32) -> Option<(i32, i32)> {
     let width = right - left;
     let height = bottom - top;

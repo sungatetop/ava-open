@@ -272,6 +272,8 @@ mod imp {
     }
 
     /// `kCGWindowListOptionOnScreenOnly`：仅当前屏幕上可见的窗口。
+    /// 暂无调用点（列表语义取全量后由业务过滤），保留以备后续按需启用。
+    #[allow(dead_code)]
     pub(crate) const CG_WINDOW_LIST_OPTION_ON_SCREEN_ONLY: u32 = 1 << 0;
     /// `kCGWindowListExcludeDesktopElements`：排除桌面元素（壁纸/桌面图标层）。
     pub(crate) const CG_WINDOW_LIST_EXCLUDE_DESKTOP_ELEMENTS: u32 = 1 << 4;
