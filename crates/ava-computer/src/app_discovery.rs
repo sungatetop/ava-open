@@ -10,6 +10,7 @@
 //! `pid` 只作消歧字段（对齐 dsh 的 application-identity 思路）。`AppWindow.hwnd`
 //! 在 Windows 承载 `HWND`，在 macOS 承载 `CGWindowID`——语义统一为「窗口身份 id」。
 
+#[cfg(windows)]
 use std::collections::HashMap;
 use std::path::Path;
 

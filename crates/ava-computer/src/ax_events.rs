@@ -136,8 +136,12 @@ const fn plain(keycode: u16) -> KeySpec {
     KeySpec { keycode, flag: 0 }
 }
 
-/// enigo 具名键 → Carbon keycode（US 布局）；无物理键位（Insert/PrintScr/
-/// Scroll/F21–F24、Unicode 字符等）返回 `None`，由调用方走 Unicode 路径或报错。
+/// enigo 具名键 → Carbon keycode（US 布局）。
+///
+/// 字母与主键盘数字以跨平台 `Key::Unicode(c)` 承载（enigo 0.6 无 `Layout` 变体，
+/// 与 Windows 侧 `vk_of_key` 同一约定）；无物理键位的键（Insert/PrintScr/Scroll/
+/// F21–F24 无 macOS 变体或无 Carbon keycode、非字母数字 Unicode 字符等）返回
+/// `None`，由调用方走 text 注入路径或报错。
 pub(crate) fn named_key(key: Key) -> Option<KeySpec> {
     let spec = match key {
         // 修饰键：keycode 与对应 flag 一起给出。
@@ -161,7 +165,6 @@ pub(crate) fn named_key(key: Key) -> Option<KeySpec> {
         Key::RightArrow => plain(124),
         Key::DownArrow => plain(125),
         Key::UpArrow => plain(126),
-        Key::Numlock => plain(71), // keypad clear
         // 功能键（F21–F24 无 Carbon keycode → None）。
         Key::F1 => plain(122),
         Key::F2 => plain(120),
@@ -194,44 +197,13 @@ pub(crate) fn named_key(key: Key) -> Option<KeySpec> {
         Key::Numpad7 => plain(89),
         Key::Numpad8 => plain(91),
         Key::Numpad9 => plain(92),
-        // 字母（US 布局物理位置）。
-        Key::A => plain(0),
-        Key::S => plain(1),
-        Key::D => plain(2),
-        Key::F => plain(3),
-        Key::H => plain(4),
-        Key::G => plain(5),
-        Key::Z => plain(6),
-        Key::X => plain(7),
-        Key::C => plain(8),
-        Key::V => plain(9),
-        Key::B => plain(11),
-        Key::Q => plain(12),
-        Key::W => plain(13),
-        Key::E => plain(14),
-        Key::R => plain(15),
-        Key::Y => plain(16),
-        Key::T => plain(17),
-        Key::Num1 => plain(18),
-        Key::Num2 => plain(19),
-        Key::Num3 => plain(20),
-        Key::Num4 => plain(21),
-        Key::Num6 => plain(22),
-        Key::Num5 => plain(23),
-        Key::Num9 => plain(25),
-        Key::Num7 => plain(26),
-        Key::Num8 => plain(28),
-        Key::Num0 => plain(29),
-        Key::O => plain(31),
-        Key::U => plain(32),
-        Key::I => plain(34),
-        Key::P => plain(35),
-        Key::L => plain(37),
-        Key::J => plain(38),
-        Key::K => plain(40),
-        Key::N => plain(45),
-        Key::M => plain(46),
-        // Unicode 字符走 char_key/Unicode 路径；其余无 macOS 物理键位。
+        // 字母与主键盘数字：parse_key 统一产出跨平台 `Key::Unicode(c)`，
+        // 复用 US 布局表（与 char_key 同源；enigo 0.6 无 Layout 变体）。
+        Key::Unicode(c) if c.is_ascii_alphanumeric() => {
+            let (keycode, _) = char_key(c.to_ascii_lowercase())?;
+            plain(keycode)
+        }
+        // 其余 Unicode 字符无 macOS 物理键位（走 text 注入路径）。
         _ => return None,
     };
     Some(spec)

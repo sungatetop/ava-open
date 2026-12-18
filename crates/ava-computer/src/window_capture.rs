@@ -65,8 +65,8 @@ pub(crate) fn capture_window(hwnd: isize) -> Result<WindowFrame, String> {
     bgra_to_rgba(&mut pixels);
     Ok(WindowFrame {
         pixels,
-        width,
-        height,
+        width: width as u32,
+        height: height as u32,
     })
 }
 

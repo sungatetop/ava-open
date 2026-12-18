@@ -313,11 +313,15 @@ impl ComputerTool {
             "end" => Key::End,
             "pageup" => Key::PageUp,
             "pagedown" => Key::PageDown,
+            #[cfg(any(target_os = "windows", all(unix, not(target_os = "macos"))))]
             "insert" => Key::Insert,
             "delete" | "forwarddelete" => Key::Delete,
             "capslock" => Key::CapsLock,
+            #[cfg(any(target_os = "windows", all(unix, not(target_os = "macos"))))]
             "numlock" => Key::Numlock,
+            #[cfg(any(target_os = "windows", all(unix, not(target_os = "macos"))))]
             "scrolllock" => Key::Scroll,
+            #[cfg(any(target_os = "windows", all(unix, not(target_os = "macos"))))]
             "printscreen" => Key::PrintScr,
             _ => return Err(unsupported_key_message(key_str)),
         })
@@ -426,53 +430,18 @@ impl ComputerTool {
 }
 
 /// 字母 → enigo `Key`（仅 ASCII 小写）。
+///
+/// 用跨平台 `Key::Unicode(c)` 承载（enigo 0.6 无 `Layout` 变体，字母/数字的
+/// Windows 专属 `Key::A..Z`/`Num0..9` 变体不参与解析）：Windows 侧 enigo 经
+/// `VkKeyScanExW` 映射 VK 码、后台路径经 `vk_of_key` 直映；macOS 侧经
+/// `named_key` 映射 Carbon keycode。
 fn ascii_letter_key(ch: char) -> Option<Key> {
-    Some(match ch {
-        'a' => Key::A,
-        'b' => Key::B,
-        'c' => Key::C,
-        'd' => Key::D,
-        'e' => Key::E,
-        'f' => Key::F,
-        'g' => Key::G,
-        'h' => Key::H,
-        'i' => Key::I,
-        'j' => Key::J,
-        'k' => Key::K,
-        'l' => Key::L,
-        'm' => Key::M,
-        'n' => Key::N,
-        'o' => Key::O,
-        'p' => Key::P,
-        'q' => Key::Q,
-        'r' => Key::R,
-        's' => Key::S,
-        't' => Key::T,
-        'u' => Key::U,
-        'v' => Key::V,
-        'w' => Key::W,
-        'x' => Key::X,
-        'y' => Key::Y,
-        'z' => Key::Z,
-        _ => return None,
-    })
+    ch.is_ascii_lowercase().then_some(Key::Unicode(ch))
 }
 
-/// 数字 → enigo `Key`（主键盘区 0-9）。
+/// 数字 → enigo `Key`（主键盘区 0-9，同用跨平台 `Key::Unicode`）。
 fn ascii_digit_key(ch: char) -> Option<Key> {
-    Some(match ch {
-        '0' => Key::Num0,
-        '1' => Key::Num1,
-        '2' => Key::Num2,
-        '3' => Key::Num3,
-        '4' => Key::Num4,
-        '5' => Key::Num5,
-        '6' => Key::Num6,
-        '7' => Key::Num7,
-        '8' => Key::Num8,
-        '9' => Key::Num9,
-        _ => return None,
-    })
+    ch.is_ascii_digit().then_some(Key::Unicode(ch))
 }
 
 /// 功能键序号 → enigo `Key`（1..=24）。
@@ -498,9 +467,13 @@ fn function_key(n: u8) -> Option<Key> {
         18 => Key::F18,
         19 => Key::F19,
         20 => Key::F20,
+        #[cfg(any(target_os = "windows", all(unix, not(target_os = "macos"))))]
         21 => Key::F21,
+        #[cfg(any(target_os = "windows", all(unix, not(target_os = "macos"))))]
         22 => Key::F22,
+        #[cfg(any(target_os = "windows", all(unix, not(target_os = "macos"))))]
         23 => Key::F23,
+        #[cfg(any(target_os = "windows", all(unix, not(target_os = "macos"))))]
         24 => Key::F24,
         _ => return None,
     })

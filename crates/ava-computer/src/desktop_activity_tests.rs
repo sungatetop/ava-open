@@ -65,9 +65,9 @@ fn agent_injection_does_not_reset_idle() -> Result<(), String> {
 
     let before = idle_ms().ok_or("monitor unavailable")?;
     let mut enigo = Enigo::new(&super::enigo_settings()).map_err(|e| e.to_string())?;
-    // F24 是无副作用的可用功能键，不影响任何应用状态。
+    // F20 是无副作用的可用功能键（跨平台存在），不影响任何应用状态。
     enigo
-        .key(Key::F24, Direction::Click)
+        .key(Key::F20, Direction::Click)
         .map_err(|e| e.to_string())?;
     std::thread::sleep(std::time::Duration::from_millis(150));
     let after = idle_ms().ok_or("monitor unavailable")?;

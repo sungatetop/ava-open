@@ -15,6 +15,8 @@
 //! 自污染；系统路径 enigo 注入（`CGEventPost`）仍会清零 idle——Phase 1 已知
 //! 差异，系统路径 input-gap 会白等满 quiet_ms（ADR-008 M5）。
 
+// 原子量仅供 Windows Raw Input 监视线程使用；macOS 走 ax_api 空闲探测。
+#[cfg(windows)]
 use std::sync::atomic::{AtomicU64, AtomicU8, Ordering};
 
 /// ava 自身注入事件的标记值（与 dsh `AgentInputTag` 同值，便于跨实现比对）。

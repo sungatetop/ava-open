@@ -21,9 +21,10 @@ fn unicode_down(flags: u64, utf16: Vec<u16>) -> EventSpec {
 
 #[test]
 fn named_key_covers_carbon_keycode_table() {
-    assert_eq!(named_key(Key::A), Some(KeySpec { keycode: 0, flag: 0 }));
-    assert_eq!(named_key(Key::Num9), Some(KeySpec { keycode: 25, flag: 0 }));
-    assert_eq!(named_key(Key::Num5), Some(KeySpec { keycode: 23, flag: 0 }));
+    // 字母/数字经 parse_key 统一产出 `Key::Unicode`，复用 US 布局表。
+    assert_eq!(named_key(Key::Unicode('a')), Some(KeySpec { keycode: 0, flag: 0 }));
+    assert_eq!(named_key(Key::Unicode('9')), Some(KeySpec { keycode: 25, flag: 0 }));
+    assert_eq!(named_key(Key::Unicode('5')), Some(KeySpec { keycode: 23, flag: 0 }));
     assert_eq!(named_key(Key::Return), Some(KeySpec { keycode: 36, flag: 0 }));
     assert_eq!(named_key(Key::Tab), Some(KeySpec { keycode: 48, flag: 0 }));
     assert_eq!(named_key(Key::Escape), Some(KeySpec { keycode: 53, flag: 0 }));
@@ -33,7 +34,6 @@ fn named_key_covers_carbon_keycode_table() {
     assert_eq!(named_key(Key::Numpad8), Some(KeySpec { keycode: 91, flag: 0 }));
     assert_eq!(named_key(Key::Delete), Some(KeySpec { keycode: 117, flag: 0 }));
     assert_eq!(named_key(Key::UpArrow), Some(KeySpec { keycode: 126, flag: 0 }));
-    assert_eq!(named_key(Key::Numlock), Some(KeySpec { keycode: 71, flag: 0 }));
 }
 
 #[test]
@@ -46,11 +46,10 @@ fn named_key_modifiers_carry_their_flags() {
 
 #[test]
 fn named_key_rejects_keys_without_physical_mapping() {
-    assert_eq!(named_key(Key::Insert), None);
-    assert_eq!(named_key(Key::Scroll), None);
-    assert_eq!(named_key(Key::PrintScr), None);
-    assert_eq!(named_key(Key::F21), None);
-    assert_eq!(named_key(Key::Unicode('a')), None);
+    // Insert/Scroll/PrintScr/F21 等 Key 变体仅 Windows/Linux 存在，macOS 上
+    // 无法引用（不编译）；非 ASCII 字母数字的 Unicode 字符无物理键位，返回 None
+    // （调用方走 text 注入路径）。
+    assert_eq!(named_key(Key::Unicode('中')), None);
 }
 
 #[test]

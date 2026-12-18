@@ -9,6 +9,7 @@
 
 use enigo::{Axis, Button, Coordinate, Direction, Enigo, Mouse};
 
+#[cfg(windows)]
 pub(crate) use crate::blocking::run_blocking;
 
 /// 快照目标（平台无关，由工具层解析参数后传入后端）。

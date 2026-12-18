@@ -62,6 +62,7 @@ pub(crate) use imp::*;
 
 #[cfg(target_os = "macos")]
 mod imp {
+    use super::AX_ERROR_SUCCESS;
     use core_foundation::array::{CFArray, CFArrayRef};
     use core_foundation::base::{CFType, CFTypeRef, TCFType};
     use core_foundation::boolean::CFBoolean;
@@ -317,7 +318,7 @@ mod imp {
             return Err("CGWindowListCopyWindowInfo failed".to_string());
         }
         let array = unsafe { CFArray::<CFType>::wrap_under_create_rule(raw) };
-        let mut infos = Vec::with_capacity(array.len());
+        let mut infos = Vec::with_capacity(array.len() as usize);
         for item in &array {
             let dict = CFDictionary::<CFType, CFType>::wrap_under_get_rule(
                 item.as_CFTypeRef() as CFDictionaryRef
@@ -337,7 +338,7 @@ mod imp {
 
     /// 从窗口信息字典读字符串值（键值类型契约由 CGWindowList 文档保证）。
     fn dict_string(dict: &CFDictionary<CFType, CFType>, key: &str) -> Option<String> {
-        let key: CFType = CFString::new(key).into();
+        let key = CFString::new(key).into_CFType();
         let value = dict.find(&key)?;
         // SAFETY: kCGWindowName/kCGWindowOwnerName 的值恒为 CFString，
         // wrap_under_get_rule 借用不接管释放。
@@ -347,7 +348,7 @@ mod imp {
 
     /// 从窗口信息字典读数值。
     fn dict_number(dict: &CFDictionary<CFType, CFType>, key: &str) -> Option<i64> {
-        let key: CFType = CFString::new(key).into();
+        let key = CFString::new(key).into_CFType();
         let value = dict.find(&key)?;
         // SAFETY: 值应为 CFNumber，借用语义同上。
         unsafe { CFNumber::wrap_under_get_rule(value.as_CFTypeRef() as CFNumberRef) }.to_i64()
@@ -355,14 +356,14 @@ mod imp {
 
     /// 判断字典布尔值（`kCGWindowIsOnscreen` 等为 CFBoolean 单例）。
     fn dict_is_true(dict: &CFDictionary<CFType, CFType>, key: &str) -> bool {
-        let key: CFType = CFString::new(key).into();
+        let key = CFString::new(key).into_CFType();
         dict.find(&key)
             .is_some_and(|value| value.as_CFTypeRef() == CFBoolean::true_value().as_CFTypeRef())
     }
 
     /// 解析 `kCGWindowBounds`（嵌套字典 `{X, Y, Width, Height}`，值为 CFNumber）。
     fn dict_bounds(dict: &CFDictionary<CFType, CFType>, key: &str) -> Option<[i32; 4]> {
-        let key: CFType = CFString::new(key).into();
+        let key = CFString::new(key).into_CFType();
         let value = dict.find(&key)?;
         // SAFETY: kCGWindowBounds 的值恒为 CFDictionary，借用语义同上。
         let bounds = unsafe {
@@ -456,9 +457,14 @@ mod imp {
     ) -> Vec<u8> {
         let row_len = width.saturating_mul(4);
         if bytes_per_row >= row_len {
-            (0..height)
-                .filter_map(|row| pixels.get(row * bytes_per_row..row * bytes_per_row + row_len))
-                .collect()
+            let mut out = Vec::with_capacity(height.saturating_mul(row_len));
+            for row in 0..height {
+                if let Some(slice) = pixels.get(row * bytes_per_row..row * bytes_per_row + row_len)
+                {
+                    out.extend_from_slice(slice);
+                }
+            }
+            out
         } else {
             pixels
                 .get(..height.saturating_mul(row_len))

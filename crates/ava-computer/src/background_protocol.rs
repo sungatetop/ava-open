@@ -310,47 +310,20 @@ pub(crate) fn scancode_of_vk(vk: u8) -> u32 {
 
 /// enigo `Key` → Win32 虚拟键（主键盘区布局无关的部分）。
 ///
-/// 字母返回大写虚拟键（`VK_A`..`VK_Z` 与 ASCII 大写同值）；符号类字符不在
-/// 此处映射（布局相关），由派发层经 `VkKeyScanW` 查询。
+/// 字母与主键盘数字以跨平台 `Key::Unicode(c)` 承载（`Key::A` 等变体仅 Windows
+/// 存在且 enigo 0.6 无 `Layout`，parse_key 统一产出 `Unicode`），字母返回大写
+/// 虚拟键（`VK_A`..`VK_Z` 与 ASCII 大写同值）；其余符号类字符不在此处映射
+/// （布局相关），由派发层经 `VkKeyScanW` 查询。
 pub(crate) fn vk_of_key(key: enigo::Key) -> Option<u8> {
     use enigo::Key as K;
     Some(match key {
-        K::A => 0x41,
-        K::B => 0x42,
-        K::C => 0x43,
-        K::D => 0x44,
-        K::E => 0x45,
-        K::F => 0x46,
-        K::G => 0x47,
-        K::H => 0x48,
-        K::I => 0x49,
-        K::J => 0x4A,
-        K::K => 0x4B,
-        K::L => 0x4C,
-        K::M => 0x4D,
-        K::N => 0x4E,
-        K::O => 0x4F,
-        K::P => 0x50,
-        K::Q => 0x51,
-        K::R => 0x52,
-        K::S => 0x53,
-        K::T => 0x54,
-        K::U => 0x55,
-        K::V => 0x56,
-        K::W => 0x57,
-        K::X => 0x58,
-        K::Y => 0x59,
-        K::Z => 0x5A,
-        K::Num0 => 0x30,
-        K::Num1 => 0x31,
-        K::Num2 => 0x32,
-        K::Num3 => 0x33,
-        K::Num4 => 0x34,
-        K::Num5 => 0x35,
-        K::Num6 => 0x36,
-        K::Num7 => 0x37,
-        K::Num8 => 0x38,
-        K::Num9 => 0x39,
+        K::Unicode(c) if c.is_ascii_alphanumeric() => {
+            if c.is_ascii_digit() {
+                c as u8
+            } else {
+                c.to_ascii_uppercase() as u8
+            }
+        }
         K::F1 => 0x70,
         K::F2 => 0x71,
         K::F3 => 0x72,
@@ -421,42 +394,7 @@ pub(crate) fn vk_of_key(key: enigo::Key) -> Option<u8> {
 pub(crate) fn char_payload(main: enigo::Key, modifiers: &[enigo::Key]) -> Option<char> {
     use enigo::Key as K;
     let base = match main {
-        K::A => Some('a'),
-        K::B => Some('b'),
-        K::C => Some('c'),
-        K::D => Some('d'),
-        K::E => Some('e'),
-        K::F => Some('f'),
-        K::G => Some('g'),
-        K::H => Some('h'),
-        K::I => Some('i'),
-        K::J => Some('j'),
-        K::K => Some('k'),
-        K::L => Some('l'),
-        K::M => Some('m'),
-        K::N => Some('n'),
-        K::O => Some('o'),
-        K::P => Some('p'),
-        K::Q => Some('q'),
-        K::R => Some('r'),
-        K::S => Some('s'),
-        K::T => Some('t'),
-        K::U => Some('u'),
-        K::V => Some('v'),
-        K::W => Some('w'),
-        K::X => Some('x'),
-        K::Y => Some('y'),
-        K::Z => Some('z'),
-        K::Num0 => Some('0'),
-        K::Num1 => Some('1'),
-        K::Num2 => Some('2'),
-        K::Num3 => Some('3'),
-        K::Num4 => Some('4'),
-        K::Num5 => Some('5'),
-        K::Num6 => Some('6'),
-        K::Num7 => Some('7'),
-        K::Num8 => Some('8'),
-        K::Num9 => Some('9'),
+        K::Unicode(c) if c.is_ascii_alphanumeric() => Some(c),
         K::Space => Some(' '),
         K::Tab => Some('\t'),
         K::Return => Some('\r'),

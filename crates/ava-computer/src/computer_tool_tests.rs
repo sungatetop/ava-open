@@ -213,10 +213,12 @@ async fn disabled_system_input_short_circuits_before_input_gap() {
 #[test]
 fn parse_key_accepts_letters_digits_and_function_keys() {
     // ADR-009 D4：补齐字母、数字、功能键、编辑键与数字键盘键。
-    assert_eq!(ComputerTool::parse_key("a").unwrap(), Key::A);
-    assert_eq!(ComputerTool::parse_key("Z").unwrap(), Key::Z);
-    assert_eq!(ComputerTool::parse_key("7").unwrap(), Key::Num7);
+    // 字母/数字以跨平台 `Key::Unicode` 承载（Windows 专属变体不参与跨平台解析）。
+    assert_eq!(ComputerTool::parse_key("a").unwrap(), Key::Unicode('a'));
+    assert_eq!(ComputerTool::parse_key("Z").unwrap(), Key::Unicode('z'));
+    assert_eq!(ComputerTool::parse_key("7").unwrap(), Key::Unicode('7'));
     assert_eq!(ComputerTool::parse_key("f5").unwrap(), Key::F5);
+    #[cfg(any(target_os = "windows", all(unix, not(target_os = "macos"))))]
     assert_eq!(ComputerTool::parse_key("F24").unwrap(), Key::F24);
     assert_eq!(ComputerTool::parse_key("kp_3").unwrap(), Key::Numpad3);
     assert_eq!(ComputerTool::parse_key("home").unwrap(), Key::Home);
@@ -240,15 +242,15 @@ fn parse_chord_splits_modifiers_from_main_key() {
     // ADR-009 D1：分离参数与 `ctrl+a` 字符串形式等价。
     let (modifiers, main) = ComputerTool::parse_chord("a", Some(&json!(["ctrl"]))).unwrap();
     assert_eq!(modifiers, vec![Key::Control]);
-    assert_eq!(main, Key::A);
+    assert_eq!(main, Key::Unicode('a'));
 
     let (modifiers, main) = ComputerTool::parse_chord("ctrl+a", None).unwrap();
     assert_eq!(modifiers, vec![Key::Control]);
-    assert_eq!(main, Key::A);
+    assert_eq!(main, Key::Unicode('a'));
 
     let (modifiers, main) = ComputerTool::parse_chord("ctrl+shift+s", None).unwrap();
     assert_eq!(modifiers, vec![Key::Control, Key::Shift]);
-    assert_eq!(main, Key::S);
+    assert_eq!(main, Key::Unicode('s'));
 
     // 无修饰键时主键原样解析。
     let (modifiers, main) = ComputerTool::parse_chord("escape", None).unwrap();

@@ -16,6 +16,7 @@
 
 use serde_json::Value;
 
+#[cfg(windows)]
 use crate::background_protocol as protocol;
 use crate::input_gap::IdleProbe;
 
@@ -660,28 +661,26 @@ fn build_key_specs(arguments: &Value) -> Result<Vec<crate::ax_events::EventSpec>
                 .ok_or_else(|| format!("Modifier {key:?} is not supported for background input"))
         })
         .collect::<Result<_, _>>()?;
+    // 字符键优先：US 布局定位物理键位（上档字符补 Shift 修饰），字符载荷经
+    // Unicode 注入保证产出字符与布局解析一致；非字符键再按具名键位表注入。
+    if let enigo::Key::Unicode(ch) = main_key {
+        if let Some((keycode, flag)) = events::char_key(ch) {
+            let mut modifiers = modifiers;
+            if flag == events::FLAG_SHIFT && !modifier_keys.contains(&enigo::Key::Shift) {
+                modifiers.push(events::KeySpec { keycode: 56, flag: events::FLAG_SHIFT });
+            }
+            return Ok(events::key_sequence(&modifiers, keycode, 0, Some(events::char_utf16(ch))));
+        }
+        return Err(format!(
+            "Key '{ch}' has no physical key on the US layout; use the 'type' \
+             action for text input or UiAction (set_value) for editable elements"
+        ));
+    }
     match events::named_key(main_key) {
         Some(spec) => Ok(events::key_sequence(&modifiers, spec.keycode, spec.flag, None)),
-        None => match main_key {
-            enigo::Key::Unicode(ch) => {
-                // 字符键：US 布局定位物理键位（上档字符补 Shift 修饰），字符
-                // 载荷经 Unicode 注入保证产出字符与布局解析一致。
-                let (keycode, flag) = events::char_key(ch).ok_or_else(|| {
-                    format!(
-                        "Key '{ch}' has no physical key on the US layout; use the 'type' \
-                         action for text input or UiAction (set_value) for editable elements"
-                    )
-                })?;
-                let mut modifiers = modifiers;
-                if flag == events::FLAG_SHIFT && !modifier_keys.contains(&enigo::Key::Shift) {
-                    modifiers.push(events::KeySpec { keycode: 56, flag: events::FLAG_SHIFT });
-                }
-                Ok(events::key_sequence(&modifiers, keycode, 0, Some(events::char_utf16(ch))))
-            }
-            other => {
-                Err(format!("Key {other:?} is not supported for background input on macOS"))
-            }
-        },
+        other => Err(format!(
+            "Key {other:?} is not supported for background input on macOS"
+        )),
     }
 }
 

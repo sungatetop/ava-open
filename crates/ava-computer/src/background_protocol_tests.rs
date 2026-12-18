@@ -165,10 +165,10 @@ fn text_sequence_encodes_astral_chars_as_utf16_units() {
 #[test]
 fn vk_of_key_maps_letters_digits_and_named_keys() {
     use enigo::Key as K;
-    assert_eq!(vk_of_key(K::A), Some(0x41));
-    assert_eq!(vk_of_key(K::Z), Some(0x5A));
-    assert_eq!(vk_of_key(K::Num0), Some(0x30));
-    assert_eq!(vk_of_key(K::Num9), Some(0x39));
+    assert_eq!(vk_of_key(K::Unicode('a')), Some(0x41));
+    assert_eq!(vk_of_key(K::Unicode('z')), Some(0x5A));
+    assert_eq!(vk_of_key(K::Unicode('0')), Some(0x30));
+    assert_eq!(vk_of_key(K::Unicode('9')), Some(0x39));
     assert_eq!(vk_of_key(K::F1), Some(0x70));
     assert_eq!(vk_of_key(K::F24), Some(0x87));
     assert_eq!(vk_of_key(K::Return), Some(0x0D));
@@ -179,40 +179,44 @@ fn vk_of_key_maps_letters_digits_and_named_keys() {
     assert_eq!(vk_of_key(K::Meta), Some(0x5B));
     assert_eq!(vk_of_key(K::UpArrow), Some(0x26));
     assert_eq!(vk_of_key(K::Delete), Some(0x2E));
-    assert_eq!(vk_of_key(K::Unicode('a')), None, "layout-dependent chars go via VkKeyScanW");
+    assert_eq!(
+        vk_of_key(K::Unicode('é')),
+        None,
+        "layout-dependent symbols go via VkKeyScanW"
+    );
 }
 
 // ---------- WM_CHAR 载荷 ----------
 
 #[test]
 fn char_payload_plain_letter_is_lowercase() {
-    assert_eq!(char_payload(enigo::Key::A, &[]), Some('a'));
-    assert_eq!(char_payload(enigo::Key::Num5, &[]), Some('5'));
+    assert_eq!(char_payload(enigo::Key::Unicode('a'), &[]), Some('a'));
+    assert_eq!(char_payload(enigo::Key::Unicode('5'), &[]), Some('5'));
     assert_eq!(char_payload(enigo::Key::Space, &[]), Some(' '));
 }
 
 #[test]
 fn char_payload_with_shift_uppercases() {
-    assert_eq!(char_payload(enigo::Key::A, &[enigo::Key::Shift]), Some('A'));
+    assert_eq!(char_payload(enigo::Key::Unicode('a'), &[enigo::Key::Shift]), Some('A'));
 }
 
 #[test]
 fn char_payload_with_ctrl_becomes_control_character() {
-    assert_eq!(char_payload(enigo::Key::A, &[enigo::Key::Control]), Some('\x01'));
-    assert_eq!(char_payload(enigo::Key::C, &[enigo::Key::Control]), Some('\x03'));
+    assert_eq!(char_payload(enigo::Key::Unicode('a'), &[enigo::Key::Control]), Some('\x01'));
+    assert_eq!(char_payload(enigo::Key::Unicode('c'), &[enigo::Key::Control]), Some('\x03'));
 }
 
 #[test]
 fn char_payload_ctrl_shift_uppercases_before_control_fold() {
     assert_eq!(
-        char_payload(enigo::Key::A, &[enigo::Key::Control, enigo::Key::Shift]),
+        char_payload(enigo::Key::Unicode('a'), &[enigo::Key::Control, enigo::Key::Shift]),
         Some('\x01')
     );
 }
 
 #[test]
 fn char_payload_with_alt_yields_none() {
-    assert_eq!(char_payload(enigo::Key::A, &[enigo::Key::Alt]), None);
+    assert_eq!(char_payload(enigo::Key::Unicode('a'), &[enigo::Key::Alt]), None);
 }
 
 #[test]

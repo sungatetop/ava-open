@@ -35,6 +35,7 @@ mod ax_events;
 #[cfg(target_os = "macos")]
 mod ax_worker;
 mod background_input;
+#[cfg(windows)]
 mod background_protocol;
 mod blocking;
 mod computer_tool;
