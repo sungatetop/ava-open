@@ -97,6 +97,7 @@ function PreviewCard({ entry }: { entry: PreviewWindowState }) {
         <MonitorPlay size={12} className="shrink-0 text-[var(--color-accent)]" />
         <span
           className="min-w-0 flex-1 truncate text-11 font-medium text-[var(--color-text-primary)]"
+          // eslint-disable-next-line ava-style/no-native-title -- 悬浮窗为独立轻量 Tauri 窗口，不挂载全局 Tooltip 上下文；title 仅作悬停溢出提示
           title={entry.title}
           data-tauri-drag-region
         >

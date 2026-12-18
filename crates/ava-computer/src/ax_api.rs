@@ -320,9 +320,13 @@ mod imp {
         let array = unsafe { CFArray::<CFType>::wrap_under_create_rule(raw) };
         let mut infos = Vec::with_capacity(array.len() as usize);
         for item in &array {
-            let dict = CFDictionary::<CFType, CFType>::wrap_under_get_rule(
-                item.as_CFTypeRef() as CFDictionaryRef
-            );
+            // SAFETY: item 为 CFDictionaryRef，数组元素在 array 生命周期内有效，
+            // wrap_under_get_rule 仅 retain 不夺取所有权。
+            let dict = unsafe {
+                CFDictionary::<CFType, CFType>::wrap_under_get_rule(
+                    item.as_CFTypeRef() as CFDictionaryRef
+                )
+            };
             infos.push(CgWindowInfo {
                 window_id: dict_number(&dict, KEY_WINDOW_NUMBER).unwrap_or(0) as u32,
                 pid: dict_number(&dict, KEY_OWNER_PID).unwrap_or(0) as u32,

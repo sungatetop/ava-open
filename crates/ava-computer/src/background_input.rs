@@ -416,6 +416,9 @@ fn build_text_messages(arguments: &Value) -> Result<Vec<protocol::PostedMessage>
 }
 
 /// 鼠标 action → 消息序列：窗口物理坐标 → 客户区坐标（D2），校验落在客户区内。
+///
+/// 仅 Windows 投递路径使用（macOS 鼠标走 `build_mouse_specs` 的 AX 事件序列）。
+#[cfg(windows)]
 fn build_mouse_messages(
     action: &str,
     arguments: &Value,

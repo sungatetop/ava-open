@@ -27,8 +27,9 @@ const ROLE_LABELS: Record<string, string> = {
   observer: "观察者",
 };
 
+// field 原语承载外观三件套（圆角+描边+输入底色）与焦点态；密度由调用点补齐。
 const inputCls =
-  "w-full rounded border border-[var(--color-border-default)] bg-[var(--color-bg-input)] px-2 py-1 text-12 text-[var(--color-text-primary)] outline-none focus:border-[var(--color-accent)]";
+  "field w-full px-2 py-1 text-12 text-[var(--color-text-primary)]";
 
 export function ButlerTeamMemberCard({ entry }: { entry: ButlerStreamEntry }) {
   const card = entry.card?.card_type === "member" ? entry.card : null;
