@@ -252,6 +252,7 @@ fn client_point_same_physical_pixels_for_1x_and_2x_screenshots() {
 // ---------- 鼠标消息展开 ----------
 
 #[test]
+#[cfg(windows)]
 fn build_mouse_click_messages_translate_window_to_client_coords() {
     let arguments = json!({ "coordinate": [100, 200] });
     let (messages, note) = build_mouse_messages(
@@ -271,6 +272,7 @@ fn build_mouse_click_messages_translate_window_to_client_coords() {
 }
 
 #[test]
+#[cfg(windows)]
 fn build_mouse_scroll_uses_screen_coordinates_in_lparam() {
     let arguments = json!({ "coordinate": [58, 131], "direction": "down", "amount": 2 });
     let (messages, _) = build_mouse_messages(
@@ -289,6 +291,7 @@ fn build_mouse_scroll_uses_screen_coordinates_in_lparam() {
 }
 
 #[test]
+#[cfg(windows)]
 fn build_mouse_drag_carries_no_start_point_note() {
     let arguments = json!({ "coordinate": [100, 100] });
     let (_, note) = build_mouse_messages(
@@ -306,6 +309,7 @@ fn build_mouse_drag_carries_no_start_point_note() {
 }
 
 #[test]
+#[cfg(windows)]
 fn build_mouse_click_rejects_title_bar_coordinates() {
     let arguments = json!({ "coordinate": [400, 20] });
     let error = build_mouse_messages(
@@ -321,6 +325,7 @@ fn build_mouse_click_rejects_title_bar_coordinates() {
 }
 
 #[test]
+#[cfg(windows)]
 fn build_mouse_scroll_requires_direction() {
     let arguments = json!({ "coordinate": [58, 131] });
     let error = build_mouse_messages(
@@ -335,6 +340,7 @@ fn build_mouse_scroll_requires_direction() {
 }
 
 #[test]
+#[cfg(windows)]
 fn build_mouse_move_is_single_message() {
     let arguments = json!({ "coordinate": [10, 10] });
     let (messages, note) = build_mouse_messages(

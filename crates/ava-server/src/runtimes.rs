@@ -296,7 +296,9 @@ fn extract_archive(archive_path: &Path, dst: &Path) -> Result<(), String> {
 }
 
 /// Unix 下对运行时入口兜底补执行位（归档未携带权限位时保底可运行）。
+/// 暂未接线（当前依赖 zip 条目权限位恢复），保留以备归档缺省时启用。
 #[cfg(unix)]
+#[allow(dead_code)]
 fn ensure_entry_executable(path: &Path) {
     use std::os::unix::fs::PermissionsExt;
     let Ok(metadata) = fs::metadata(path) else {
@@ -317,6 +319,7 @@ fn should_skip_entry(out_path: &Path) -> bool {
     }
     #[cfg(not(windows))]
     {
+        let _ = out_path;
         false
     }
 }
