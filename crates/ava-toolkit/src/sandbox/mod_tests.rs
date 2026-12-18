@@ -2,6 +2,9 @@
 
 use super::*;
 
+/// Windows-only：`get_platform_sandbox` 在 Windows 返回受限令牌实现，
+/// 其余平台（缺省放行）不产生 WindowsRestrictedToken。
+#[cfg(windows)]
 #[test]
 fn noop_transform_passes_through() {
     let sb = get_platform_sandbox();

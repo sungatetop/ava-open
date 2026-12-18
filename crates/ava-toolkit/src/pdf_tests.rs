@@ -27,7 +27,12 @@ fn pdf_type_str_maps_all_variants() {
 
 #[test]
 fn resolve_abs_accepts_absolute() {
-    let p = resolve_abs("C:\\tmp\\a.pdf").unwrap();
+    // Windows 反斜杠形态在 Unix 不是绝对路径，按平台取各自绝对路径形态。
+    #[cfg(windows)]
+    let input = "C:\\tmp\\a.pdf";
+    #[cfg(not(windows))]
+    let input = "/tmp/a.pdf";
+    let p = resolve_abs(input).unwrap();
     assert!(p.is_absolute());
 }
 
