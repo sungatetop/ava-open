@@ -60,6 +60,31 @@ fn render_compat_body_sanitizes_poisoned_tool_history() {
 }
 
 #[test]
+fn render_compat_body_sampling_omitted_when_unset() {
+    // 未配置采样参数：字段整体省略，由网关取模型默认（发 0 会被部分模型拒绝）。
+    let r = sample_request();
+    let body = render_compat_body(&r).unwrap();
+    assert!(body.get("temperature").is_none());
+    assert!(body.get("top_p").is_none());
+    assert!(body.get("top_k").is_none());
+}
+
+#[test]
+fn render_compat_body_sampling_renders_configured_values() {
+    // 模型级采样配置必须落到线协议（Kimi 3.1 要求 temperature=1 才能通过）。
+    let mut r = sample_request();
+    r.temperature = Some(1.0);
+    r.top_p = Some(0.9);
+    // top_k 不在 OpenAI 兼容线协议内，即便配置也不下发（避免严格网关 400）。
+    r.top_k = Some(40);
+    let body = render_compat_body(&r).unwrap();
+    assert_eq!(body["temperature"].as_f64(), Some(1.0));
+    // f32 → JSON 数值经 f64 提升（0.9f32 的精确值是 0.899999976…），按位比较不适用。
+    assert_eq!(body["top_p"].as_f64(), Some(f64::from(0.9f32)));
+    assert!(body.get("top_k").is_none());
+}
+
+#[test]
 fn render_compat_body_response_format_json_schema() {
     let mut r = sample_request();
     r.response_format = Some(ResponseFormat::JsonSchema {

@@ -257,70 +257,56 @@ export const useButlerStore = create<ButlerState>((set) => ({
     if (!globalEventsConn) {
       globalEventsConn = connectGlobalEvents({
         onEvent: (event) => {
-          const type = (event as { type?: string }).type;
-          if (type === "butler_conversation") {
-            const payload = event as {
-              entry?: ButlerStreamEntry;
-              suggestion?: string | null;
-              butler_session_id?: string | null;
-            };
-            if (!payload.entry?.id) return;
-            const entry: ButlerStreamEntry = {
-              ...payload.entry,
-              suggestion: payload.suggestion ?? null,
-              butlerSessionId: payload.butler_session_id ?? null,
-            };
-            // 用户发言（任意窗口发出）置忙；L4 升级必达提醒（跨窗口按条目 id 去重）。
-            if (entry.role === "user") useButlerStore.getState().setBusyProjection(true);
-            useButlerStore.getState().pushConversation(entry);
-            if (entry.role === "butler" && entry.level === "L4") {
-              notifyEscalationOnce(entry);
+          switch (event.type) {
+            case "butler_conversation": {
+              if (!event.entry?.id) return;
+              const entry: ButlerStreamEntry = {
+                ...event.entry,
+                suggestion: event.suggestion ?? null,
+                butlerSessionId: event.butler_session_id ?? null,
+              };
+              // 用户发言（任意窗口发出）置忙；L4 升级必达提醒（跨窗口按条目 id 去重）。
+              if (entry.role === "user") useButlerStore.getState().setBusyProjection(true);
+              useButlerStore.getState().pushConversation(entry);
+              if (entry.role === "butler" && entry.level === "L4") {
+                notifyEscalationOnce(entry);
+              }
+              return;
             }
-            return;
-          }
-          if (type === "butler_notice") {
-            const payload = event as {
-              level?: string;
-              title?: string;
-              body?: string;
-              session_id?: string | null;
-              suggestion?: string | null;
-              butler_session_id?: string | null;
-              ts?: string;
-            };
-            const item: ButlerInboxItem = {
-              id: `${payload.ts ?? "0"}:${payload.title ?? ""}`,
-              level: payload.level ?? "L2",
-              title: payload.title ?? "未命名通知",
-              body: payload.body ?? "",
-              sessionId: payload.session_id ?? null,
-              suggestion: payload.suggestion ?? null,
-              butlerSessionId: payload.butler_session_id ?? null,
-              ts: payload.ts ?? "0",
-            };
-            useButlerStore.getState().pushInbox(item);
-            if (item.level === "L3") {
-              void sendSystemNotice(`管家：${item.title}`, item.body);
+            case "butler_notice": {
+              const item: ButlerInboxItem = {
+                id: `${event.ts ?? "0"}:${event.title ?? ""}`,
+                level: event.level ?? "L2",
+                title: event.title ?? "未命名通知",
+                body: event.body ?? "",
+                sessionId: event.session_id ?? null,
+                suggestion: event.suggestion ?? null,
+                butlerSessionId: event.butler_session_id ?? null,
+                ts: event.ts ?? "0",
+              };
+              useButlerStore.getState().pushInbox(item);
+              if (item.level === "L3") {
+                void sendSystemNotice(`管家：${item.title}`, item.body);
+              }
+              return;
             }
-            return;
-          }
-          if (type === "sessions_changed") {
-            void useButlerStore.getState().discover();
-            return;
-          }
-          if (type === "butler_activation") {
-            // 激活状态事件（UX 评审 P0-1）：失败回填原因供状态条渲染并重试
-            // 发现；就绪清空失败态并立即重发现，悬浮窗无需等下一轮轮询。
-            const payload = event as { state?: string; reason?: string | null };
-            if (payload.state === "ready") {
-              set({ activationError: null });
+            case "sessions_changed":
               void useButlerStore.getState().discover();
               return;
-            }
-            if (payload.state === "failed") {
-              set({ activationError: payload.reason ?? "butler 装配失败" });
+            case "butler_activation":
+              // 激活状态事件（UX 评审 P0-1）：失败回填原因供状态条渲染并重试
+              // 发现；就绪清空失败态并立即重发现，悬浮窗无需等下一轮轮询。
+              if (event.state === "ready") {
+                set({ activationError: null });
+                void useButlerStore.getState().discover();
+                return;
+              }
+              if (event.state === "failed") {
+                set({ activationError: event.reason ?? "butler 装配失败" });
+              }
               return;
-            }
+            default:
+              return;
           }
         },
         onStatusChange: (connected) => set({ connected }),
@@ -438,7 +424,14 @@ export const useButlerStore = create<ButlerState>((set) => ({
 
   pushConversation: (entry) =>
     set((s) => {
-      if (s.conversation.some((x) => x.id === entry.id)) return s;
+      // 同 id = 条目更新（组队卡片编辑/确认的回写广播）：原位替换保持时间序，
+      // 不计未读（不是新发言）。
+      const idx = s.conversation.findIndex((x) => x.id === entry.id);
+      if (idx >= 0) {
+        const next = [...s.conversation];
+        next[idx] = entry;
+        return { conversation: next };
+      }
       // 按 ts 二分插入：增量事件可能乱序到达，不能简单 append。
       const ts = tsMs(entry.ts);
       let lo = 0;

@@ -19,6 +19,7 @@ fn notice_item(text: &str) -> TranscriptItem {
             content: vec![TranscriptBlock::Text {
                 text: text.to_string(),
             }],
+            source: None,
         }),
         result: None,
         subtype: Some(MODE_CHANGED_KIND.to_string()),
@@ -95,6 +96,7 @@ fn hydrate_empty_and_without_notice() {
             content: vec![TranscriptBlock::Text {
                 text: "hello".to_string(),
             }],
+            source: None,
         }),
         result: None,
         subtype: None,

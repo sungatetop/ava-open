@@ -17,7 +17,11 @@ fn item(
         item_type: item_type.into(),
         uuid: None,
         parent_uuid: None,
-        message: Some(TranscriptMessage { role, content }),
+        message: Some(TranscriptMessage {
+            role,
+            content,
+            source: None,
+        }),
         result: None,
         subtype: subtype.map(str::to_string),
         is_meta: None,
@@ -280,6 +284,7 @@ fn active_chain_excludes_abandoned_branch_after_rewind() {
         message: Some(TranscriptMessage {
             role,
             content: vec![TranscriptBlock::Text { text: text.into() }],
+            source: None,
         }),
         result: None,
         subtype: None,

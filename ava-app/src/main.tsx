@@ -1,9 +1,12 @@
+// 样式必须先于 App 求值：constants/motion.ts 在模块求值时从 CSS 变量读取动效时长/曲线
+// （ADR-015 D1），若 index.css 晚于 App 导入，dev 下会读到尚未注入的空值而退回硬编码兜底。
+import "./index.css";
 import React from "react";
 import ReactDOM from "react-dom/client";
 import App from "./App";
 import { ButlerWindow } from "./components/butler/ButlerWindow";
+import { CuaPreviewWindow } from "./components/cua/CuaPreviewWindow";
 import { ErrorBoundary } from "./components/common/ErrorBoundary";
-import "./index.css";
 
 // 禁用 Tauri webview 默认右键菜单（含“检查/开发者工具”等）。
 // 应用内需要右键菜单的地方（如文件树）用自定义菜单，不依赖浏览器默认菜单。
@@ -36,7 +39,13 @@ function RootFallback({ error }: { error: Error }) {
 ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
   <React.StrictMode>
     <ErrorBoundary fallback={(err) => <RootFallback error={err} />}>
-      {windowKind === "butler" ? <ButlerWindow /> : <App />}
+      {windowKind === "butler" ? (
+        <ButlerWindow />
+      ) : windowKind === "cua-preview" ? (
+        <CuaPreviewWindow />
+      ) : (
+        <App />
+      )}
     </ErrorBoundary>
   </React.StrictMode>,
 );

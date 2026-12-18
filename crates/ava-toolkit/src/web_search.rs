@@ -1,4 +1,4 @@
-﻿//! API 型搜索工具：bing / brave / tavily / searxng / duckduckgo。
+//! API 型搜索工具：bing / brave / tavily / searxng / duckduckgo。
 //!
 //! 采用 Ava 工具范式。这些工具是**平行的独立工具**，
 //! 无论桌面端还是 Web 端均可使用（纯 HTTP，不依赖 WebView / tauri）。密钥走

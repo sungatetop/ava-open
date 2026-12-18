@@ -22,6 +22,7 @@ rmcp = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 serde_yaml = { workspace = true }
+sha2 = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["sync", "rt", "time", "io-util", "process", "fs"] }
 tokio-util = { workspace = true }
@@ -32,3 +33,5 @@ zip = { workspace = true }
 [dev-dependencies]
 serial_test = { workspace = true }
 tokio = { workspace = true, features = ["rt", "macros", "time"] }
+base64 = { workspace = true }
+image = { workspace = true }

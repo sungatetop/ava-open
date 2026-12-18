@@ -34,7 +34,7 @@ impl ButlerHost {
         let partition = seat.partition();
         let id = match svc.find_session_id_by_type(partition, BUTLER_SESSION_TYPE) {
             Some(id) => {
-                svc.get_or_load_handle(&id).await?;
+                svc.get_or_load_handle(partition, &id).await?;
                 tracing::info!(session = %id, "butler 会话已恢复（常驻挂起待唤醒）");
                 id
             }

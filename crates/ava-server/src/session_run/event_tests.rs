@@ -223,8 +223,9 @@ fn task_end_merges_completed_and_failed_shapes() {
 }
 
 /// `messages_state` 快照信封形状（S5 收编 ws/mod.rs 裸 json!）：载荷字段为
-/// 复数 `messages`（区别于 `message_upserted` 的单数 `message`），整体替换
-/// 语义；顺带锁定 `message_upserted` 单数投影形状锚点。
+/// 复数 `messages`（区别于 `message_upserted` 的单数 `message`）；全量形态
+/// （`cursor` / `has_more` 为 None）两字段省略不序列化（旧客户端 wire 兼容）；
+/// 顺带锁定 `message_upserted` 单数投影形状锚点。
 #[test]
 fn messages_state_and_message_upserted_envelope_shapes() {
     let dto = crate::sessions::MessageDto {
@@ -247,6 +248,7 @@ fn messages_state_and_message_upserted_envelope_shapes() {
         branch: None,
         sender: None,
         team_turn: None,
+        goal_round: None,
     };
     let e = wire!(Message dto.clone());
     let v = serde_json::to_value(&e).unwrap();
@@ -258,13 +260,30 @@ fn messages_state_and_message_upserted_envelope_shapes() {
         })
     );
 
-    let e = wire!(MessagesState vec![dto]);
+    let e = wire!(MessagesState vec![dto.clone()]);
     let v = serde_json::to_value(&e).unwrap();
     assert_eq!(
         v,
         json!({
             "type": "messages_state",
             "messages": [{"id": "m-1", "role": "user", "content": "hi", "timestamp": "2026-10-16T00:00:00Z", "session_id": "s-1"}],
+        })
+    );
+
+    // 演进 B 尾窗快照形态：`cursor` + `has_more` 随发（WS 升级带 `window`
+    // 参数；对齐 dsh follow 快照）。
+    let e = SessionEvent::MessagesState {
+        messages: vec![dto],
+        cursor: Some("m-1".into()),
+        has_more: Some(true),
+    };
+    assert_eq!(
+        serde_json::to_value(&e).unwrap(),
+        json!({
+            "type": "messages_state",
+            "messages": [{"id": "m-1", "role": "user", "content": "hi", "timestamp": "2026-10-16T00:00:00Z", "session_id": "s-1"}],
+            "cursor": "m-1",
+            "has_more": true,
         })
     );
 }

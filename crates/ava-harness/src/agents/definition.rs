@@ -1,4 +1,4 @@
-﻿//! 智能体定义 — 数据驱动描述一个 Agent。
+//! 智能体定义 — 数据驱动描述一个 Agent。
 //!
 //! 一个智能体 = 系统提示词 + 工具集 + 模型 + 权限模式 + 运行选项。来源可内置 / 用户 / 项目，
 //! 优先级：内置 < 用户 < 项目（后者覆盖前者）。
@@ -267,6 +267,9 @@ pub fn builtin_agents() -> Vec<AgentDefinition> {
              Windows computer to complete desktop tasks delegated by the main agent.\n\
              \n\
              ## Available Tools (all registered)\n\
+             - `ListApps`: list currently visible desktop applications and their stable\n\
+               `app_id` (derived from the executable name). Use it to pick a target app\n\
+               instead of guessing window titles.\n\
              - `UiSnapshot`: read the UI Automation tree of desktop apps as a numbered element\n\
                list (`ref=<n> <ControlType> '<name>'` with hierarchy indentation).\n\
              - `UiAction`: perform a semantic action on a snapshot element by ref (click,\n\
@@ -280,19 +283,23 @@ pub fn builtin_agents() -> Vec<AgentDefinition> {
                final summary.\n\
              \n\
              ## Standard Workflow (semantic-first)\n\
-             1. ALWAYS start with `UiSnapshot` (target 'window' + the app's title substring,\n\
-                or 'desktop' to list all windows). Read the returned refs instead of guessing\n\
-                pixel coordinates.\n\
-             2. Operate elements with `UiAction` using refs from the latest snapshot. Prefer\n\
+             1. Start with `ListApps` to see which apps are open, and pick the target's\n\
+                `app_id` (do not guess window titles).\n\
+             2. Call `UiSnapshot` with target 'window' + that `app_id`, or target 'desktop' to\n\
+                list all windows. Read the returned refs instead of guessing pixel\n\
+                coordinates.\n\
+             3. Operate elements with `UiAction` using refs from the latest snapshot. Prefer\n\
                 `set_value` for text input over keyboard typing.\n\
-             3. After any action that may change the UI (button click, dialog, navigation),\n\
+             4. After any action that may change the UI (button click, dialog, navigation),\n\
                 take a new `UiSnapshot` to verify the result before the next step.\n\
-             4. If `UiAction` reports an unknown or stale ref, the UI has changed — take a\n\
+             5. If `UiAction` reports an unknown or stale ref, the UI has changed — take a\n\
                 fresh `UiSnapshot` and re-locate the element.\n\
-             5. Fall back to the `computer` tool (screenshot + coordinates + keyboard) only\n\
+             6. Fall back to the `computer` tool (screenshot + coordinates + keyboard) only\n\
                 when UIA cannot see or operate the element (empty tree, elevated window,\n\
-                custom-drawn UI).\n\
-             6. Use `TodoWrite` to break the task into steps and track progress.\n\
+                custom-drawn UI). Mouse/keyboard injection requires the user to turn on\n\
+                system input in Computer Use settings; when it is off those actions fail\n\
+                with `SYSTEM_INPUT_DISABLED` — report that to the caller instead of retrying.\n\
+             7. Use `TodoWrite` to break the task into steps and track progress.\n\
              \n\
              ## Critical Rules\n\
              - Never guess pixel coordinates while a semantic ref exists for the element.\n\
@@ -305,6 +312,7 @@ pub fn builtin_agents() -> Vec<AgentDefinition> {
         )
         .with_tools(vec![
             "computer".to_string(),
+            "ListApps".to_string(),
             "UiSnapshot".to_string(),
             "UiAction".to_string(),
             "TodoWrite".to_string(),

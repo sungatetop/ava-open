@@ -109,7 +109,7 @@ export const useWorkflowStore = create<WorkflowState>((set, get) => ({
   subscribe: (runId) => {
     if (connections.has(runId)) return;
     const conn = connectWorkflowEvents(runId, (message) => {
-      get().applyWsMessage(message as WorkflowWsMessage);
+      get().applyWsMessage(message);
     });
     connections.set(runId, conn);
     // 冷启动兜底：WS 快照前先拉一次详情（终态 run 可能无活跃连接推送）。

@@ -3,7 +3,7 @@
 use super::*;
 use crate::agent_team::model::{
     CoordMode, MemberPhase, MemberRole, TeamDef, TeamMember, TeamMode, TeamStatus, TeamTask,
-    TeamTaskStatus,
+    TeamTaskStatus, WorkdirMode,
 };
 use serial_test::serial;
 
@@ -49,6 +49,8 @@ fn sample_team(team_id: &str) -> TeamDef {
         max_turns: 5,
         created_at: "2026-08-30".into(),
         workspace_path: None,
+        workdir_mode: WorkdirMode::TeamsSubdir,
+        owner_uid: None,
     }
 }
 
@@ -257,7 +259,9 @@ fn team_workspace_shared() {
     store.ensure_team_dirs(team_id).unwrap();
     assert!(store.team_dir(team_id).exists());
 
-    let wdir = store.ensure_team_workspace(team_id).unwrap();
+    let wdir = store
+        .ensure_team_workspace(team_id, WorkdirMode::TeamsSubdir)
+        .unwrap();
     assert!(wdir.join("logs").exists());
     assert!(wdir.join("artifacts").exists());
     assert!(wdir.join("data").exists());
@@ -268,16 +272,120 @@ fn team_workspace_shared() {
     let _ = fs::remove_dir_all(&root);
 }
 
+/// ADR-013 D3：`workspace_root` 模式不建 `.teams/<teamId>/` 子目录，团队空间即
+/// 工作区根本身；也不在项目根强建 logs/artifacts/data（避免污染用户项目结构）。
 #[test]
 #[serial]
-fn team_metadata_lives_in_data_root() {
+fn workspace_root_mode_uses_workspace_itself() {
+    let root = temp_dir("wsroot");
+    let ws = root.join("active-ws");
+    fs::create_dir_all(&ws).unwrap();
+    let store = AgentTeamStore::new(root.join("data"), root.join("ws"), ws.clone());
+
+    let team_id = "team-root";
+    store.ensure_team_dirs(team_id).unwrap();
+    let wdir = store
+        .ensure_team_workspace(team_id, WorkdirMode::WorkspaceRoot)
+        .unwrap();
+
+    // 团队空间 = 工作区根，不含 .teams/<teamId>/。
+    assert_eq!(wdir, ws);
+    assert!(!ws.join(".teams").join(team_id).exists());
+    // 不在项目根强建团队子目录。
+    assert!(!ws.join("logs").exists());
+    assert!(!ws.join("artifacts").exists());
+    assert!(!ws.join("data").exists());
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+/// 路径分流纯函数：两态各自解析到预期根。
+#[test]
+#[serial]
+fn team_workspace_dir_for_splits_by_mode() {
+    let root = temp_dir("wsmode");
+    let ws = root.join("ws");
+    let store = AgentTeamStore::new(root.join("data"), root.join("ws"), ws.clone());
+
+    assert_eq!(
+        store.team_workspace_dir_for(&ws, "t1", WorkdirMode::TeamsSubdir),
+        ws.join(".teams").join("t1")
+    );
+    assert_eq!(
+        store.team_workspace_dir_for(&ws, "t1", WorkdirMode::WorkspaceRoot),
+        ws
+    );
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+/// 旧 `team.json` 无 `workdir_mode` 字段 → 反序列化缺省 `teams_subdir`（向后兼容）。
+#[test]
+#[serial]
+fn legacy_team_json_defaults_to_teams_subdir() {
+    let raw = r#"{
+        "team_id": "team-old",
+        "name": "旧团队",
+        "topic": "t",
+        "mode": "brainstorm",
+        "coord_mode": "flat",
+        "members": [],
+        "max_turns": 5,
+        "created_at": "2026-01-01"
+    }"#;
+    let team: TeamDef = serde_json::from_str(raw).unwrap();
+    assert_eq!(team.workdir_mode, WorkdirMode::TeamsSubdir);
+    // 缺省值不落盘（skip_serializing_if）：序列化后不含该字段。
+    let out = serde_json::to_string(&team).unwrap();
+    assert!(!out.contains("workdir_mode"));
+}
+
+#[test]
+#[serial]
+fn team_metadata_lives_in_partition_root() {
     let root = temp_dir("teams-root");
     let store = AgentTeamStore::new(root.join("data"), root.join("ws"), root.join("ws"));
-    // 团队元数据全局收敛到 `<data>/teams/`，不再随工作区/项目目录划分。
+    // 团队元数据按用户分区派生（ADR-008）：公共根分区即 `<data>/teams/`。
     assert_eq!(
         store.team_dir("team-1"),
         root.join("data").join("teams").join("team-1")
     );
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+#[serial]
+fn team_metadata_isolated_between_partitions() {
+    // ADR-008：不同用户分区的团队元数据互不可见。
+    let root = temp_dir("teams-partition");
+    let data = root.join("data");
+    let ws = root.join("ws");
+    let part_a = ava_harness::transcript::UserPartition::for_user(&data, "uid-a").unwrap();
+    let part_b = ava_harness::transcript::UserPartition::for_user(&data, "uid-b").unwrap();
+    let store_a = AgentTeamStore::new(part_a.root().to_path_buf(), ws.clone(), ws.clone());
+    let store_b = AgentTeamStore::new(part_b.root().to_path_buf(), ws.clone(), ws);
+
+    store_a.save_team(&sample_team("team-a")).unwrap();
+    store_a
+        .upsert_summary(&TeamSummary {
+            team_id: "team-a".into(),
+            name: "A 的团队".into(),
+            topic: "t".into(),
+            mode: TeamMode::Brainstorm,
+            status: TeamStatus::Idle,
+            member_count: 2,
+            created_at: "1".into(),
+        })
+        .unwrap();
+
+    // A 分区可见，B 分区不可见（列表为空、按 id 读取失败）。
+    assert_eq!(store_a.list_teams().unwrap().len(), 1);
+    assert!(store_b.list_teams().unwrap().is_empty());
+    assert!(store_b.load_team("team-a").is_err());
+    // 路径落在各自分区下。
+    assert!(store_a.team_dir("team-a").starts_with(part_a.root()));
+    assert!(!store_b.team_dir("team-a").exists());
+
     let _ = fs::remove_dir_all(&root);
 }
 

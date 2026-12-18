@@ -242,6 +242,7 @@ fn tool_result_images_roundtrip_and_legacy_compat() {
                 images: vec!["data:image/png;base64,QUJD".into()],
                 added_tool_names: vec!["ViewImage".into()],
             }],
+            source: None,
         }),
         result: None,
         subtype: None,
@@ -539,7 +540,7 @@ fn append_user_stamps_agent_name_and_roundtrips() {
     let store = SessionStore::new(&dir, ws).unwrap();
 
     let mut s = store.session(false).unwrap();
-    s.append_user_with_attachments(&next_uuid(), "第一轮", &[], Some("AI算法工程师")).unwrap();
+    s.append_user_with_attachments(&next_uuid(), "第一轮", &[], Some("AI算法工程师"), /* source */ None).unwrap();
     s.append_user(&next_uuid(), "第二轮").unwrap();
 
     let items = read_items(&s.path).unwrap();

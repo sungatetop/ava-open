@@ -4,7 +4,7 @@ use super::*;
 use crate::agent_team::board_cache::BoardLine;
 use crate::agent_team::model::{
     ConsensusReview, ConsensusState, ReviewStatus, TeamConsensus, TeamMode, TeamTask,
-    TeamTaskStatus, TeamTasks,
+    TeamTaskStatus, TeamTasks, WorkdirMode,
 };
 use serial_test::serial;
 
@@ -63,6 +63,8 @@ fn test_team() -> TeamDef {
         max_turns: 5,
         created_at: "t".into(),
         workspace_path: None,
+        workdir_mode: WorkdirMode::TeamsSubdir,
+        owner_uid: None,
     }
 }
 

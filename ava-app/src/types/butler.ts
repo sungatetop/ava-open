@@ -98,8 +98,56 @@ export interface ButlerSettings {
   auto_proposal: ButlerAutoProposal | null;
 }
 
-/** 对话消息类型（IM 式，缺省 text；file/image/video 的 content 为本地路径）。 */
-export type ButlerMessageKind = "text" | "file" | "image" | "video";
+/** 对话消息类型（IM 式，缺省 text；file/image/video 的 content 为本地路径；
+ *  team_member_card/team_card 为管家组队卡片，content 为人类可读摘要）。 */
+export type ButlerMessageKind =
+  | "text"
+  | "file"
+  | "image"
+  | "video"
+  | "team_member_card"
+  | "team_card";
+
+/** 成员卡数据（镜像 Rust `TeamCardMeta::Member`，serde tag=card_type；卡片
+ *  id = 条目 id，更新按同一条目覆盖）。 */
+export interface ButlerTeamMemberCardData {
+  /** serde tag 值：Rust `TeamCardMeta::Member` 经 rename_all=snake_case。 */
+  card_type: "member";
+  name: string;
+  /** 5 角色之一（planner/worker/moderator/participant/observer）。 */
+  role: string;
+  /** 一句话背景说明（可空）。 */
+  background?: string;
+  /** 指定模型（模型目录 id `{provider}:{model}`；空 = 跟随默认）。 */
+  model?: string;
+  /** 已移除标记（保留条目维持日志可回看）。 */
+  removed: boolean;
+}
+
+/** 团队卡数据（镜像 Rust `TeamCardMeta::Team`）。 */
+export interface ButlerTeamCardData {
+  /** serde tag 值：Rust `TeamCardMeta::Team` 经 rename_all=snake_case。 */
+  card_type: "team";
+  name: string;
+  topic: string;
+  /** 运行模式（collaboration/debate，后端 TeamMode）。 */
+  mode: string;
+  /** 协调模式（flat/leader_driven，缺省 flat）。 */
+  coord_mode?: string;
+  /** 最大轮数（正整数；缺省 10——0 仅存在于旧卡片，建团时兜底 10）。 */
+  max_turns?: number;
+  /** 工作目录两态（teams_subdir/workspace_root；确认建团时透传给 agent_team）。 */
+  workdir_mode?: string;
+  /** 引用的成员卡条目 id（确认时服务端按此收集未移除成员）。 */
+  member_entry_ids: string[];
+  /** 生命周期：待确认 → 已确认 → 已取消。 */
+  status: "pending" | "confirmed" | "cancelled";
+  /** 建团成功后回填的团队 id（「打开团队」跳转用）。 */
+  team_id?: string;
+}
+
+/** 组队卡片数据联合（`entry.card`；按 `card_type` 区分）。 */
+export type ButlerCardData = ButlerTeamMemberCardData | ButlerTeamCardData;
 
 /**
  * 管家对话日志条目（表达与执行分离）：对话日志只存双方发言——用户发送的
@@ -120,5 +168,7 @@ export interface ButlerConversationEntry {
   level?: string;
   /** 关联 worker 会话 id（仅 butler）。 */
   session_id?: string;
+  /** 组队卡片数据（kind=team_member_card/team_card 时存在；旧日志行缺省）。 */
+  card?: ButlerCardData;
   ts: string;
 }

@@ -15,11 +15,11 @@ import type {
 } from "../../../types/orchestration";
 import { useOrchestrationStore } from "../../../store/orchestrationStore";
 import { fmtDuration } from "../../../utils/duration";
-import { filesApi } from "../../../api/files";
-import { MediaViewer } from "../../common/MediaViewer";
 import { Tooltip } from "../../common/Tooltip";
 import { NODE_REGISTRY } from "./registry";
 import { InlineConfig } from "./NodeInlineConfig";
+import { detectMedia, isImagePath } from "./nodeMedia";
+import { CreativeMediaPreview, FileImagePreview } from "./nodeMediaPreview";
 import { comfyParamDataType, useComfyWorkflowParams } from "./useComfyWorkflows";
 
 /** 头部图标 tile 换肤（对齐工具条同源 tone 色）：registry.color（text-[var(--tone-X)]）
@@ -164,163 +164,6 @@ function headerMeta(durationMs: number | undefined, round: number): string {
   if (durationMs !== undefined) bits.push(fmtDuration(durationMs));
   if (round > 0) bits.push(`${round} 轮`);
   return bits.join(" · ");
-}
-
-/** 生成产物常见扩展名 → MIME（仅覆盖创作供应商典型输出）。 */
-function mediaMime(name: string): string {
-  const ext = name.split(".").pop()?.toLowerCase() || "";
-  const map: Record<string, string> = {
-    png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp", gif: "image/gif", bmp: "image/bmp",
-    mp4: "video/mp4", webm: "video/webm", mov: "video/quicktime",
-    mp3: "audio/mpeg", wav: "audio/wav", m4a: "audio/mp4", flac: "audio/flac", aac: "audio/aac",
-  };
-  return map[ext] || "application/octet-stream";
-}
-
-type MediaKind = "image" | "video" | "audio";
-
-/** 检测创作生成家族产物键（后端 generation_output 键名契约：`<kind>_path` 主 /
- *  `<kind>_url` 旁路），返回内联预览类别与取值。 */
-function detectMedia(result: Record<string, unknown>): { kind: MediaKind; src: string } | null {
-  for (const kind of ["image", "video", "audio"] as const) {
-    const v = result[`${kind}_path`] ?? result[`${kind}_url`];
-    if (typeof v === "string" && v.trim()) return { kind, src: v };
-  }
-  return null;
-}
-
-/** 创作产物内联预览：本地路径经 /v1/files/base64 转 data URL；供应商 URL 直用。
- *  图片点击经 MediaViewer 全屏查看。 */
-function CreativeMediaPreview({ src, kind }: { src: string; kind: MediaKind }) {
-  const [mediaSrc, setMediaSrc] = useState("");
-  const [zoomed, setZoomed] = useState(false);
-
-  useEffect(() => {
-    if (/^https?:/i.test(src)) {
-      setMediaSrc(src);
-      return;
-    }
-    let cancelled = false;
-    filesApi
-      .readBase64(src)
-      .then((res) => !cancelled && setMediaSrc(`data:${mediaMime(src)};base64,${res.base64}`))
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
-  }, [src]);
-
-  if (!mediaSrc) {
-    return (
-      <div className="mt-2 rounded-md bg-[var(--color-bg-hover)] px-2 py-3 text-11 text-[var(--color-text-tertiary)]">
-        产物加载中…
-      </div>
-    );
-  }
-  if (kind === "image") {
-    return (
-      <div className="mt-2">
-        <img
-          src={mediaSrc}
-          alt="生成图片"
-          className="max-h-48 w-full cursor-zoom-in rounded-md border border-[var(--color-border-subtle)] object-contain"
-          onClick={() => setZoomed(true)}
-        />
-        {zoomed && <MediaViewer src={mediaSrc} type="image" fileName={src} onClose={() => setZoomed(false)} />}
-      </div>
-    );
-  }
-  if (kind === "video") {
-    return (
-      <video
-        src={mediaSrc}
-        controls
-        className="mt-2 max-h-48 w-full rounded-md border border-[var(--color-border-subtle)]"
-      />
-    );
-  }
-  return <audio src={mediaSrc} controls className="mt-2 w-full" />;
-}
-
-/** 图片扩展名嗅探（文件/图片节点预览判定）。 */
-const IMAGE_EXTS = new Set(["png", "jpg", "jpeg", "webp", "gif", "bmp"]);
-
-function isImagePath(path: string): boolean {
-  const ext = path.split(".").pop()?.toLowerCase() ?? "";
-  return IMAGE_EXTS.has(ext);
-}
-
-/** 文件/图片节点预览：配置路径为图片时内联缩略图（点击放大）；悬浮「更换」
- *  经 /v1/uploads 上传本地图片并回填 file_path（可切换图片）。 */
-function FileImagePreview({
-  path,
-  disabled,
-  onChange,
-}: {
-  path: string;
-  disabled: boolean;
-  onChange: (patch: Record<string, unknown>) => void;
-}) {
-  const [mediaSrc, setMediaSrc] = useState("");
-  const [zoomed, setZoomed] = useState(false);
-  const [uploading, setUploading] = useState(false);
-  const fileRef = useRef<HTMLInputElement>(null);
-
-  useEffect(() => {
-    if (/^https?:/i.test(path)) {
-      setMediaSrc(path);
-      return;
-    }
-    let cancelled = false;
-    filesApi
-      .readBase64(path)
-      .then((res) => !cancelled && setMediaSrc(`data:${mediaMime(path)};base64,${res.base64}`))
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
-  }, [path]);
-
-  const handlePick = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = ""; // 允许重复选择同一文件
-    if (!file) return;
-    setUploading(true);
-    filesApi
-      .upload(file, file.name, file.type || "application/octet-stream")
-      .then((resp) => onChange({ file_path: resp.path }))
-      .catch(() => {})
-      .finally(() => setUploading(false));
-  };
-
-  return (
-    <div className="group/preview relative mt-2 nodrag" onClick={(e) => e.stopPropagation()}>
-      {mediaSrc ? (
-        <img
-          src={mediaSrc}
-          alt="节点图片"
-          className="max-h-40 w-full cursor-zoom-in rounded-md border border-[var(--color-border-subtle)] object-contain"
-          onClick={() => setZoomed(true)}
-        />
-      ) : (
-        <div className="rounded-md bg-[var(--color-bg-hover)] px-2 py-3 text-11 text-[var(--color-text-tertiary)]">
-          图片加载中…
-        </div>
-      )}
-      {!disabled && (
-        <Tooltip content="更换图片（上传本地图并替换节点文件）" wrapperClassName="inline-flex absolute right-1.5 top-1.5">
-          <button
-            onClick={() => fileRef.current?.click()}
-            className="hidden rounded bg-[var(--color-bg-scrim-strong)] px-1.5 py-0.5 text-11 font-semibold text-white group-hover/preview:block hover:bg-[var(--overlay-backdrop-strong)]"
-          >
-            {uploading ? "上传中…" : "更换"}
-          </button>
-        </Tooltip>
-      )}
-      <input ref={fileRef} type="file" accept="image/*" className="hidden" onChange={handlePick} />
-      {zoomed && <MediaViewer src={mediaSrc} type="image" fileName={path} onClose={() => setZoomed(false)} />}
-    </div>
-  );
 }
 
 /** 结果摘要：创作产物内联预览 / Agent 文本截断 / 其他 JSON 截断。 */

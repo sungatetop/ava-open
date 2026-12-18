@@ -8,7 +8,8 @@
 # 职责：
 #   1. cargo-deny：依赖治理（licenses 白名单、bans、sources 校验，见 deny.toml）
 #   2. rust：clippy（workspace lints deny 强制）+ 全量测试（e2e 测试均带 #[ignore] 门槛），examples 暂不入门禁
-#      （Windows runner 门禁已启用；Linux 门禁暂未启用，恢复时把
+#      （Windows + macOS runner 门禁已启用，macOS 覆盖 CUA computer-use
+#      AX 后端等平台代码的编译与测试；Linux 门禁暂未启用，恢复时把
 #      ubuntu-22.04 加回 rust matrix）
 #   3. web：ava-app 前端 tsc 类型检查 + vite 构建 + lint 门禁（eslint ava-style
 #      治理规则：裸 hex / 调色板类 / 非分档圆角 / 任意字号 / 1px 中性边框 + stylelint）
@@ -49,7 +50,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest]
+        os: [windows-latest, macos-latest]
     steps:
       - uses: actions/checkout@v6
 

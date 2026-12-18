@@ -28,7 +28,7 @@ mod e2e_tests;
 mod overrides_tests;
 
 pub use event::{ContextEntry, ContextUsage, PresentedFileRef, SessionEvent, UsageSnapshot};
-pub(crate) use handle::SessionRunHandle;
+pub(crate) use handle::{SessionRunHandle, TurnSource};
 pub use sink::{clear_pending, track_pending, PendingTable, SessionEventEmitter};
 // 改动摘要存储与限额（deliverables 一期；sessions / routes / app_settings 消费）。
 pub use changes::{ChangesLimits, ChangesStore, WorkspaceChangesSummary};
@@ -62,6 +62,7 @@ use tracing::Instrument;
 
 use crate::assembly::interactive::{replace_in_context, InteractiveNotify};
 use crate::assembly::recompose_section1;
+use crate::sessions::continuation::goal_round_run_input;
 use crate::sessions::BusyKind;
 use ava_harness::compaction::{
     append_context_switch_notice, estimate_overhead, parse_input_limit_from_error,
@@ -71,13 +72,17 @@ use ava_harness::compaction::{
 use hooks::{HookWiring, SessionStartHooksOutcome};
 use sink::{RunScope, RunSink, RunSinkCtx};
 
-/// run 来源（`turn_start.source`）：常规用户消息 / meta 内部触发（goal 续跑
-/// 等）/ butler 总管家投递（自身常驻 run / 派发 worker run）。
+/// run 来源（`turn_start.source`）：常规用户消息 / meta 内部触发 / goal 续跑
+/// 轮（独立请求序列）/ butler 总管家投递（自身常驻 run / 派发 worker run）。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum RunSource {
     #[default]
     User,
     Meta,
+    /// goal 自动续跑轮：idle 收尾后拉起的独立请求序列（对齐 dsh
+    /// `startsRequestSeries`），主输入为带 goal source 的 `<goal_round>` 用户
+    /// 消息（rounds_started 由 fold 据此派生，对齐 dsh goal 来源消息口径）。
+    Goal,
     /// butler 自身 run：心跳巡检/晨报组装等非用户对话投递（用户在 butler
     /// 会话手打的 run 仍为 [`RunSource::User`]，审计可区分；设计
     /// `docs/design/ava-super-agent-butler-design.md` §5.1）。
@@ -95,6 +100,7 @@ impl RunSource {
         match self {
             RunSource::User => "user",
             RunSource::Meta => "meta",
+            RunSource::Goal => "goal",
             RunSource::Butler => "butler",
             RunSource::Delegated => "delegated",
             RunSource::Retry => "retry",
@@ -161,6 +167,22 @@ pub struct RunInput {
     /// 句柄 `pending_force` 槽，run 收尾（busy 清理后）由宿主拉起新 run 消费；
     /// 空闲时等价常规提交（直接开 run）。
     pub force: bool,
+    /// goal 续跑轮预留（`source == RunSource::Goal` 时必填）：goal_id + 预留
+    /// round。装配时登记到 bridge 落盘槽——主输入 user item 落盘带
+    /// `TranscriptSource::Goal`（落盘即准入，rounds_started 由 fold 派生精确
+    /// +1）；run 未开跑/装配失败则预留作废，不落盘不跳号。
+    pub goal_round: Option<GoalRoundInput>,
+}
+
+/// goal 续跑轮预留（对齐 dsh goal-round-driver 预留/准入栅栏）：拉起前由
+/// [`crate::sessions::continuation`] 判定产出（`round = rounds_started + 1`），
+/// run 实际开跑才落消息事件。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GoalRoundInput {
+    /// 目标 id（`goal-<uuid>`）。
+    pub goal_id: String,
+    /// 预留轮次号（`rounds_started + 1`）。
+    pub round: u32,
 }
 
 /// `start_run` 结果：新 run 启动 or 忙碌中作为 steering 插话入队
@@ -313,6 +335,30 @@ pub(crate) fn take_pull_up_input(
             journal_ids,
         },
     ))
+}
+
+/// goal 续跑轮拉起（run 收尾 pull-up 的队列空分支消费）：判定 → 构造 Goal
+/// run 输入 → 拉起端口消费。`Yield` / 端口未注入 / 拉起失败均让行——预留
+/// 作废不落盘不跳号（run 未开跑即未准入，下次 idle 重新判定）。常驻 driver
+/// 路径不走本函数：`claim_next_run` 直接构造输入交外层循环。
+async fn pull_goal_round(handle: &Arc<SessionRunHandle>, sid: &str) {
+    let Some(goal) = &handle.goal else {
+        return;
+    };
+    let decision = goal.decide_pull_after_run();
+    let Some(input) = goal_round_run_input(&decision) else {
+        return;
+    };
+    match handle.force_pull_up.get() {
+        Some(pull_up) => {
+            if let Err(error) = pull_up(input).await {
+                tracing::warn!(session_id = %sid, error = %error, "goal 续跑轮拉起新 run 失败");
+            }
+        }
+        None => {
+            tracing::warn!(session_id = %sid, "强推拉起端口未注入，goal 续跑轮未拉起");
+        }
+    }
 }
 
 /// 常驻 run reactive 自愈（镜像 per-run spawn 块自愈逻辑，`run_resident_once`
@@ -1121,6 +1167,10 @@ impl SessionRunHost {
                                 tracing::warn!(session_id = %sid, "强推拉起端口未注入，滞留排队消息未拉起");
                             }
                         }
+                    } else {
+                        // 队列空：goal 续跑判定（idle 收尾；竞争让行已由队列
+                        // 非空分支保证——人类输入优先，goal 让行到下次 idle）。
+                        pull_goal_round(&cleanup_handle, &sid).await;
                     }
                 }
             }
@@ -1323,6 +1373,10 @@ impl SessionRunHost {
             cancel: cancel.clone(),
             max_window,
             changes,
+            goal_round: input
+                .goal_round
+                .as_ref()
+                .map(|gr| (gr.goal_id.clone(), gr.round)),
         };
         (prompts, scope, approval_audit, meta_count)
     }
@@ -1491,6 +1545,18 @@ impl SessionRunHost {
         // 的 turn.id（transcript user item uuid）查表 miss，workspace_changes 卡片
         // 不渲染。scope 在下方被 move，先取血缘值。
         let turn_uuid = scope.turn_uuid.clone();
+        let goal_round = scope.goal_round.clone();
+        // turn 级输入来源探针（方案 §4.4）：run 起始按输入来源刷新（每 run
+        // 重置）；User→DirectHuman / Goal→GoalRound / 其余→NonHuman。Phase 4
+        // goal_tool 权限矩阵（requireDirectHuman）消费读端。
+        handle.turn_source.store(
+            match &scope.source {
+                RunSource::User => TurnSource::DirectHuman as u8,
+                RunSource::Goal => TurnSource::GoalRound as u8,
+                _ => TurnSource::NonHuman as u8,
+            },
+            std::sync::atomic::Ordering::Relaxed,
+        );
         let sink = match sink {
             Some(sink) => {
                 sink.begin_run(scope);
@@ -1506,68 +1572,34 @@ impl SessionRunHost {
                 skill: handle.skill.clone(),
                 compaction: handle.compaction.clone(),
                 goal: handle.goal.clone(),
-                projection: Arc::clone(&handle.projection),
                 suppress_agent_end: std::sync::atomic::AtomicBool::new(false),
             }),
         };
         // meta / retry run 主输入不注入，序列残余 1 供 steering 插话按普通
         // user item 落盘（uuid 消费 turn_uuid，与 `InputInjected` 事件同源）。
         sink.ctx.bridge.begin_user_sequence(meta_count, turn_uuid);
+        // goal 续跑轮落盘槽登记（预留/准入栅栏）：goal run 装配成功即置位，
+        // 主输入 user item 落盘时消费（落盘带 `TranscriptSource::Goal`，rounds
+        // 由 fold 派生精确 +1）；run 未开跑/装配失败则槽未置，预留作废不跳号。
+        if let Some((goal_id, round)) = goal_round {
+            sink.ctx.bridge.begin_goal_round(goal_id, round);
+        }
         let mut config = output.config;
-        // H4（goal 续轮进入循环）：goal active 时本轮 step 轮上限扩展至 goal
-        // 续轮闸门（run 级快照；goal 中途完成后 follow-up 判空自然散场）。
-        let max_goal_rounds = handle
-            .goal
-            .as_ref()
-            .filter(|g| g.is_active())
-            .map(|_| ava_harness::transcript::goal::MAX_GOAL_TURNS);
-        // H4：goal active 时扩展生效步上限（goal 续轮闸门 or 基础上限——策略
-        // 合成留在宿主，内核只收 `max_tool_steps`，goal 字样不进 harness）。
-        config.max_tool_steps = max_goal_rounds.or(config.max_tool_steps);
         // 切换必续跑兜底：NewContext 边界提交后若 goal 已终态且无排队输入，
         // run 会在轮输入为空时收口——新窗（交接笔记）从未被唤醒，任务静默
         // 停摆。提交点置位、prepare_turn 消费注入最小唤醒输入，保证「下一次
         // 模型请求落新窗」语义闭环。
         let switch_resume = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let switch_resume_turn = Arc::clone(&switch_resume);
-        // 轮输入组合（编排控制：返回空即 run 收口）：goal wrapup（预算收尾
-        // 引导，once）→ goal 续跑判定。用户侧排队消息（follow-up）已迁移至
-        // inbox `claim_next_turn`（内核 turn 边界优先消费，D-019 一条一轮），
-        // 不再经此钩子；收尾引导优先于自动续跑（对齐 continuation 管线序）。
-        // goal 终态由 sink 在 run 收尾写入，跨 run 生效。
+        // 轮输入组合（编排控制：返回空即 run 收口）。goal 续跑不再走 run 内
+        // poll 注入——每轮续跑是 idle 收尾后拉起的独立请求序列（run 收尾
+        // pull-up 处判定拉起，对齐 dsh `startsRequestSeries`）；用户侧排队
+        // 消息（follow-up）已迁移至 inbox `claim_next_turn`（内核 turn 边界
+        // 优先消费，D-019 一条一轮），不再经此钩子。
         {
-            let goal_wrapup = handle.goal.as_ref().map(|goal| {
-                let goal = Arc::clone(goal);
-                Arc::new(move || {
-                    let messages = goal.poll_wrapup();
-                    Box::pin(async move { messages }) as BoxFuture<'static, Vec<AgentMessage>>
-                }) as ava_harness::PrepareTurn
-            });
-            let goal_poll = handle.goal.as_ref().map(|goal| {
-                let goal = Arc::clone(goal);
-                Arc::new(move || {
-                    let messages = goal.poll();
-                    Box::pin(async move { messages }) as BoxFuture<'static, Vec<AgentMessage>>
-                }) as ava_harness::PrepareTurn
-            });
             config.hooks.prepare_turn = Some(Arc::new(move || {
-                let goal_wrapup = goal_wrapup.clone();
-                let goal_poll = goal_poll.clone();
                 let switch_resume = Arc::clone(&switch_resume_turn);
                 Box::pin(async move {
-                    if let Some(source) = &goal_wrapup {
-                        let messages = source().await;
-                        if !messages.is_empty() {
-                            return messages;
-                        }
-                    }
-                    let polled = match &goal_poll {
-                        Some(source) => source().await,
-                        None => Vec::new(),
-                    };
-                    if !polled.is_empty() {
-                        return polled;
-                    }
                     if switch_resume.swap(false, std::sync::atomic::Ordering::Relaxed) {
                         return vec![AgentMessage::User(UserMessage {
                             content: vec![InputContentBlock::Text {
@@ -1793,10 +1825,12 @@ impl SessionRunHost {
 
     /// 常驻 driver 外层循环的下一条输入裁定（`run_resident_once` 前置消费）：
     /// pending_force 优先（强推受理时暂存，立即开新 run 消费，无队列条目无需
-    /// journal 配对与侧表合并）；否则 [`take_pull_up_input`]（follow-up 优先，
+    /// journal 配对与侧表合并）；其次 [`take_pull_up_input`]（follow-up 优先，
     /// 其次 steering 滞留 meta run），携带 [`PullUpClaim`]（条目 id 供外层侧表
-    /// 覆盖合并 + journal 配对 id 供 `record_injected`）。`None` = 队列空，
-    /// 外层挂起等投递。
+    /// 覆盖合并 + journal 配对 id 供 `record_injected`）；队列空时 goal 续跑
+    /// 判定兜底（idle 收尾拉起独立请求序列，对齐 dsh `startsRequestSeries`；
+    /// 竞争让行由队列非空分支保证——人类输入优先，goal 让行到下次 idle；
+    /// 用户取消收口不进本判定，keepInbox）。`None` = 不拉起，外层挂起等投递。
     fn claim_next_run(
         &self,
         session_id: &str,
@@ -1817,7 +1851,18 @@ impl SessionRunHost {
                 },
             ));
         }
-        take_pull_up_input(queue)
+        take_pull_up_input(queue).or_else(|| {
+            let goal = handle.goal.as_ref()?;
+            let decision = goal.decide_pull_after_run();
+            let input = goal_round_run_input(&decision)?;
+            Some((
+                input,
+                PullUpClaim {
+                    entry_id: None,
+                    journal_ids: Vec::new(),
+                },
+            ))
+        })
     }
 
     /// 强推输入待消费探测（`RunExit::Cancelled` 收口分支）：用户取消后

@@ -1,5 +1,4 @@
 -- v4: 智能体广场（agents）表，统一存于 user.db
--- 子智能体模型：结构化字段（name/role/background/traits）+ 领域 + 头像 + 技能/工具。
 -- source: builtin（内置，不可删除）/ user（用户自定义）/ project（项目级，预留）。
 
 CREATE TABLE IF NOT EXISTS agents (

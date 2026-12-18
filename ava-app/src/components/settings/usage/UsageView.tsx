@@ -451,7 +451,7 @@ export function UsageView() {
               <div className="mt-4">
                 <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--color-bg-active)]">
                   <div
-                    className="h-full rounded-full bg-[var(--color-accent)] transition-all duration-300"
+                    className="h-full rounded-full bg-[var(--color-accent)] transition-[width] duration-[var(--duration-slow)]"
                     style={{ width: `${quotaRatio * 100}%` }}
                   />
                 </div>

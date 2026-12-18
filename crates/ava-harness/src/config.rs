@@ -40,6 +40,10 @@ pub struct LoopConfig {
     pub stream_usage: bool,
     /// 采样温度覆盖（编排节点等运行时定制）；`None` 用 provider/模型默认。
     pub temperature: Option<f32>,
+    /// 核采样阈值覆盖；`None` 不下发（用模型默认）。
+    pub top_p: Option<f32>,
+    /// Top-K 采样覆盖；`None` 不下发（用模型默认）。
+    pub top_k: Option<u32>,
     pub tool_execution: ToolExecutionMode,
     /// 生效步上限（宿主装配时算好，如 goal 续轮闸门 or 基础上限——策略合成
     /// 留在宿主，内核不感知 goal）：仅有工具调用的步计数，达上限即停（优先
@@ -76,6 +80,8 @@ impl LoopConfig {
             max_tokens: 32 * 1024,
             stream_usage: true,
             temperature: None,
+            top_p: None,
+            top_k: None,
             tool_execution: ToolExecutionMode::Parallel,
             max_tool_steps: None,
             thinking: None,

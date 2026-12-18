@@ -5,6 +5,7 @@ import { groupsApi } from "../api/groups";
 import { useToastStore } from "./toastStore";
 import { useAppViewStore } from "./appViewStore";
 import type { Group, GroupAttachment, GroupFile, GroupMessage } from "../types/group";
+import type { GroupEvent } from "../types/wsFrames";
 
 /** 群内响应中的智能体（占位可视化用）。 */
 export interface RespondingAgent {
@@ -45,8 +46,8 @@ interface GroupState {
   loadFiles: (groupId: string) => Promise<void>;
   uploadFile: (groupId: string, file: globalThis.File) => Promise<void>;
   downloadFile: (groupId: string, path: string, name: string) => Promise<void>;
-  /** 处理 /ws/events 全局事件（`group_*` 前缀）。 */
-  handleEvent: (event: { type?: string } & Record<string, unknown>) => void;
+  /** 处理 /ws/events 全局流中的群聊事件（group_message / group_invitation / group_event / groups_changed）。 */
+  handleEvent: (event: GroupEvent) => void;
 }
 
 export const useGroupStore = create<GroupState>((set, get) => {
@@ -277,11 +278,9 @@ export const useGroupStore = create<GroupState>((set, get) => {
     },
 
     handleEvent: (event) => {
-      const type = event.type;
-      if (type === "group_message") {
-        const groupId = event.group_id as string | undefined;
-        const message = event.message as GroupMessage | undefined;
-        if (!groupId || !message?.id) return;
+      if (event.type === "group_message") {
+        const { group_id: groupId, message } = event;
+        if (!message.id) return;
         const state = get();
         // 当前打开的群：追加消息（去重）+ 标记已读。
         if (state.currentGroupId === groupId) {
@@ -307,38 +306,39 @@ export const useGroupStore = create<GroupState>((set, get) => {
           .addToast("info", "同事群聊新消息", `${group?.name ?? "群聊"} · ${message.sender_name ?? ""}`);
         return;
       }
-      if (type === "group_invitation") {
+      if (event.type === "group_invitation") {
         refreshGroups();
-        const group = event.group as Group | undefined;
+        const { group } = event;
         useToastStore
           .getState()
           .addToast("info", "收到群聊邀请", group?.name ? `「${group.name}」邀请你加入` : "");
         return;
       }
-      if (type === "group_event") {
+      if (event.type === "group_event") {
         // 成员变动 / 解散 / 群文件变动：解散时若正打开该群则关闭视图；
         // 文件变动时正打开该群则刷新资源区列表（上传经总线事件广播到各成员实例）；
         // 响应中事件维护智能体占位可视化（typing=true 增，false 除）。
-        const groupId = event.group_id as string | undefined;
-        const eventType = event.event_type as string | undefined;
+        const { group_id: groupId, event_type: eventType } = event;
         if (eventType === "group.dissolved" && groupId === get().currentGroupId) {
           get().closeGroup();
         }
         if (eventType === "group.files_changed" && groupId === get().currentGroupId) {
           void get().loadFiles(groupId);
         }
-        if (eventType === "group.agent_typing" && groupId) {
-          const payload = event.payload as
-            | { agent_id?: string; agent_name?: string; typing?: boolean }
-            | undefined;
-          const agentId = payload?.agent_id;
+        if (eventType === "group.agent_typing") {
+          const payload = event.payload as {
+            agent_id?: string;
+            agent_name?: string;
+            typing?: boolean;
+          };
+          const agentId = payload.agent_id;
           if (agentId) {
             set((s) => {
               const list = s.respondingAgents[groupId] ?? [];
-              const next = payload?.typing
+              const next = payload.typing
                 ? list.some((a) => a.agentId === agentId)
                   ? list
-                  : [...list, { agentId, agentName: payload?.agent_name || agentId }]
+                  : [...list, { agentId, agentName: payload.agent_name || agentId }]
                 : list.filter((a) => a.agentId !== agentId);
               return { respondingAgents: { ...s.respondingAgents, [groupId]: next } };
             });
@@ -347,7 +347,7 @@ export const useGroupStore = create<GroupState>((set, get) => {
         refreshGroups();
         return;
       }
-      if (type === "groups_changed") {
+      if (event.type === "groups_changed") {
         refreshGroups();
       }
     },

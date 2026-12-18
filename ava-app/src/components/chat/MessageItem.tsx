@@ -115,6 +115,10 @@ function MessageItemInner({ message, isLoading, hideAvatar, senderFallback, onEd
   // 斜杠命令气泡（/compact 等）：以图标 + 命令名的 pill 呈现（对齐 ⚡compact 运行卡片
   // 的命令 pill 样式），不再渲染为普通文本气泡。
   const isCompactCommand = isUser && message.content.trim() === "/compact";
+  // goal 自动续跑轮（引擎按 `TranscriptSource::Goal` 注入的「继续目标」指令）：
+  // 渲染为带轮次的轻量 pill，不呈现为「我」说的话，也不提供编辑/复制操作——
+  // 文案是引擎提示词，用户无改写入入口（要改目标走 GoalBar / `/goal`）。
+  const goalRound = isUser ? message.goalRound : undefined;
   // 分支锚点须为 transcript uuid（ava- 前缀）：live 发送的本地气泡是临时 id
   // （msg-N，尚未落盘），切会话/刷新后被服务端 id 替换后才可分支。
   // 仅助手消息提供分支按钮（用户消息不需要）。
@@ -287,9 +291,8 @@ function MessageItemInner({ message, isLoading, hideAvatar, senderFallback, onEd
     const COMPACT_LABELS: Record<string, string> = {
       compacting: "历史对话压缩中",
       compacted: "历史对话已压缩",
-      // compact_failed 为引擎落盘 kind；compaction_failed 为旧 live 数据兼容。
+      // kind 与引擎落盘一致（ava-server session_run/compaction.rs），live 与 reload 同构。
       compact_failed: "历史对话压缩失败",
-      compaction_failed: "历史对话压缩失败",
       compaction_cancelled: "压缩已中止",
     };
     const compactLabel = kind ? COMPACT_LABELS[kind] : undefined;
@@ -349,7 +352,7 @@ function MessageItemInner({ message, isLoading, hideAvatar, senderFallback, onEd
       >
         {!hideAvatar && (
           <div className="text-11 font-semibold text-[var(--color-text-tertiary)] mb-1">
-            {isUser ? "我" : (message.sender ?? senderFallback ?? "Ava")}
+            {isUser ? (goalRound !== undefined ? "自动续跑" : "我") : (message.sender ?? senderFallback ?? "Ava")}
           </div>
         )}
         <div className={isUser ? "inline-block max-w-[72%] text-left" : ""}>
@@ -436,7 +439,7 @@ function MessageItemInner({ message, isLoading, hideAvatar, senderFallback, onEd
             </div>
           )}
           <div
-            className={`msg-bubble ${isUser && !isCompactCommand ? "bg-[var(--color-bg-input)] rounded-xl px-4 py-2.5" : ""} ${
+            className={`msg-bubble ${isUser && !isCompactCommand && goalRound === undefined ? "bg-[var(--color-bg-input)] rounded-xl px-4 py-2.5" : ""} ${
               message.steerState === "queued" ? "opacity-60" : ""
             }`}
           >
@@ -451,7 +454,14 @@ function MessageItemInner({ message, isLoading, hideAvatar, senderFallback, onEd
               </div>
             )}
             {isUser ? (
-              isCompactCommand ? (
+              goalRound !== undefined ? (
+                <Tooltip content="引擎按当前目标自动续跑注入的指令">
+                  <div className="inline-flex items-center gap-1.5 rounded-full border border-[var(--color-border-default)] bg-[var(--color-bg-active)] px-3 py-1.5 text-12 text-[var(--color-text-secondary)]">
+                    <RotateCw size={12} className="shrink-0" />
+                    <span>继续目标 · 第 {goalRound} 轮</span>
+                  </div>
+                </Tooltip>
+              ) : isCompactCommand ? (
                 <div className="inline-flex items-center gap-1.5 rounded-full border border-[var(--color-accent)]/25 bg-[var(--color-accent-subtle)] px-3 py-1.5 text-12 font-medium text-[var(--color-accent)]">
                   <Zap size={12} className="shrink-0" />
                   <span>compact</span>
@@ -483,7 +493,7 @@ function MessageItemInner({ message, isLoading, hideAvatar, senderFallback, onEd
             )}
           </div>
           {/* 操作行（气泡外部下方，ChatGPT 风格）：显隐由 actionsReveal 门控，用户消息含复制/编辑。 */}
-          {isUser && !hideActions && (
+          {isUser && !hideActions && goalRound === undefined && (
             <div className="msg-actions mt-1 flex justify-end">
               <MessageActions
                 content={message.content}

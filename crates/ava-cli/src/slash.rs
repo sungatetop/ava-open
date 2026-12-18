@@ -20,12 +20,14 @@ use std::time::Duration;
 
 use ava_harness::agents::AgentRegistry;
 use ava_harness::message::AgentMessage;
+use ava_harness::transcript::goal::{GoalPhase, GoalStore, MAX_GOAL_ROUNDS_DEFAULT};
+use ava_harness::transcript::goal_service::{self, GoalCommandError, GoalCommandOutcome};
+use ava_harness::transcript::UserPartition;
 use ava_providers::types::{ContentBlock, InputContentBlock};
 use ava_harness::tools::ports::SessionObserver;
 use tokio::runtime::Handle;
 
 use crate::config::CliConfig;
-use crate::goal::{GoalState, GoalStore, GoalStatus, MAX_GOAL_TURNS};
 use crate::session::SessionStateHandle;
 
 /// 命令分发结果：true=已处理，false=非斜杠命令或未识别（交给模型对话）。
@@ -46,7 +48,7 @@ pub fn dispatch(
     let cmd_lc = cmd.to_lowercase();
 
     match cmd_lc.as_str() {
-        "/goal" => handle_goal(&rest, config),
+        "/goal" => handle_goal(&rest, config, session_id),
         "/loop" => {
             handle_loop(host, &rest, Arc::clone(&session), observer, session_id, turn_counter);
         }
@@ -58,7 +60,7 @@ pub fn dispatch(
         "/compact" | "/summary" => {
             println!("(/compact /summary 在最小宿主下不可用：上下文压缩未提供)");
         }
-        "/status" => handle_status(host, config, Arc::clone(&session)),
+        "/status" => handle_status(host, config, Arc::clone(&session), session_id),
         "/usage" | "/cost" | "/stats" => handle_usage(host),
         "/diff" => handle_diff(&rest),
         "/branch" => handle_branch(&rest),
@@ -209,132 +211,101 @@ fn handle_loop(
 // /goal
 // ══════════════════════════════════════════════════════════════════════════════
 
-fn handle_goal(rest: &str, config: &CliConfig) {
-    let store = GoalStore::new(&config.data_dir, &config.workspace, None);
-    let mut goal = store.load();
+/// `/goal` 命令族（会话级 v:2）：状态权威 = 会话 transcript 的事件流，全部
+/// 变更经服务层单入口（`goal_service`）提交，展示与服务层共用同一快照；
+/// 不再直读直写 `goal.json`。
+fn handle_goal(rest: &str, config: &CliConfig, session_id: &str) {
+    let partition = UserPartition::public(&config.data_dir);
+    let store = GoalStore::new_in(&partition, &config.workspace, Some(session_id));
+    let rest = rest.trim();
 
     if rest.is_empty() || rest == "status" {
-        match &goal {
-            Some(g) => {
-                let tokens = match g.token_budget {
-                    Some(b) => format!("{} / {}", g.tokens_used, b),
-                    None => format!("{}", g.tokens_used),
-                };
-                println!("Goal: {}", g.objective);
-                println!("Status: {}", g.status.label());
-                println!("Time: {}", g.format_elapsed());
-                println!("Tokens: {tokens}");
-                println!("Continuation turns: {}", g.turns_executed);
-                if g.status == GoalStatus::MaxTurns {
-                    println!(
-                        "Hint: Max continuation turns reached ({MAX_GOAL_TURNS}). Run `/goal continue` to reset and continue.",
-                    );
-                }
-            }
-            None => println!("No active goal. Set one with `/goal <objective>`."),
-        }
+        print_goal_status(&store);
         return;
     }
 
-    match rest {
-        "clear" => {
-            let had = goal.is_some();
-            if let Err(e) = store.clear() {
-                eprintln!("[error] 清除目标失败: {e}");
-            }
-            println!(
-                "{}",
-                if had { "Goal cleared." } else { "No active goal to clear." }
-            );
-        }
-        "pause" => {
-            if let Some(g) = goal.as_mut() {
-                if g.pause() {
-                    let _ = store.save(g);
-                    println!("Goal paused.");
-                } else {
-                    println!("No active goal to pause.");
-                }
-            } else {
-                println!("No active goal to pause.");
-            }
-        }
-        "resume" => {
-            if let Some(g) = goal.as_mut() {
-                if g.status == GoalStatus::MaxTurns {
-                    println!(
-                        "Goal reached max continuation turns ({MAX_GOAL_TURNS}). Run `/goal continue` to reset turn counter and continue.",
-                    );
-                    return;
-                }
-                if g.resume() {
-                    let _ = store.save(g);
-                    println!("Goal resumed.");
-                } else {
-                    println!("No paused goal to resume.");
-                }
-            } else {
-                println!("No paused goal to resume.");
-            }
-        }
-        "continue" => {
-            if let Some(g) = goal.as_mut() {
-                if g.continue_suspended() {
-                    let _ = store.save(g);
-                    println!(
-                        "Goal continuation counter reset (0/{MAX_GOAL_TURNS}). Continuing...",
-                    );
-                } else {
-                    println!("Current goal is not in max-turns state.");
-                }
-            } else {
-                println!("Current goal is not in max-turns state.");
-            }
-        }
+    // 首个空白前为动词；未识别的动词整体视为目标文案（`/goal <objective>`）。
+    let (verb, arg) = match rest.split_once(char::is_whitespace) {
+        Some((verb, arg)) => (verb, arg.trim()),
+        None => (rest, ""),
+    };
+
+    match verb {
+        "pause" => report_goal(goal_service::pause_goal(&store, None), "Goal paused."),
+        // `continue` 为旧的「重置轮次」入口：v:2 轮次不可重置，语义并入 resume
+        // （轮次耗尽需 `/goal edit` 改目标开启新一轮）。
+        "resume" | "continue" => report_goal(goal_service::resume_goal(&store, None), "Goal resumed."),
         "complete" => {
-            if let Some(g) = goal.as_mut() {
-                g.complete();
-                let _ = store.save(g);
-                println!("Goal marked complete.");
+            report_goal(goal_service::complete_goal(&store, None), "Goal marked complete.")
+        }
+        "clear" => match goal_service::clear_goal(&store, None) {
+            Ok(()) => println!("Goal cleared."),
+            Err(GoalCommandError::NoGoal) => println!("No active goal to clear."),
+            Err(e) => eprintln!("[error] {e}"),
+        },
+        "edit" => {
+            if arg.is_empty() {
+                println!("Usage: `/goal edit <objective>`");
             } else {
-                println!("No active goal to complete.");
+                report_goal(goal_service::edit_goal(&store, arg, None), "Goal updated.");
             }
         }
-        other if other.starts_with("replace ") => {
-            let objective = other.trim_start_matches("replace ").trim();
-            if objective.is_empty() {
+        "replace" => {
+            if arg.is_empty() {
                 println!("Usage: `/goal replace <objective>`");
                 return;
             }
-            if objective.len() > 4000 {
-                println!("Goal objective is too long ({} chars; limit 4000).", objective.len());
-                return;
+            // 替换 = 先清除再新建（revision / 轮次从头计）。
+            match goal_service::clear_goal(&store, None) {
+                Ok(()) | Err(GoalCommandError::NoGoal) => {}
+                Err(e) => {
+                    eprintln!("[error] 清除原目标失败: {e}");
+                    return;
+                }
             }
-            let mut new_goal = GoalState::new(objective.to_string(), None);
-            new_goal.increment_turns();
-            let _ = store.save(&new_goal);
-            println!("Goal set (replaced previous goal).");
+            report_goal(
+                goal_service::create_goal(&store, arg, MAX_GOAL_ROUNDS_DEFAULT, None),
+                "Goal set (replaced previous goal).",
+            );
         }
-        _ => {
-            if rest.len() > 4000 {
-                println!("Goal objective is too long ({} chars; limit 4000).", rest.len());
-                return;
+        _ => report_goal(
+            goal_service::create_goal(&store, rest, MAX_GOAL_ROUNDS_DEFAULT, None),
+            "Goal set.",
+        ),
+    }
+}
+
+/// 打印当前目标（相位 + 轮次 + 阻塞原因）。
+fn print_goal_status(store: &GoalStore) {
+    match goal_service::goal_view(store) {
+        Ok(Some(goal)) => {
+            let rounds = store.fold().map(|fold| fold.rounds_started()).unwrap_or_default();
+            println!("Goal: {}", goal.objective);
+            println!(
+                "Phase: {} (rounds {rounds}/{})",
+                goal.phase.label(),
+                goal.max_goal_rounds
+            );
+            if let Some(blocker) = &goal.blocked_reason {
+                println!("Blocked: [{}] {}", blocker.code.as_str(), blocker.message);
             }
-            let needs_confirmation = goal
-                .as_ref()
-                .map(|g| g.status != GoalStatus::Complete)
-                .unwrap_or(false);
-            if needs_confirmation {
-                println!(
-                    "A goal is already in progress. Run `/goal replace <objective>` to replace it, or `/goal status` to view it."
-                );
-                return;
+            if goal.phase == GoalPhase::Complete {
+                println!("Hint: goal completed; `/goal <objective>` starts a fresh round.");
             }
-            let mut new_goal = GoalState::new(rest.to_string(), None);
-            new_goal.increment_turns();
-            let _ = store.save(&new_goal);
-            println!("Goal set.");
         }
+        Ok(None) => println!("No active goal. Set one with `/goal <objective>`."),
+        Err(e) => eprintln!("[error] 读取目标失败: {e}"),
+    }
+}
+
+/// 命令结果打印：`AlreadyExists` 给出替换指引，其余错误统一 `[error]` 前置。
+fn report_goal(outcome: Result<GoalCommandOutcome, GoalCommandError>, ok: &str) {
+    match outcome {
+        Ok(_) => println!("{ok}"),
+        Err(GoalCommandError::AlreadyExists { .. }) => println!(
+            "A goal is already in progress. Run `/goal replace <objective>` to replace it, or `/goal status` to view it."
+        ),
+        Err(e) => eprintln!("[error] {e}"),
     }
 }
 
@@ -403,10 +374,16 @@ fn usage_totals(messages: &[AgentMessage]) -> (u64, u64) {
 // /status /usage
 // ══════════════════════════════════════════════════════════════════════════════
 
-fn handle_status(host: &crate::CliHost, config: &CliConfig, session: SessionStateHandle) {
+fn handle_status(
+    host: &crate::CliHost,
+    config: &CliConfig,
+    session: SessionStateHandle,
+    session_id: &str,
+) {
     let (input, output) = usage_totals(&host.context.messages);
-    let goal_store = GoalStore::new(&config.data_dir, &config.workspace, None);
-    let goal = goal_store.load();
+    let partition = UserPartition::public(&config.data_dir);
+    let goal_store = GoalStore::new_in(&partition, &config.workspace, Some(session_id));
+    let goal = goal_service::goal_view(&goal_store).ok().flatten();
     let s = session.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
 
     println!("=== Session Status ===");
@@ -416,7 +393,7 @@ fn handle_status(host: &crate::CliHost, config: &CliConfig, session: SessionStat
     println!("Messages: {}", host.context.messages.len());
     println!("Permission mode: {} (effort: {}, output-style: {})", s.permission_mode, s.effort, s.output_style);
     match goal {
-        Some(g) => println!("Goal: [{}] {}", g.status.label(), g.objective),
+        Some(g) => println!("Goal: [{}] {}", g.phase.label(), g.objective),
         None => println!("Goal: (none)"),
     }
     println!("Token usage (context累计): in={input}, out={output}");

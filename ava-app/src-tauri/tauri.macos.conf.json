@@ -14,7 +14,7 @@
     },
     "macOS": {
       "entitlements": "Entitlements.plist",
-      "infoPlist": "Info.plist"
+      "infoPlistPaths": ["Info.plist"]
     }
   }
 }

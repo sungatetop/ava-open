@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 import {
   Blocks,
   MessageSquare,
+  Plug,
   Settings2,
   Users,
   type LucideIcon,
@@ -9,15 +10,17 @@ import {
 import { Modal } from "../common/Modal";
 import { useAuthStore } from "../../store/authStore";
 import { useOnboardingStore } from "../../store/onboardingStore";
-import { useAppViewStore } from "../../store/appViewStore";
 import { resolveChatModelGuard } from "../../store/modelCatalogStore";
-import { useToastStore } from "../../store/toastStore";
+import { ConnectModelStep } from "./ConnectModelStep";
+import { startFirstChat } from "./startFirstChat";
 
 interface OnboardingStep {
   title: string;
   icon: LucideIcon;
   /** 步骤要点：仅介绍当前已上线的核心能力，不承诺未实现入口。 */
   points: string[];
+  /** 内联动作步骤：渲染模型配置表单而非要点列表（首启不跳设置页，UX 报告 P0-4）。 */
+  connect?: boolean;
 }
 
 const STEPS: OnboardingStep[] = [
@@ -53,9 +56,15 @@ const STEPS: OnboardingStep[] = [
     icon: Settings2,
     points: [
       "轨迹：回看每一步执行过程与授权记录",
-      "设置 → 模型引擎：配置供应商、密钥与默认模型",
+      "设置 → 模型引擎：随时增删供应商与模型",
       "设置 → 权限与安全：决定哪些操作需要确认",
     ],
+  },
+  {
+    title: "连接对话模型",
+    icon: Plug,
+    connect: true,
+    points: [],
   },
 ];
 
@@ -81,20 +90,25 @@ export function OnboardingModal() {
   }, [step, open]);
 
   // 仅对当前登录账号渲染；登出或切号后旧实例自动失效。
-  if (!open || !user || user.id !== ownerId) return null;
-
-  /** 完成引导的闭环校验（UX 报告 P1-4）：未配置可用对话模型时不静默关闭，
-   *  直接落到模型设置页并给出可见提示，避免「开始使用」后首条消息才暴露失败。 */
-  const finish = async () => {
-    complete();
-    const guard = await resolveChatModelGuard();
-    if (!guard) return;
-    useAppViewStore.getState().openSettingsTab("model");
-    useToastStore.getState().addToast("info", "还差一步：配置对话模型", guard);
-  };
-
+  const visible = open && !!user && user.id === ownerId;
   const stepMeta = STEPS[step];
-  const isLast = step === STEPS.length - 1;
+  const isConnect = stepMeta.connect === true;
+
+  // 已有可用对话模型时无需再走配置步（老用户重看引导 / 二次进入设置页）。
+  // 必须在早退之前调用：Hooks 顺序不可随可见性变化。
+  useEffect(() => {
+    if (!visible || !isConnect) return;
+    let alive = true;
+    void resolveChatModelGuard().then((guard) => {
+      if (alive && !guard) complete();
+    });
+    return () => {
+      alive = false;
+    };
+  }, [visible, isConnect, complete]);
+
+  if (!visible) return null;
+
   const StepIcon = stepMeta.icon;
 
   return (
@@ -134,20 +148,31 @@ export function OnboardingModal() {
             {stepMeta.title}
           </h4>
         </div>
-        <ul className="space-y-2">
-          {stepMeta.points.map((point) => (
-            <li
-              key={point}
-              className="flex items-start gap-2 text-sm leading-relaxed text-[var(--color-text-secondary)]"
-            >
-              <span
-                className="mt-[7px] h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--color-text-tertiary)]"
-                aria-hidden="true"
-              />
-              {point}
-            </li>
-          ))}
-        </ul>
+        {stepMeta.connect ? (
+          <ConnectModelStep
+            onDone={() => {
+              // 首启用例：配置完成即建首个会话并聚焦输入框，用户无需再点任何按钮。
+              complete();
+              void startFirstChat();
+            }}
+            onLater={complete}
+          />
+        ) : (
+          <ul className="space-y-2">
+            {stepMeta.points.map((point) => (
+              <li
+                key={point}
+                className="flex items-start gap-2 text-sm leading-relaxed text-[var(--color-text-secondary)]"
+              >
+                <span
+                  className="mt-[7px] h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--color-text-tertiary)]"
+                  aria-hidden="true"
+                />
+                {point}
+              </li>
+            ))}
+          </ul>
+        )}
         <div className="flex items-center justify-between border-t border-[var(--color-border-subtle)] pt-4">
           <button
             type="button"
@@ -165,27 +190,15 @@ export function OnboardingModal() {
             >
               上一步
             </button>
-            {isLast ? (
-              /* 末步直达动作（UX 评审 P1-1）：完成引导并打开模型引擎页，
-                 把「去配置模型」从纯文字提示变成一步可达。 */
+            {isConnect ? null : (
               <button
                 type="button"
-                onClick={() => {
-                  complete();
-                  useAppViewStore.getState().openSettingsTab("model");
-                }}
-                className="rounded-md border border-[var(--color-border-default)] px-4 py-2 text-sm font-semibold text-[var(--color-text-secondary)] transition-colors hover:bg-[var(--color-bg-hover)]"
+                onClick={next}
+                className="rounded-md bg-[var(--color-accent)] px-4 py-2 text-sm font-semibold text-[var(--color-text-on-accent)] transition-colors hover:bg-[var(--color-accent-hover)]"
               >
-                立即配置模型
+                下一步
               </button>
-            ) : null}
-            <button
-              type="button"
-              onClick={isLast ? () => void finish() : next}
-              className="rounded-md bg-[var(--color-accent)] px-4 py-2 text-sm font-semibold text-[var(--color-text-on-accent)] transition-colors hover:bg-[var(--color-accent-hover)]"
-            >
-              {isLast ? "开始使用" : "下一步"}
-            </button>
+            )}
           </div>
         </div>
       </div>

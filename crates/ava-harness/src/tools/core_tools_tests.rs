@@ -20,6 +20,7 @@ fn core_list_contains_platform_shell_names() {
 #[test]
 fn core_list_contains_uia_desktop_tools() {
     // UIA 语义化桌面操作始终直出（仅 Windows 实际注册；非 Windows 名单多出无副作用）。
+    assert!(is_core_tool("ListApps"));
     assert!(is_core_tool("UiSnapshot"));
     assert!(is_core_tool("UiAction"));
 }

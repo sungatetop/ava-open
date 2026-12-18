@@ -65,7 +65,7 @@ export { welcomeApi } from "./welcome";
 export { sttApi } from "./stt";
 export type { WelcomeCard, WelcomeData, WelcomeResponse } from "../types/welcome";
 export { goalApi } from "./goal";
-export type { GoalState, GoalCommand, GoalStatus } from "../types/goal";
+export type { GoalSnapshot, GoalCommand, GoalPhase, GoalRef } from "../types/goal";
 export type {
   FileEntry,
   FileListResponse,

@@ -563,13 +563,16 @@ impl AvaAgentExecutor {
         let context_id = message.context_id.clone();
 
         // 订阅引擎事件流（`send` 会在后台广播全部事件，含 AssistantDelta 增量）。
-        let mut events = self.sessions.subscribe(&session_id).await.ok();
+        // 程序化路径（A2A 无请求身份上下文）：座位分区解析（显式化）。
+        let partition = self.sessions.partition_for_current();
+        let mut events = self.sessions.subscribe(&partition, &session_id).await.ok();
 
         // 用 `send` 触发回合：它 spawn 消费事件流并广播到会话 broadcast，
         // 区别于不广播的 `run_and_wait`，从而能捕获 AssistantDelta 流式增量。
         let sent = self
             .sessions
             .send(
+                &partition,
                 &session_id,
                 text,
                 /*model*/ None,
@@ -619,7 +622,12 @@ impl AvaAgentExecutor {
         };
 
         // 先订阅事件流（不漏解除 await 后的早期事件），再回填。
-        let mut events = self.sessions.subscribe(&entry.session_id).await.ok();
+        let partition = self.sessions.partition_for_current();
+        let mut events = self
+            .sessions
+            .subscribe(&partition, &entry.session_id)
+            .await
+            .ok();
         let matched = dispatch_backfill(sink.as_ref(), &plan_resume(Some(&entry), &reply)).await;
         if !matched {
             self.broadcast_failed(
@@ -790,9 +798,10 @@ impl AvaAgentExecutor {
 
         // 兜底取最终回复（若事件流未捕获到完整消息）。
         if final_reply.is_empty() {
+            let partition = self.sessions.partition_for_current();
             final_reply = self
                 .sessions
-                .run_and_wait(session_id, String::new())
+                .run_and_wait(&partition, session_id, String::new())
                 .await
                 .unwrap_or_default();
         }

@@ -216,7 +216,7 @@ export function AgentTeamView() {
                             {t.name}
                           </span>
                         </Tooltip>
-                        <div className="flex shrink-0 translate-x-0.5 items-center gap-1.5 opacity-0 transition-[opacity,transform] duration-100 group-hover:translate-x-0 group-hover:opacity-100 group-focus-within:translate-x-0 group-focus-within:opacity-100">
+                        <div className="flex shrink-0 translate-x-0.5 items-center gap-1.5 opacity-0 transition-[opacity,transform] duration-[var(--duration-micro)] group-hover:translate-x-0 group-hover:opacity-100 group-focus-within:translate-x-0 group-focus-within:opacity-100">
                           <Tooltip content="删除团队" side="top">
                             <button
                               onClick={(e) => {

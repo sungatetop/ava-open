@@ -24,7 +24,7 @@ fn definition_schema_and_metadata() {
     let props = def.input_schema["properties"]
         .as_object()
         .expect("properties object");
-    for key in ["target", "window_title", "max_depth", "max_elements"] {
+    for key in ["target", "app_id", "window_title", "max_depth", "max_elements"] {
         assert!(props.contains_key(key), "missing property {key}");
     }
     let meta = tool.metadata();
@@ -34,10 +34,30 @@ fn definition_schema_and_metadata() {
 }
 
 #[tokio::test]
-async fn window_target_requires_title() {
+async fn window_target_requires_title_or_app_id() {
     let tool = UiSnapshotTool::new(Arc::new(UiState::new()));
     let err = run(&tool, json!({ "target": "window" })).await.unwrap_err();
+    assert!(err.contains("app_id"), "err: {err}");
     assert!(err.contains("window_title"), "err: {err}");
+}
+
+#[tokio::test]
+async fn blank_app_id_falls_back_to_title_requirement() {
+    let tool = UiSnapshotTool::new(Arc::new(UiState::new()));
+    let err = run(&tool, json!({ "target": "window", "app_id": "   " }))
+        .await
+        .unwrap_err();
+    assert!(err.contains("window_title"), "err: {err}");
+}
+
+#[tokio::test]
+#[ignore = "requires a real Windows interactive desktop session"]
+async fn unknown_app_id_reports_listapps_hint() {
+    let tool = UiSnapshotTool::new(Arc::new(UiState::new()));
+    let err = run(&tool, json!({ "target": "window", "app_id": "no-such-app-xyz" }))
+        .await
+        .unwrap_err();
+    assert!(err.contains("ListApps"), "err: {err}");
 }
 
 #[tokio::test]

@@ -30,10 +30,15 @@ pub(crate) async fn deliver(
     butler_id: &str,
     brief: String,
 ) -> Result<(), String> {
-    match svc.send_delegated(butler_id, brief.clone(), false).await? {
+    // 程序化路径（信件投递无请求身份上下文）：按座位分区解析（显式化）。
+    let partition = svc.partition_for_current();
+    match svc
+        .send_delegated(&partition, butler_id, brief.clone(), false)
+        .await?
+    {
         SendOutcome::Started | SendOutcome::Forced => Ok(()),
         SendOutcome::Queued { item_id } => {
-            if svc.cancel_steering(butler_id, &item_id).await? {
+            if svc.cancel_steering(&partition, butler_id, &item_id).await? {
                 // 信件为通知类条目：volatile（重启不恢复，方案 §7）。
                 svc.notify_session(butler_id, &brief, NoticeJournal::Volatile)
             } else {

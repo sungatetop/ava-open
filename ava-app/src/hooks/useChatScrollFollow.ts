@@ -82,6 +82,11 @@ export function useChatScrollFollow({
   /** 正在进行我们自己发起的平滑滚动：期间收到的 scroll 事件不代表读者移动。 */
   const animatingRef = useRef(false);
   const settleTimerRef = useRef<number | null>(null);
+  /** 会话切换锚定门控（P0-2）：切换分支置位，期间屏蔽 onScroll 几何释放与 RO
+   *  写底；消息首次非空后写底并 rAF×2 解除。防巨树挂载期非读者 scroll 误释放
+   *  follow（历史会话刷新后停在半空而非贴底的根因）。 */
+  const anchorPendingRef = useRef(false);
+  const anchorRafRef = useRef<number | null>(null);
 
   const [atBottom, setAtBottom] = useState(true);
   const [unseen, setUnseen] = useState(0);
@@ -148,6 +153,8 @@ export function useChatScrollFollow({
     if (!el) return;
 
     const onScroll = () => {
+      // 锚定门控期间：初始锚定的程序化滚动与挂载期布局位移一律忽略（P0-2）。
+      if (anchorPendingRef.current) return;
       // 我们自己发起的平滑滚动：进度不算读者移动（原实现缺失此判定，形成自反馈）。
       if (animatingRef.current) return;
       if (distanceToBottom(el) <= threshold) setFollow(true);
@@ -200,7 +207,8 @@ export function useChatScrollFollow({
     const el = scrollElRef.current;
     if (!el || typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(() => {
-      if (!followRef.current || animatingRef.current) return;
+      // 锚定门控期间由初始锚定写底接管，跳过（防挂载期抖动，P0-2）。
+      if (anchorPendingRef.current || !followRef.current || animatingRef.current) return;
       // RO 回调在绘制前执行，此处写入不会产生可见跳帧。
       writeBottom(el);
     });
@@ -226,16 +234,44 @@ export function useChatScrollFollow({
     const lastId = last?.id ?? null;
     const firstId = messages[0]?.id ?? null;
 
-    // 会话切换：瞬时贴底并重置基线。
+    // 会话切换：瞬时贴底并重置基线，同时进入「锚定门控」（P0-2）：初始锚定
+    // 完成前屏蔽 onScroll 几何释放与 RO 写底——巨树挂载期浏览器会因布局/图片
+    // 解码产生非读者 scroll 事件（距底 > 阈值），旧实现会立刻释放 follow，
+    // 历史会话刷新后停在半空而非贴底。门控在消息首次非空后写底并 rAF×2 解除。
     if (prevSessionRef.current !== sessionId) {
       prevSessionRef.current = sessionId;
       lastMessageIdRef.current = lastId;
       firstMessageIdRef.current = firstId;
       prevLengthRef.current = messages.length;
+      if (anchorRafRef.current !== null) {
+        cancelAnimationFrame(anchorRafRef.current);
+        anchorRafRef.current = null;
+      }
+      anchorPendingRef.current = true;
       setFollow(true);
       setUnseen(0);
       if (el) writeBottom(el);
       return;
+    }
+
+    // 锚定门控收口（P0-2）：切换后消息首次非空时内容列布局已稳定，强制写底
+    // 一次完成初始锚定；再等两帧（吸收首波异步撑高）后解除门控，回到常规
+    // 几何判定。解除前读者手势（onIntent）仍可释放 follow，此时解除后的补写
+    // 自动跳过——读者意图始终优先。
+    if (anchorPendingRef.current && messages.length > 0) {
+      if (el) writeBottom(el);
+      if (anchorRafRef.current === null) {
+        anchorRafRef.current = requestAnimationFrame(() => {
+          anchorRafRef.current = requestAnimationFrame(() => {
+            anchorRafRef.current = null;
+            anchorPendingRef.current = false;
+            if (followRef.current) {
+              const settled = scrollElRef.current;
+              if (settled) writeBottom(settled);
+            }
+          });
+        });
+      }
     }
 
     const appended = lastId !== lastMessageIdRef.current;
@@ -265,6 +301,15 @@ export function useChatScrollFollow({
     firstMessageIdRef.current = firstId;
     prevLengthRef.current = messages.length;
   }, [messages, sessionId, setFollow, writeBottom]);
+
+  // 锚定门控 rAF 链的卸载清理（仅 unmount；effect 常规重跑不取消，避免流式
+  // 期间反复重置把门控解除无限顺延）。
+  useLayoutEffect(
+    () => () => {
+      if (anchorRafRef.current !== null) cancelAnimationFrame(anchorRafRef.current);
+    },
+    [],
+  );
 
   // 审批卡片视为新内容：离底时参与未读计数。
   const prevApprovalsRef = useRef(pendingApprovals);

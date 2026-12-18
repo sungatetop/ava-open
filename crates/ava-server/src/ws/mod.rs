@@ -53,11 +53,25 @@ async fn notify_events_dropped(socket: &mut WebSocket, count: u64) {
     let _ = socket.send(Message::Text(text.into())).await;
 }
 
+/// WS 订阅快照帧载荷（`messages_state`，演进 B 两形态）：**全量快照**
+/// （`cursor` = None，整体替换语义——旧客户端与 Canvas 内嵌聊天兼容路径）与
+/// **尾窗快照**（升级带 `window` 查询参数，`cursor` = 窗口最旧消息 uuid、
+/// `has_more` = 游标方向仍有更早轮次，对齐 dsh follow 快照）。
+pub struct WsMessagesSnapshot {
+    /// 快照消息投影（时间升序）。
+    pub messages: Vec<crate::sessions::MessageDto>,
+    /// 尾窗游标（全量快照为 None）。
+    pub cursor: Option<String>,
+    /// 游标方向仍有更早轮次（全量快照为 None）。
+    pub has_more: Option<bool>,
+}
+
 /// 处理 `/ws/session/{id}` 连接：订阅该会话的事件广播与浏览器命令广播，
 /// 把每个 `SessionEvent` / `BrowserDispatch` 序列化为 JSON 文本推送；连接关闭即停止。
 ///
-/// 连接建立先推 `messages_state` 快照帧（当前全量消息投影，`SessionService::messages`
-/// 同源）与 `projection_baseline` 基线帧（各投影整体值 + 水位，`SessionService::projection_baseline`
+/// 连接建立先推 `messages_state` 快照帧（`WsMessagesSnapshot`：全量或尾窗 +
+/// `cursor` / `has_more`，由升级查询参数 `window` 决定形态）与
+/// `projection_baseline` 基线帧（各投影整体值 + 水位，`SessionService::projection_baseline`
 /// 同源），随后进入实时事件循环——断线重连 / 后加入者以快照对齐 live 态（pi 快照
 /// 语义），快照与订阅缓冲窗口的重叠由前端按 uuid 幂等合并；投影 delta 由前端按
 /// 水位（`as_of_seq`）丢弃陈旧帧防回退。
@@ -65,18 +79,20 @@ pub async fn handle_session_ws(
     mut socket: WebSocket,
     mut rx: tokio::sync::broadcast::Receiver<crate::session_run::SessionEvent>,
     mut brx: tokio::sync::broadcast::Receiver<crate::browser_cmd::BrowserDispatch>,
-    snapshot: Vec<crate::sessions::MessageDto>,
+    snapshot: WsMessagesSnapshot,
     baseline: Option<ava_harness::transcript::projection::ProjectionSnapshot>,
 ) {
     // 连接建立即发送就绪事件，便于前端感知订阅成功。
     let _ = socket
         .send(Message::Text(r#"{"type":"connected"}"#.to_string().into()))
         .await;
-    // 全量消息快照（空会话不发，节省一次空帧）；与实时事件同走 SessionEvent
+    // 消息快照（空会话不发，节省一次空帧）；与实时事件同走 SessionEvent
     // 信封序列化路径（S5 收编，消灭裸 json!）。
-    if !snapshot.is_empty() {
+    if !snapshot.messages.is_empty() {
         let text = serde_json::to_string(&crate::session_run::SessionEvent::MessagesState {
-            messages: snapshot,
+            messages: snapshot.messages,
+            cursor: snapshot.cursor,
+            has_more: snapshot.has_more,
         })
         .unwrap_or_default();
         if socket.send(Message::Text(text.into())).await.is_err() {

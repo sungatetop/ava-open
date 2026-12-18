@@ -137,8 +137,13 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   try {
     res = await fetch(`${httpBase}${path}`, { ...options, headers });
   } catch {
-    // 网络层失败（边车未启动/断连）：统一中文语义，不暴露底层 TypeError。
-    throw new Error("无法连接服务，请确认 ava-server 已启动。");
+    // 网络层失败（边车未启动/断连）：统一中文语义，不暴露底层 TypeError；
+    // network 标记供调用方区分「服务不可达」与业务失败（B-2 发送错误可见性）。
+    const err = new Error("无法连接服务，请确认 ava-server 已启动。") as Error & {
+      network?: boolean;
+    };
+    err.network = true;
+    throw err;
   }
 
   if (!res.ok) {

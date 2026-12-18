@@ -62,6 +62,8 @@ impl SubagentToolSource {
             scope: crate::assembly::AssemblyScope::Session,
             todo_store_path: None,
             todo_event_sink: None,
+            // 子代理恒 NonHuman：不注入 turn 探针 → goal 工具 fail-closed（方案 §4.4）。
+            turn_probe: None,
             active_tools: None,
             allowed_tools: None,
             excluded_tools: HashSet::new(),

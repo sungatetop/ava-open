@@ -21,7 +21,7 @@ export function SourceSectionHeader({ title, count, collapsed, onToggle, hint }:
     >
       <ChevronDown
         size={14}
-        className={`shrink-0 text-[var(--color-text-tertiary)] transition-transform duration-200 ${collapsed ? "-rotate-90" : ""}`}
+        className={`shrink-0 text-[var(--color-text-tertiary)] transition-transform duration-[var(--duration-normal)] ${collapsed ? "-rotate-90" : ""}`}
       />
       <span className="text-xs font-bold uppercase tracking-wider text-[var(--color-text-secondary)]">{title}</span>
       <span className="rounded-full bg-[var(--color-bg-hover)] px-1.5 py-0.5 text-11 font-semibold text-[var(--color-text-tertiary)]">

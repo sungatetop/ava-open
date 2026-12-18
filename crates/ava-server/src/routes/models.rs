@@ -219,8 +219,16 @@ pub async fn test_provider(
     } else {
         model
     };
+    // 采样参数取该模型记录里保存的配置（部分模型对取值有硬约束：Kimi 3.1 要求
+    // temperature=1、火山引擎同类不接受 0 温度）；记录不存在时不下发，走网关默认。
+    let sampling = state
+        .models
+        .list(&partition)
+        .into_iter()
+        .find(|r| r.provider_name == provider && r.model_id == model)
+        .and_then(|r| r.entry.capabilities.and_then(|c| c.sampling));
 
-    let result = verify_openai_key(&base_url, &key, &model).await;
+    let result = verify_openai_key(&base_url, &key, &model, sampling.as_ref()).await;
     // 组级测试结果落状态（P1-4）：组内全部模型行一并写入（新供应商组无模型行 → no-op）。
     state
         .models

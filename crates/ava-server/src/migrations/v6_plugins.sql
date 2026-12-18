@@ -1,5 +1,4 @@
 -- v6: 插件（plugins）表，统一存于 user.db
--- 插件注册表：以 id 为主键（幂等），name 唯一（安装目录名）。
 
 -- 插件注册表
 CREATE TABLE IF NOT EXISTS plugins (

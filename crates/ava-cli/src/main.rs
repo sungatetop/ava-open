@@ -15,13 +15,12 @@
 //! 落盘 + 本地轻量 steering 队列 + hooks 桥 + 记忆分节。上下文压缩与 fallback
 //! 模型在最小宿主下不提供；thinking/reasoning_effort 经 CLI 参数直连循环配置。
 
-// 单用户 CLI：仍使用进程级过渡 API（SessionStore::new / MemoryPaths::resolve /
-// GoalStore::new），与 ava-server 的分区显式化收口解耦。
+// 单用户 CLI：仍使用进程级过渡 API（SessionStore::new / MemoryPaths::resolve），
+// 与 ava-server 的分区显式化收口解耦。
 #![allow(deprecated)]
 
 mod commands;
 mod config;
-mod goal;
 mod session;
 mod slash;
 mod skill_observer;

@@ -27,8 +27,8 @@ use std::sync::Arc;
 use tokio::sync::{broadcast, mpsc};
 use tracing::Instrument;
 
-use crate::seat::SeatSlot;
 use crate::session_run::{SessionEvent, SessionRunHandle};
+use ava_harness::transcript::UserPartition;
 use ava_telemetry::SessionTraceAnchor;
 
 use super::board_cache::{BoardCache, BoardLine};
@@ -55,8 +55,9 @@ pub struct TeamRuntime {
     running: Arc<AtomicBool>,
     /// 会话服务（run_host 解析 + 成员会话事件订阅）。
     sessions: Arc<crate::sessions::SessionService>,
-    /// 当前座位槽（P5）：成员句柄装配的用户分区来源（未登录回退公共根）。
-    seat: Arc<SeatSlot>,
+    /// 团队归属用户分区（ADR-008）：启动时由请求 `Identity` 定格，成员句柄装配
+    /// 与 sidechain 反查一律使用该分区（运行期不随登录/切号漂移）。
+    partition: UserPartition,
     /// 成员 run 句柄（member_id → handle，M10d-2 起经 run_host 驱动回合）。
     ///
     /// 锁说明（阶段四动态扩员）：`std::sync::RwLock`，运行中被 admit 在轮间隙写入；
@@ -153,7 +154,7 @@ impl TeamRuntime {
         team: &TeamDef,
         store: AgentTeamStore,
         sessions: Arc<crate::sessions::SessionService>,
-        seat: Arc<SeatSlot>,
+        partition: UserPartition,
         tx: broadcast::Sender<SessionEvent>,
         running: Arc<AtomicBool>,
         only: Option<&[String]>,
@@ -174,7 +175,7 @@ impl TeamRuntime {
             tx: tx.clone(),
             running: Arc::clone(&running),
             sessions: Arc::clone(&sessions),
-            seat: Arc::clone(&seat),
+            partition,
             members: Arc::new(std::sync::RwLock::new(Vec::new())),
             briefings: std::collections::HashMap::new(),
             member_names: team
@@ -211,9 +212,10 @@ impl TeamRuntime {
         });
 
         // 团队公共工作空间：全体成员共享同一根，通过共享文件协作。
+        // 按 workdir_mode 分流（workspace_root 即项目工作区本身，不建子目录）。
         let team_ws = runtime
             .store
-            .ensure_team_workspace(&team.team_id)
+            .ensure_team_workspace(&team.team_id, team.workdir_mode)
             .map_err(|e| format!("创建团队工作空间失败: {e}"))?;
 
         // 负责人自动选择：创建链路未显式指定负责人（is_leader 全 false）时，
@@ -317,9 +319,7 @@ impl TeamRuntime {
                 .unwrap_or_default();
             let assembled = Self::assemble_member(
                 &sessions,
-                &runtime
-                    .seat
-                    .partition_or_public(&runtime.sessions.data_dir()),
+                &runtime.partition,
                 &runtime.store,
                 &team.team_id,
                 &team_ws,
@@ -741,7 +741,7 @@ impl TeamRuntime {
         let briefing = self.briefings.get(member_id).cloned().unwrap_or_default();
         let (_, handle) = Self::assemble_member(
             &self.sessions,
-            &self.seat.partition_or_public(&self.sessions.data_dir()),
+            &self.partition,
             &self.store,
             &self.team_id,
             &self.team_ws,

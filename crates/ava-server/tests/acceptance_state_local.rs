@@ -16,8 +16,8 @@
 //!   静态表未命中模型 → Default 来源告警可见。
 //! - S3 状态不死：真实压缩后追问「当前目标与待办」模型复述准确；slot 快照
 //!   压缩折叠后重建（`note_folded` → `drain`）。
-//! - S4 目标自驱：fork 携带 goal 事件流；恢复 disarmed 续轮不启动；
-//!   continue re-arm；3 次相同阻塞自动转 blocked。
+//! - S4 目标自驱：fork 携带 goal 事件流（id/revision 原样恢复）；
+//!   pause ↔ resume 迁移；模型报告阻塞携带原因、恢复清空原因。
 //! - S5 压缩韧性：摘要失败不产生占位提交；压缩影子请求归因头
 //!   `x-ava-compact: 1` 在网关侧（捕获服务器）可见。
 
@@ -35,12 +35,13 @@ use ava_harness::message::{AssistantMessage, ToolResultMessage};
 use ava_harness::reminder::ReminderKind;
 use ava_harness::runtime_context::{SlotProjector, SlotSnapshotSource};
 use ava_harness::tool::{AgentTool, AgentToolResult, ToolFailure};
-use ava_harness::transcript::goal::{GoalState, GoalStatus, GoalStore};
-use ava_harness::transcript::{next_uuid, read_items, Session, SessionStore};
+use ava_harness::transcript::goal::{GoalBlockCode, GoalPhase, GoalStore};
+use ava_harness::transcript::goal_service;
+use ava_harness::transcript::{next_uuid, read_items, Session, SessionStore, UserPartition};
 use ava_harness::{run_agent_loop, AgentEvent, AgentMessage, EventSink};
 use ava_providers::openai_compat::{OpenAiClient, OpenAiConfig};
 use ava_providers::provider::Provider;
-use ava_providers::{ContentBlock, ToolDefinition};
+use ava_providers::{ContentBlock, ModelCapabilities, ToolDefinition};
 use ava_server::window_contract::{resolve_window, WindowSource};
 use ava_toolkit::todo::{TodoItem, TodoStatus};
 use futures_util::future::BoxFuture;
@@ -55,6 +56,13 @@ const MODEL_B: &str = "DeepSeek-V4-Flash-0731";
 
 /// 压缩门控点（与 strategy 冒烟同款：只下调，避免超大摘要负载）。
 const THRESHOLD: u32 = 20_000;
+
+/// 保留窗比例（验收专用收紧）：保留窗 = floor(输入窗口 × 本值)。默认 0.16
+/// 在 180K 输入窗口下给出 28.8K 保留窗——大于本文件全部合成载荷（约 24.7K），
+/// 会使 `select_fold_range` 判定「整段装进保留窗」返回 None（无可折叠，压缩
+/// 永不触发），验收便退化成空转。0.02 给出 3.6K 保留窗（远小于载荷、且折叠
+/// 区间账面价 4.6 倍于 min_fold_tokens 资格线），让真实摘要压缩必然发生。
+const TEST_RETAIN_RATIO: f64 = 0.02;
 
 fn local_provider() -> Arc<dyn Provider> {
     Arc::new(OpenAiClient::new(OpenAiConfig::new(
@@ -114,6 +122,7 @@ fn strategy_with(
         CompactionConfig {
             threshold_override: Some(THRESHOLD),
             model: MODEL.into(),
+            retain_ratio: TEST_RETAIN_RATIO,
             ..CompactionConfig::default()
         },
         summarizer,
@@ -417,13 +426,18 @@ async fn s3_state_recall_after_compaction() {
     let sid = session.session_id.clone();
 
     // 状态源（真实落盘）：goal 事件流 + todo 文件（TodoWrite 落盘格式）。
-    let goal_store = Arc::new(GoalStore::new(&data_dir, &ws, Some(&sid)));
-    goal_store
-        .save(&GoalState::new(
-            "为 AVAGOAL-3K7F 完成压缩子系统验收并输出报告".into(),
-            None,
-        ))
-        .unwrap();
+    let goal_store = Arc::new(GoalStore::new_in(
+        &UserPartition::public(&data_dir),
+        &ws,
+        Some(&sid),
+    ));
+    goal_service::create_goal(
+        &goal_store,
+        "为 AVAGOAL-3K7F 完成压缩子系统验收并输出报告",
+        4,
+        None,
+    )
+    .unwrap();
     let todo_path = ws.join("todos.json");
     std::fs::write(
         &todo_path,
@@ -451,11 +465,11 @@ async fn s3_state_recall_after_compaction() {
         Arc::new(move || {
             let store = Arc::clone(&store);
             Box::pin(async move {
-                store.load().map(|goal| {
+                goal_service::goal_view(&store).ok().flatten().map(|goal| {
                     format!(
                         "当前目标：{}（状态：{}）",
                         goal.objective,
-                        goal.status.label()
+                        goal.phase.label()
                     )
                 })
             })
@@ -644,20 +658,21 @@ async fn s3_state_recall_after_compaction() {
 
 #[tokio::test]
 #[ignore = "真实 API 冒烟：需 local 供应商可达"]
-async fn s4_goal_fork_disarmed_and_rearm() {
+async fn s4_goal_fork_pause_block_and_resume() {
     let (ws, data_dir) = temp_dirs("s4");
 
-    // 会话 A：goal 事件流（Active + 2 轮）+ 真实一轮。
+    // 会话 A：v:2 goal 事件流（Active）+ 真实一轮。
     let store_a = SessionStore::new(&data_dir, &ws).unwrap();
     let session_a = Session::start(&store_a.store_dir, &store_a.workspace_root).unwrap();
     let sid_a = session_a.session_id.clone();
     drop(session_a);
 
-    let goal_a = GoalStore::new(&data_dir, &ws, Some(&sid_a));
-    let mut goal = GoalState::new("GOALTOKEN-F4QA：完成长程调研任务".into(), None);
-    goal.increment_turns();
-    goal.increment_turns();
-    goal_a.save(&goal).unwrap();
+    let goal_a = GoalStore::new_in(&UserPartition::public(&data_dir), &ws, Some(&sid_a));
+    goal_service::create_goal(&goal_a, "GOALTOKEN-F4QA：完成长程调研任务", 4, None).unwrap();
+    let created = goal_service::goal_view(&goal_a).unwrap().expect("目标应存在");
+    assert_eq!(created.phase, GoalPhase::Active);
+    assert_eq!(created.max_goal_rounds, 4);
+    println!("goal created: {} rev={}", created.objective, created.revision);
 
     let mut out = ava_server::assembly::assemble(
         &assembly_deps(&ws, &data_dir),
@@ -679,7 +694,7 @@ async fn s4_goal_fork_disarmed_and_rearm() {
     drop(out);
 
     // fork（`SessionService::fork_session` 的 transcript 级语义，L972-974：
-    // 前缀逐条克隆；goal_change notice 是 transcript 条目，随前缀携带）。
+    // 前缀逐条克隆；goal 事件是 transcript 条目，随前缀携带）。
     let store_b = SessionStore::new(&data_dir, &ws).unwrap();
     let mut branch = Session::start(&store_b.store_dir, &store_b.workspace_root).unwrap();
     let items = read_items(&store_a.store_dir.join(format!("{sid_a}.jsonl"))).unwrap();
@@ -689,24 +704,30 @@ async fn s4_goal_fork_disarmed_and_rearm() {
     let sid_b = branch.session_id.clone();
     println!("fork: {sid_a} → {sid_b}（{} 条前缀克隆）", items.len());
 
-    // fork 携带 goal：事件流投影恢复 Active。
-    let goal_b = GoalStore::new(&data_dir, &ws, Some(&sid_b));
-    let loaded = goal_b.load().expect("fork 应携带 goal 事件流");
-    assert_eq!(loaded.status, GoalStatus::Active);
+    // fork 携带 goal：事件流投影恢复 Active（id / revision 原样携带）。
+    let goal_b = GoalStore::new_in(&UserPartition::public(&data_dir), &ws, Some(&sid_b));
+    let forked = goal_service::goal_view(&goal_b)
+        .unwrap()
+        .expect("fork 应携带 goal 事件流");
+    assert_eq!(forked.phase, GoalPhase::Active);
+    assert_eq!(forked.id, created.id);
+    assert_eq!(forked.revision, created.revision);
 
-    // 恢复 disarmed（get_or_load_handle 恢复链路同款 store 动作）：
-    // 续轮不启动——守卫链全口径按非 Active 跳过。
-    let mut forked = goal_b.load().unwrap();
-    assert!(forked.disarm());
-    goal_b.save(&forked).unwrap();
-    assert_eq!(goal_b.load().unwrap().status, GoalStatus::Disarmed);
+    // 暂停：仅 active 可暂停 → Paused（守卫链按非 Active 跳过续轮）。
+    goal_service::pause_goal(&goal_b, Some(&forked.goal_ref())).unwrap();
+    assert_eq!(
+        goal_service::goal_view(&goal_b).unwrap().unwrap().phase,
+        GoalPhase::Paused
+    );
 
-    // 「继续」re-arm → 真实续轮 + 事件流计账（真实 usage）。
-    let mut reloaded = goal_b.load().unwrap();
-    assert!(reloaded.continue_suspended());
-    goal_b.save(&reloaded).unwrap();
-    assert_eq!(goal_b.load().unwrap().status, GoalStatus::Active);
+    // 恢复 → Active；携带 ref 的 CAS 校验生效。
+    let paused = goal_service::goal_view(&goal_b).unwrap().unwrap();
+    goal_service::resume_goal(&goal_b, Some(&paused.goal_ref())).unwrap();
+    let resumed = goal_service::goal_view(&goal_b).unwrap().unwrap();
+    assert_eq!(resumed.phase, GoalPhase::Active);
+    println!("resume: rev={}", resumed.revision);
 
+    // 真实续轮。
     let mut out = ava_server::assembly::assemble(
         &assembly_deps(&ws, &data_dir),
         assembly_input_minimal(&ws, &sid_b, None),
@@ -725,38 +746,33 @@ async fn s4_goal_fork_disarmed_and_rearm() {
     .await
     .unwrap()
     .messages;
-    let usage = new_messages
+    let reply = new_messages
         .iter()
         .rev()
-        .find_map(|m| match m {
-            AgentMessage::Assistant(a) => Some(a.usage.clone()),
-            _ => None,
-        })
-        .expect("续轮应产生 assistant usage");
-    println!("续轮 usage = {usage:?}");
-    let mut reloaded = goal_b.load().unwrap();
-    assert!(reloaded.add_tokens(u64::from(usage.input_tokens) + u64::from(usage.output_tokens)));
-    goal_b.save(&reloaded).unwrap();
-    let reloaded = goal_b.load().unwrap();
-    assert!(reloaded.tokens_used > 0, "计账应持久化进事件流");
-    assert_eq!(reloaded.status, GoalStatus::Active);
+        .map(assistant_text)
+        .find(|t| !t.trim().is_empty())
+        .expect("续轮应有回复");
+    println!("续轮回复 = {reply}");
+    drop(out);
 
-    // 连续 3 次相同阻塞 → 自动转 blocked（阈值 3；record_blocked 为同原因
-    // 连续三振，不同原因清零计数）。
-    let mut blocked_goal = goal_b.load().unwrap();
-    for i in 0..3 {
-        assert!(
-            blocked_goal.record_blocked("等待外部资源就绪"),
-            "第 {} 次阻塞应受理",
-            i + 1
-        );
-    }
-    goal_b.save(&blocked_goal).unwrap();
-    assert_eq!(
-        goal_b.load().unwrap().status,
-        GoalStatus::Blocked,
-        "3 次相同阻塞应转 blocked"
-    );
+    // 模型报告阻塞 → Blocked（携带原因）；随后用户恢复 → Active 且原因清空。
+    goal_service::block_goal(
+        &goal_b,
+        GoalBlockCode::model_reported(),
+        "等待外部资源就绪",
+        None,
+    )
+    .unwrap();
+    let blocked = goal_service::goal_view(&goal_b).unwrap().unwrap();
+    assert_eq!(blocked.phase, GoalPhase::Blocked);
+    let reason = blocked.blocked_reason.as_ref().expect("阻塞应携带原因");
+    assert_eq!(reason.message, "等待外部资源就绪");
+    println!("blocked: [{}] {}", reason.code.as_str(), reason.message);
+
+    goal_service::resume_goal(&goal_b, Some(&blocked.goal_ref())).unwrap();
+    let rearmed = goal_service::goal_view(&goal_b).unwrap().unwrap();
+    assert_eq!(rearmed.phase, GoalPhase::Active);
+    assert!(rearmed.blocked_reason.is_none(), "恢复应清空阻塞原因");
 
     cleanup(&ws, &data_dir);
 }
@@ -1056,7 +1072,20 @@ async fn s1_ledger_accuracy_mixed_session() {
                 }
             }
         }
-        let measured = measured.expect("每步应有带 usage 的 assistant 响应");
+        let measured = measured.unwrap_or_else(|| {
+            for message in &new_messages {
+                if let AgentMessage::Assistant(a) = message {
+                    panic!(
+                        "第 {step} 步 assistant 无 usage：stop_reason={:?} error={:?} content_blocks={} usage={:?}",
+                        a.stop_reason,
+                        a.error_message,
+                        a.content.len(),
+                        a.usage
+                    );
+                }
+            }
+            panic!("第 {step} 步未产生 assistant 消息：new_messages={new_messages:?}");
+        });
 
         // 整步窗口的压缩检测 + 压缩瞬间投影断言：压缩发生在请求前（transform
         // 同步完成），步末 meter 投影必须已反映折叠（< 门控），无需等待响应。
@@ -1157,16 +1186,42 @@ async fn s1_ledger_accuracy_mixed_session() {
 // ---------------------------------------------------------------------------
 
 /// 装配依赖（assembly_smoke_local 同款最小面）。
+///
+/// 模型条目显式声明能力：`register_openai_route` 走
+/// `entry_from_input(caps=None)`——按设计「手工输入模型不基于名字猜能力」
+/// 产出全 false 能力对象，`vision=false` 会让含图片的请求被 harness 门控
+/// fail-loud 拒发（S1 多模态步无法验证账准）。这里按网关实测能力显式声明
+/// （该网关可读图、支持工具与流式），与生产环境「同步/手工录入能力字段」
+/// 的真实形态一致。
 fn assembly_deps(ws: &Path, data_dir: &Path) -> ava_server::assembly::AssemblyDeps {
     let mut router = ava_server::providers::ProviderRouter::new();
-    router.register_openai_route(
-        "local",
-        MODEL,
+    let provider: Arc<dyn Provider> = Arc::new(OpenAiClient::new(OpenAiConfig::new(
         BASE_URL,
-        Arc::new(OpenAiClient::new(OpenAiConfig::new(
-            BASE_URL,
-            Some(API_KEY.into()),
-        ))),
+        Some(API_KEY.into()),
+    )));
+    let caps = ModelCapabilities::new(
+        /*tools*/ true,
+        /*vision*/ true,
+        /*pdf*/ false,
+        /*parallel_tool_calls*/ true,
+        /*streaming*/ true,
+    );
+    router.register_route_model(
+        ava_server::providers::ModelRecord {
+            id: format!("local:{MODEL}"),
+            provider_name: "local".into(),
+            model_id: MODEL.into(),
+            display_name: MODEL.into(),
+            base_url: Some(BASE_URL.into()),
+            protocol: None,
+            kind: "chat".into(),
+            entry: ava_server::providers::entry_from_input("local", MODEL.into(), None, Some(caps)),
+            source: "manual".into(),
+            enabled: true,
+            last_test_ok: None,
+            last_test_at: None,
+        },
+        provider,
     );
     ava_server::assembly::AssemblyDeps {
         data_dir: data_dir.to_path_buf(),
@@ -1203,6 +1258,7 @@ fn assembly_input_minimal(
         scope: ava_server::assembly::AssemblyScope::Session,
         todo_store_path: None,
         todo_event_sink: None,
+        turn_probe: None,
         active_tools: None,
         allowed_tools: None,
         excluded_tools: std::collections::HashSet::new(),

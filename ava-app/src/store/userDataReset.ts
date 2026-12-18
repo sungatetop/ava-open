@@ -128,7 +128,7 @@ export function resetUserDataStores(): void {
     sessionTitles: {},
     workbenchLoading: false,
   });
-  useGoalStore.setState({ goal: null, loading: false, sessionId: null });
+  useGoalStore.setState({ goal: null, ref: null, loading: false, sessionId: null });
   useConfigStore.setState({ config: null });
   useCreativeStore.setState({
     providers: [],

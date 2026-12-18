@@ -1,41 +1,45 @@
-// Goal 目标状态类型（镜像 ava_transcript::goal 的序列化契约）。
+// Goal 目标类型（镜像 ava_harness::transcript::goal 的 v:2 线上契约）。
+// 权威 = 会话绑定 transcript 的 v:2 事件流；快照带 `revision`，每次变更 +1，
+// 命令回传 `ref`（`{id, revision}`）即 CAS 乐观并发锚点。
 
-export type GoalStatus =
-  | "active"
-  | "paused"
-  | "blocked"
-  | "budget_limited"
-  | "max_turns"
-  | "complete";
+/** 目标相位（v:2 唯一状态机；v:1 的 disarmed / max_turns 已随计账模型拆除）。 */
+export type GoalPhase = "active" | "paused" | "blocked" | "complete";
 
-export interface GoalState {
-  objective: string;
-  status: GoalStatus;
-  token_budget: number | null;
-  tokens_used: number;
-  start_time_ms: number;
-  paused_at_ms: number | null;
-  accumulated_active_ms: number;
-  blocked_attempts: number;
-  last_block_reason: string | null;
-  created_at_ms: number;
-  updated_at_ms: number;
-  turns_executed: number;
+/** 阻塞原因：`code` 机器分类（模型自报 / 轮次耗尽等），`message` 人话说明。 */
+export interface GoalBlockedReason {
+  code: string;
+  message: string;
 }
 
-export type GoalCommand = "pause" | "resume" | "complete" | "continue";
+/** 目标快照（服务端权威投影）。 */
+export interface GoalSnapshot {
+  id: string;
+  revision: number;
+  objective: string;
+  phase: GoalPhase;
+  /** 自动续跑轮次上限（round cap，非资源预算）。 */
+  max_goal_rounds: number;
+  blocked_reason?: GoalBlockedReason | null;
+}
 
-/** 自动延续轮次上限（镜像 ava_transcript::goal::MAX_GOAL_TURNS，达到转 max_turns）。 */
-export const GOAL_MAX_TURNS = 150;
+/** CAS 引用：命令/编辑/清除回传，服务端与当前目标不符即 409。 */
+export interface GoalRef {
+  id: string;
+  revision: number;
+}
 
-export const GOAL_COMMANDS: GoalCommand[] = ["pause", "resume", "complete", "continue"];
+/** 状态迁移命令（恢复统一走 `resume`：active / paused / blocked → active）。 */
+export type GoalCommand = "pause" | "resume" | "complete";
 
-/** 目标状态的中文标签（用于 UI 展示）。 */
-export const GOAL_STATUS_LABELS: Record<GoalStatus, string> = {
+/** 默认轮次上限（镜像 `MAX_GOAL_ROUNDS_DEFAULT`）。 */
+export const GOAL_MAX_ROUNDS_DEFAULT = 256;
+
+export const GOAL_COMMANDS: GoalCommand[] = ["pause", "resume", "complete"];
+
+/** 目标相位的中文标签（用于 UI 展示）。 */
+export const GOAL_PHASE_LABELS: Record<GoalPhase, string> = {
   active: "进行中",
   paused: "已暂停",
   blocked: "已阻塞",
-  budget_limited: "预算受限",
-  max_turns: "已达最大轮次",
   complete: "已完成",
 };

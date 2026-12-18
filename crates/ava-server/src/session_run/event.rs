@@ -384,13 +384,25 @@ pub enum SessionEvent {
         /// 投影消息载荷（与 reload 同源的 `item_to_message` 产物）。
         message: crate::sessions::MessageDto,
     },
-    /// 投影快照（`messages_state`，S5；WS 订阅即发）：当前会话全量消息投影，
-    /// 断线重连 / 后加入者以快照整体替换对齐 live 态（pi 快照语义）；快照与
+    /// 投影快照（`messages_state`，S5；WS 订阅即发）：会话消息投影快照，
+    /// 断线重连 / 后加入者以快照对齐 live 态（pi 快照语义）；快照与
     /// 订阅缓冲窗口的重叠由前端按 uuid 幂等合并。
+    ///
+    /// 演进 B 两形态：**全量快照**（`cursor` / `has_more` 均为 None，不序列化，
+    /// 整体替换语义——旧客户端与 Canvas 内嵌聊天兼容路径，wire 形状不变）与
+    /// **尾窗快照**（WS 升级带 `window` 查询参数时下发，只含尾部完整轮次窗口，
+    /// 对齐 dsh follow 快照，消除长会话全量投影传输）；前端凭 `cursor` 在既有
+    /// 列表中定位切窗点合并，凭 `has_more` 设置「加载更早消息」分页态。
     #[serde(rename = "messages_state")]
     MessagesState {
-        /// 当前会话全量消息投影（整体替换语义）。
+        /// 快照消息投影（全量 = 整体替换语义；尾窗 = 窗口内容，时间升序）。
         messages: Vec<crate::sessions::MessageDto>,
+        /// 尾窗游标：快照最旧消息的 transcript uuid（全量快照为 None）。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cursor: Option<String>,
+        /// 尾窗游标方向仍有更早轮次（全量快照为 None）。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        has_more: Option<bool>,
     },
     /// 投影基线（`projection_baseline`，Phase 3；WS 订阅即发）：连接建立时各
     /// 投影的整体值快照 + 水位，断线重连 / 后加入者以 baseline 整体恢复 pill /
@@ -426,7 +438,9 @@ pub enum SessionEvent {
 macro_rules! wire {
     ($variant:ident $body:tt) => { SessionEvent::$variant $body };
     (Message $payload:expr) => { SessionEvent::Message { message: $payload } };
-    (MessagesState $payload:expr) => { SessionEvent::MessagesState { messages: $payload } };
+    (MessagesState $payload:expr) => {
+        SessionEvent::MessagesState { messages: $payload, cursor: None, has_more: None }
+    };
 }
 
 #[cfg(test)]

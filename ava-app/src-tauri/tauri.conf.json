@@ -32,6 +32,24 @@
         "alwaysOnTop": true,
         "skipTaskbar": true,
         "resizable": true
+      },
+      {
+        "label": "cua-preview",
+        "title": "屏幕预览",
+        "url": "index.html?window=cua-preview",
+        "width": 320,
+        "height": 160,
+        "minWidth": 240,
+        "minHeight": 120,
+        "maxWidth": 900,
+        "maxHeight": 1400,
+        "visible": false,
+        "decorations": false,
+        "transparent": true,
+        "shadow": false,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "resizable": true
       }
     ],
     "security": {

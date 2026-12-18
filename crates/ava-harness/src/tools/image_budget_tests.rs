@@ -445,3 +445,180 @@ fn evict_noop_below_limit() {
         InputContentBlock::Image { image_url } if image_url == "data:image/png;base64,only"
     ));
 }
+
+#[test]
+fn budget_data_url_detailed_reports_projection() {
+    // ADR-016 D4：超预算缩放发生时返回原始 → 视图尺寸投影，视图尺寸与
+    // 重编码产物一致。
+    let oversized = data_url_of("image/png", &encode_test_image(2000, 1500, image::ImageFormat::Png));
+    let out = budget_data_url_detailed(&oversized).unwrap();
+    let projection = out.projection.expect("超预算图应携带投影元信息");
+    assert_eq!(projection.original, (2000, 1500));
+    assert!(projection.view.0.max(projection.view.1) <= 1568);
+    assert!(u64::from(projection.view.0) * u64::from(projection.view.1) <= MAX_IMAGE_PIXELS);
+    let (_, bytes) = parse_test_data_url(&out.url).expect("应产出 data URL");
+    let img = image::load_from_memory(&bytes).unwrap();
+    assert_eq!(
+        (img.width(), img.height()),
+        (projection.view.0, projection.view.1)
+    );
+}
+
+#[test]
+fn budget_data_url_detailed_passthrough_no_projection() {
+    let small = data_url_of("image/png", &encode_test_image(64, 32, image::ImageFormat::Png));
+    let out = budget_data_url_detailed(&small).unwrap();
+    assert_eq!(out.url, small);
+    assert_eq!(out.projection, None);
+}
+
+#[test]
+fn tool_result_scaled_image_appends_projection_note() {
+    // ADR-016 D4：工具结果图片被缩放时正文追加坐标契约说明。
+    let oversized = data_url_of("image/png", &encode_test_image(2000, 1500, image::ImageFormat::Png));
+    let tr = ToolResultContentBlock {
+        tool_use_id: "t1".into(),
+        content: "screenshot saved".into(),
+        images: vec![oversized],
+        is_error: false,
+    };
+    let out = budget_blocks(vec![InputContentBlock::ToolResult(tr)]);
+    let InputContentBlock::ToolResult(tr) = &out[0] else {
+        panic!("expected tool result block");
+    };
+    assert!(
+        tr.content.contains("image scaled to fit context"),
+        "note appended: {}",
+        tr.content
+    );
+    assert!(tr.content.contains("physical 2000x1500 px"), "note: {}", tr.content);
+    assert!(tr.content.contains("tool coordinates are physical pixels"), "note: {}", tr.content);
+    assert!(!tr.images.is_empty(), "缩放后的图片应保留");
+}
+
+#[test]
+fn tool_result_projection_note_prefers_block_original_metadata() {
+    // ADR-016 勘误：小窗截图 2x 视觉放大后源图 = 2 × 物理，注记 physical
+    // 必须取块元数据 original_*（900x700）而非源图尺寸（1800x1400）。
+    let upscaled = data_url_of("image/png", &encode_test_image(1800, 1400, image::ImageFormat::Png));
+    let tr = ToolResultContentBlock {
+        tool_use_id: "t1".into(),
+        content: r#"{"type":"image","local_path":"C:/screens/s.jpg","width":1800,"height":1400,"original_width":900,"original_height":700}"#.into(),
+        images: vec![upscaled],
+        is_error: false,
+    };
+    let out = budget_blocks(vec![InputContentBlock::ToolResult(tr)]);
+    let InputContentBlock::ToolResult(tr) = &out[0] else {
+        panic!("expected tool result block");
+    };
+    assert!(tr.content.contains("image scaled to fit context"), "note: {}", tr.content);
+    assert!(tr.content.contains("physical 900x700 px"), "note: {}", tr.content);
+    assert!(!tr.content.contains("physical 1800x1400 px"), "note: {}", tr.content);
+}
+
+#[test]
+fn tool_result_small_image_no_projection_note() {
+    let small = data_url_of("image/png", &encode_test_image(64, 32, image::ImageFormat::Png));
+    let tr = ToolResultContentBlock {
+        tool_use_id: "t1".into(),
+        content: "screenshot saved".into(),
+        images: vec![small],
+        is_error: false,
+    };
+    let out = budget_blocks(vec![InputContentBlock::ToolResult(tr)]);
+    let InputContentBlock::ToolResult(tr) = &out[0] else {
+        panic!("expected tool result block");
+    };
+    assert!(!tr.content.contains("image scaled"), "未缩放不应追加说明: {}", tr.content);
+}
+
+#[test]
+fn variant_cache_key_is_stable_per_source_bytes() {
+    let a = variant_cache_key(b"alpha");
+    let b = variant_cache_key(b"alpha");
+    let c = variant_cache_key(b"beta");
+    assert_eq!(a, b, "同源字节键稳定");
+    assert_ne!(a, c, "不同源字节键不同");
+    assert_eq!(a.len(), 64, "sha256 hex 长度");
+}
+
+#[test]
+fn variant_cache_write_read_roundtrip() {
+    // ADR-016 D3：投影缓存读写（临时目录，测毕清理）。
+    let dir = std::env::temp_dir().join(format!("ava_variant_cache_{}", std::process::id()));
+    let key = variant_cache_key(b"roundtrip-source");
+    write_variant_cache(&dir, &key, "image/jpeg", b"jpeg-bytes");
+    let hit = read_variant_cache(&dir, &key).expect("缓存应命中");
+    let (_, bytes) = parse_test_data_url(&hit).expect("命中产物应为 data URL");
+    assert_eq!(bytes, b"jpeg-bytes");
+    // PNG 媒体类型分支。
+    let key_png = variant_cache_key(b"roundtrip-png");
+    write_variant_cache(&dir, &key_png, "image/png", b"png-bytes");
+    let hit_png = read_variant_cache(&dir, &key_png).expect("PNG 缓存应命中");
+    assert!(hit_png.starts_with("data:image/png;base64,"));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn resolve_file_image_refs_reads_local_files_to_data_urls() {
+    // ADR-016 D2：引用还原——local_path 读盘转 data URL（magic bytes 嗅探 mime）。
+    let dir = std::env::temp_dir().join(format!("ava_ref_resolve_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let png_path = dir.join("shot.png");
+    let bytes = encode_test_image(32, 16, image::ImageFormat::Png);
+    std::fs::write(&png_path, &bytes).unwrap();
+    let messages = vec![InputMessage {
+        role: Role::Tool,
+        content: vec![InputContentBlock::ToolResult(ToolResultContentBlock {
+            tool_use_id: "t1".into(),
+            content: "screenshot saved".into(),
+            images: vec![
+                png_path.to_string_lossy().to_string(),
+                "https://example.com/a.png".into(),
+                "data:image/png;base64,QUJD".into(),
+            ],
+            is_error: false,
+        })],
+    }];
+
+    let out = resolve_file_image_refs(messages);
+    let InputContentBlock::ToolResult(tr) = &out[0].content[0] else {
+        panic!("expected tool result block");
+    };
+    assert_eq!(tr.images.len(), 3, "还原后数量不变");
+    let (_, decoded) = parse_test_data_url(&tr.images[0]).expect("本地引用应还原为 data URL");
+    assert_eq!(decoded, bytes);
+    assert_eq!(tr.images[1], "https://example.com/a.png", "公网 URL 原样放行");
+    assert_eq!(tr.images[2], "data:image/png;base64,QUJD", "data URL 原样放行");
+    assert_eq!(tr.content, "screenshot saved");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn resolve_file_image_refs_missing_file_degrades_with_note() {
+    let messages = vec![InputMessage {
+        role: Role::Tool,
+        content: vec![InputContentBlock::ToolResult(ToolResultContentBlock {
+            tool_use_id: "t1".into(),
+            content: "screenshot saved".into(),
+            images: vec![
+                std::env::temp_dir()
+                    .join(format!("ava_missing_{}.jpg", std::process::id()))
+                    .to_string_lossy()
+                    .to_string(),
+            ],
+            is_error: false,
+        })],
+    }];
+
+    let out = resolve_file_image_refs(messages);
+    let InputContentBlock::ToolResult(tr) = &out[0].content[0] else {
+        panic!("expected tool result block");
+    };
+    assert!(tr.images.is_empty(), "缺失文件引用应剔除");
+    assert!(
+        tr.content.contains("1 screenshot file(s) no longer readable"),
+        "占位注记: {}",
+        tr.content
+    );
+}

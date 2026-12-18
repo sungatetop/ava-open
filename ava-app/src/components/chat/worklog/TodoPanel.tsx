@@ -3,7 +3,7 @@ import { CheckCircle2, Circle, ListChecks, Loader2, ChevronRight } from "lucide-
 import type { TodoItem } from "../../../types/chat";
 import { TODO_STATUS_LABELS } from "./util";
 
-/** 可折叠 TodoWrite 清单（进度/状态展示）。
+/** 可折叠 TodoWrite 清单。
  *  默认展开任务详情，可点击摘要行收起；去卡片化——无边框底色，
  *  融入时间轴缩进，仅用颜色表达状态（不用删除线、不用卡片）。 */
 export function TodoPanel({ todos }: { todos: TodoItem[] }) {
@@ -76,7 +76,7 @@ export function TodoPanel({ todos }: { todos: TodoItem[] }) {
         )}
         <span className="h-1 w-16 shrink-0 overflow-hidden rounded-full bg-[var(--color-bg-hover)]">
           <span
-            className="block h-full rounded-full bg-[var(--color-accent)] transition-all duration-300"
+            className="block h-full rounded-full bg-[var(--color-accent)] transition-[width] duration-[var(--duration-slow)]"
             style={{ width: `${stats.percent}%` }}
           />
         </span>

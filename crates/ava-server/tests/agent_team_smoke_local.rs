@@ -19,6 +19,7 @@ use std::time::Duration;
 use ava_harness::tools::ports::{DirectoryRequester, PlanApprover, QuestionAsker};
 use ava_harness::transcript::{TranscriptBlock, TranscriptRole};
 use ava_server::acp::permissions::DenyApprover;
+use ava_server::agent_team::model::WorkdirMode;
 use ava_server::agent_team::TeamSession;
 use ava_server::{
     AgentManager, AgentTeamService, AgentTeamStore, CoordMode, MemberPhase, MemberRole,
@@ -123,6 +124,8 @@ fn make_team_opts(team_id: &str, topic: &str, max_turns: usize) -> TeamDef {
         max_turns,
         created_at: "2026-10-14".into(),
         workspace_path: None,
+        workdir_mode: WorkdirMode::TeamsSubdir,
+        owner_uid: None,
     }
 }
 
@@ -131,6 +134,7 @@ fn make_team_opts(team_id: &str, topic: &str, max_turns: usize) -> TeamDef {
 struct Fixture {
     root: PathBuf,
     ws: PathBuf,
+    partition: ava_harness::transcript::UserPartition,
     service: Arc<AgentTeamService>,
     store: AgentTeamStore,
     team: TeamDef,
@@ -151,10 +155,11 @@ fn build_fixture_team(tag: &str, topic: &str, max_turns: usize) -> Fixture {
             ava_providers::openai_compat::OpenAiConfig::new(BASE_URL, Some(API_KEY.into())),
         )),
     );
+    let partition = ava_harness::transcript::UserPartition::public(&data_dir);
     let sessions = Arc::new(ava_server::sessions::SessionService::new(
         data_dir.clone(),
         ava_server::seat::SeatSlot::new(),
-        &ava_harness::transcript::UserPartition::public(&data_dir),
+        &partition,
         ws.clone(),
         Arc::new(std::sync::Mutex::new(router)),
         vec![],
@@ -187,11 +192,9 @@ fn build_fixture_team(tag: &str, topic: &str, max_turns: usize) -> Fixture {
     )));
 
     let service = Arc::new(AgentTeamService::new(
-        data_dir.clone(),
         ws.clone(),
         Arc::new(AgentManager::new(&data_dir)),
         Arc::clone(&sessions),
-        ava_server::seat::SeatSlot::new(),
         Arc::new(TaskManager::new(&data_dir)),
     ));
     let store = AgentTeamStore::new(data_dir, ws.clone(), ws.clone());
@@ -212,6 +215,7 @@ fn build_fixture_team(tag: &str, topic: &str, max_turns: usize) -> Fixture {
     Fixture {
         root,
         ws,
+        partition,
         service,
         store,
         team,
@@ -232,11 +236,12 @@ async fn team_two_members_single_turn_single_source_of_truth() {
     let store = f.store;
     let team = f.team.clone();
     let service = Arc::clone(&f.service);
+    let partition = f.partition;
 
     // 先订阅事件流，再启动（broadcast 保证启动事件不丢）。
     let mut rx = service.subscribe_team_events(&team.team_id).await;
     service
-        .start(&ws, &team.team_id, /*only*/ None)
+        .start(&partition, &ws, &team.team_id, /*only*/ None)
         .await
         .unwrap();
 
@@ -325,7 +330,7 @@ async fn team_two_members_single_turn_single_source_of_truth() {
     assert!(finals >= 1, "至少一名成员应产出收尾文本（黑板语义）");
 
     // ---- 断言 3：回放投影与成员 transcript 一一对应 ----
-    let dtos = service.messages(&ws, &team.team_id).unwrap();
+    let dtos = service.messages(&partition, &ws, &team.team_id).unwrap();
     let assistants: Vec<_> = dtos.iter().filter(|m| m.role == "assistant").collect();
     assert_eq!(
         assistants.len(),
@@ -365,12 +370,13 @@ async fn team_user_message_is_member_ized() {
     let store = f.store;
     let team = f.team.clone();
     let service = Arc::clone(&f.service);
+    let partition = f.partition;
 
     let mut rx = service.subscribe_team_events(&team.team_id).await;
 
     // ---- 停止态发送：落流 + 广播 + 自动启动 ----
     service
-        .send_intervention(&ws, &team.team_id, "请优先给出成本最低的改进点")
+        .send_intervention(&partition, &ws, &team.team_id, "请优先给出成本最低的改进点")
         .await
         .unwrap();
 
@@ -435,7 +441,7 @@ async fn team_user_message_is_member_ized() {
     );
 
     // ---- 断言 2：回放投影为用户角色消息 ----
-    let dtos = service.messages(&ws, &team.team_id).unwrap();
+    let dtos = service.messages(&partition, &ws, &team.team_id).unwrap();
     let user_msgs: Vec<_> = dtos
         .iter()
         .filter(|m| m.role == "user" && m.content == "请优先给出成本最低的改进点")
@@ -462,9 +468,9 @@ async fn team_concurrent_start_yields_single_drive() {
     // 先订阅事件流，再并发启动（broadcast 保证事件不丢）。
     let mut rx = f.service.subscribe_team_events(&team_id).await;
     let (r1, r2, r3) = tokio::join!(
-        f.service.start(&ws, &team_id, /*only*/ None),
-        f.service.start(&ws, &team_id, /*only*/ None),
-        f.service.start(&ws, &team_id, /*only*/ None),
+        f.service.start(&f.partition, &ws, &team_id, /*only*/ None),
+        f.service.start(&f.partition, &ws, &team_id, /*only*/ None),
+        f.service.start(&f.partition, &ws, &team_id, /*only*/ None),
     );
     r1.unwrap();
     r2.unwrap();
@@ -534,10 +540,11 @@ async fn team_present_deliverables_flow() {
     let store = f.store;
     let team = f.team.clone();
     let service = Arc::clone(&f.service);
+    let partition = f.partition;
 
     let mut rx = service.subscribe_team_events(&team.team_id).await;
     service
-        .start(&ws, &team.team_id, /*only*/ None)
+        .start(&partition, &ws, &team.team_id, /*only*/ None)
         .await
         .unwrap();
 
@@ -605,7 +612,7 @@ async fn team_present_deliverables_flow() {
     }
 
     // ---- 断言 3：回放投影含交付宣告 notice（消息流） ----
-    let dtos = service.messages(&ws, &team.team_id).unwrap();
+    let dtos = service.messages(&partition, &ws, &team.team_id).unwrap();
     assert!(
         dtos.iter().any(|m| {
             m.role == "notice"

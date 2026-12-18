@@ -20,6 +20,7 @@ fn full_input() -> RunInput {
         reasoning_effort: Some(ReasoningEffort::High),
         agent_prompt: Some("agent".into()),
         source: RunSource::Meta,
+        goal_round: None,
         temperature: Some(0.7),
         max_output_tokens: Some(4096),
         tool_allowlist: Some(vec!["Read".into()]),

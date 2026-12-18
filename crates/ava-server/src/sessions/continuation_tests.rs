@@ -1,274 +1,278 @@
-#![allow(deprecated)]
 //! `continuation` 模块单元测试（经 `#[path]` 挂载为兄弟测试模块）。
 //!
-//! 覆盖 H4 拆分后的双通道判定：wrapup（预算收尾，同 turn 注入不唤醒）、
-//! follow-up（active 续跑引导）、resume 收拢判定与 run 启动 active 快照。
+//! 覆盖 idle 拉起判定（[`GoalPullDecision`] 守卫链：开关 / 中断让行 / 错误
+//! 熔断 / 无 goal / 非 active / 轮次耗尽 / 预留）与 run 输入构造、提示词、
+//! 错误状态集。轮次由带 `TranscriptSource::Goal` 的 user 消息派生（落盘即
+//! 准入），人类轮次天然不计数。
 
-use super::{resume_continuation_prompt, GoalFollowUp};
-use crate::session_run::{SessionEvent, SessionEventEmitter};
-use ava_harness::transcript::goal::{GoalState, GoalStatus, GoalStore};
+use super::{goal_error_turn, goal_round_prompt, goal_round_run_input, GoalFollowUp, GoalPullDecision};
+use ava_harness::transcript::goal_service::{self, GoalCommandOutcome};
+use crate::session_run::{RunSource, SessionEvent, SessionEventEmitter};
+use ava_harness::transcript::goal::{GoalBlockCode, GoalPhase, GoalStore};
+use ava_harness::transcript::{
+    TranscriptBlock, TranscriptItem, TranscriptMessage, TranscriptRole, TranscriptSource,
+    UserPartition,
+};
 use serial_test::serial;
-use std::path::Path;
 use std::sync::Arc;
 
 fn noop_emitter() -> SessionEventEmitter {
     Arc::new(|_: &SessionEvent| {})
 }
 
+/// 会话绑定临时 store（transcript 随 goal.json 同目录隔离）。
 fn temp_store(tag: &str) -> (std::path::PathBuf, GoalStore) {
-    let dir = std::env::temp_dir().join(format!("ava_cont_{}_{}", tag, std::process::id()));
-    let _ = std::fs::create_dir_all(&dir);
-    let store = GoalStore::new(&dir, Path::new("/tmp/cont-ws"), None);
-    (dir, store)
-}
-
-fn budget_limited_store(tag: &str) -> (std::path::PathBuf, GoalStore) {
-    let (dir, store) = temp_store(tag);
-    store.save(&GoalState::new("g".into(), Some(100))).unwrap();
-    let mut goal = store.load().unwrap();
-    assert!(goal.add_tokens(100));
-    store.save(&goal).unwrap();
-    assert_eq!(store.load().unwrap().status, GoalStatus::BudgetLimited);
-    (dir, store)
-}
-
-#[test]
-#[serial]
-fn poll_wrapup_injects_budget_limit_once() {
-    let (dir, store) = budget_limited_store("wrap_once");
-    let follow_up = GoalFollowUp::new(store, noop_emitter(), true);
-    // 首次收口：注入收尾引导（meta 消息）。
-    let batch = follow_up.poll_wrapup();
-    assert_eq!(batch.len(), 1);
-    let text = match &batch[0] {
-        ava_harness::message::AgentMessage::User(u) => u
-            .content
-            .iter()
-            .filter_map(|b| match b {
-                ava_providers::InputContentBlock::Text { text } => Some(text.as_str()),
-                _ => None,
-            })
-            .collect::<Vec<_>>()
-            .join(""),
-        _ => panic!("expected user meta message"),
-    };
-    assert!(text.contains("budget_limit"));
-    // once 置位：再收口返回空（同 turn 散场，不重复注入）。
-    assert!(follow_up.poll_wrapup().is_empty());
+    let dir = std::env::temp_dir().join(format!("ava_cont2_{}_{}", tag, std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::create_dir_all(&dir);
+    let store = GoalStore::new_in(&UserPartition::public(&dir), &dir, Some("s-cont"));
+    (dir, store)
 }
 
-#[test]
-#[serial]
-fn poll_wrapup_skips_on_error_or_interrupted_status() {
-    for status in ["model_error", "interrupted", "max_turns_exceeded"] {
-        let (dir, store) = budget_limited_store("wrap_guard");
-        let follow_up = GoalFollowUp::new(store, noop_emitter(), true);
-        follow_up.observe_turn_status(status);
-        assert!(follow_up.poll_wrapup().is_empty(), "{status} 回合不应收尾");
-        let _ = std::fs::remove_dir_all(&dir);
+/// 落一条带 goal 来源的 user 轮次行（模拟续跑主输入落盘 → fold 派生 +1）。
+fn append_goal_round_line(store: &GoalStore, goal_id: &str, round: u32) {
+    let path = store
+        .transcript_path()
+        .expect("session-bound store has transcript path")
+        .to_path_buf();
+    let _ = std::fs::create_dir_all(path.parent().expect("parent dir"));
+    let item = TranscriptItem {
+        item_type: "user".into(),
+        uuid: Some(ava_harness::transcript::next_uuid()),
+        parent_uuid: None,
+        message: Some(TranscriptMessage {
+            role: TranscriptRole::User,
+            content: vec![TranscriptBlock::Text {
+                text: "continue".into(),
+            }],
+            source: Some(TranscriptSource::Goal {
+                goal_id: goal_id.to_string(),
+                round,
+            }),
+        }),
+        result: None,
+        subtype: None,
+        is_meta: None,
+        session_id: None,
+        agent_name: None,
+        context_usage: None,
+        error: None,
+        ts_ms: None,
+    };
+    use std::io::Write;
+    let mut file = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)
+        .unwrap();
+    writeln!(file, "{}", serde_json::to_string(&item).unwrap()).unwrap();
+}
+
+/// seed 一个 active goal 并返回快照。
+fn seed_goal(store: &GoalStore, objective: &str, max_goal_rounds: u32) -> ava_harness::transcript::goal::GoalSnapshot {
+    match goal_service::create_goal(store, objective, max_goal_rounds, None) {
+        Ok(GoalCommandOutcome::Updated(goal)) => goal,
+        other => panic!("seed_goal failed: {other:?}"),
+    }
+}
+
+/// 断言决策为 Yield。
+fn assert_yield(decision: &GoalPullDecision) {
+    assert!(matches!(decision, GoalPullDecision::Yield), "expect Yield, got {decision:?}");
+}
+
+/// 断言决策为 Continue 并解构（goal_id, round, prompt）。
+fn assert_continue(decision: &GoalPullDecision) -> (String, u32, String) {
+    match decision {
+        GoalPullDecision::Continue {
+            goal_id,
+            round,
+            prompt,
+        } => (goal_id.clone(), *round, prompt.clone()),
+        other => panic!("expect Continue, got {other:?}"),
     }
 }
 
 #[test]
 #[serial]
-fn poll_no_longer_injects_budget_wrapup() {
-    // 拆分后 follow-up 只负责 active 续跑：BudgetLimited 走 active 守卫返回空
-    // （收尾改经 wrapup 通道，不再经 follow-up 开新轮）。
-    let (dir, store) = budget_limited_store("poll_budget");
+fn decide_pull_yields_when_disabled() {
+    let (dir, store) = temp_store("disabled");
+    seed_goal(&store, "立项", 4);
+    let follow_up = GoalFollowUp::new(store.clone(), noop_emitter(), false);
+    // 开关关闭（T7b）：有 active goal 也不拉起、不迁移。
+    assert_yield(&follow_up.decide_pull(None));
+    let goal = goal_service::goal_view(&store).unwrap().unwrap();
+    assert_eq!(goal.phase, GoalPhase::Active);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+#[serial]
+fn decide_pull_yields_without_goal() {
+    let (dir, store) = temp_store("no_goal");
     let follow_up = GoalFollowUp::new(store, noop_emitter(), true);
-    assert!(follow_up.poll().is_empty());
+    assert_yield(&follow_up.decide_pull(None));
     let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
 #[serial]
-fn is_active_reflects_goal_status() {
-    let (dir, store) = temp_store("active");
+fn decide_pull_yields_when_interrupted() {
+    // 用户中断让行（keepInbox 语义）：不自动续跑、也不迁移状态。
+    let (dir, store) = temp_store("interrupted");
+    seed_goal(&store, "立项", 4);
     let follow_up = GoalFollowUp::new(store.clone(), noop_emitter(), true);
-    // 无 goal：不判定 active。
-    assert!(!follow_up.is_active());
-    store.save(&GoalState::new("g".into(), None)).unwrap();
-    assert!(follow_up.is_active());
-    let mut goal = store.load().unwrap();
-    goal.pause();
-    store.save(&goal).unwrap();
-    assert!(!follow_up.is_active());
+    assert_yield(&follow_up.decide_pull(Some("interrupted")));
+    let goal = goal_service::goal_view(&store).unwrap().unwrap();
+    assert_eq!(goal.phase, GoalPhase::Active);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
 #[serial]
-fn resume_continuation_prompt_guard_chain() {
-    // 无 goal → 不续跑。
-    let (dir, store) = temp_store("resume_none");
-    assert!(resume_continuation_prompt(&store, true).is_none());
-    let _ = std::fs::remove_dir_all(&dir);
-
-    // 非 active（completed）→ 不续跑。
-    let (dir, store) = temp_store("resume_done");
-    let mut goal = GoalState::new("g".into(), None);
-    goal.complete();
-    store.save(&goal).unwrap();
-    assert!(resume_continuation_prompt(&store, true).is_none());
-    let _ = std::fs::remove_dir_all(&dir);
-
-    // active → prompt（轮次累积由 TurnStats 投影在 run 收尾同步，此处只读）。
-    let (dir, store) = temp_store("resume_active");
-    store.save(&GoalState::new("g".into(), None)).unwrap();
-    let prompt = resume_continuation_prompt(&store, true);
-    assert!(prompt.is_some());
-    assert_eq!(store.load().unwrap().turns_executed, 0, "resume 判定不计数");
-    let _ = std::fs::remove_dir_all(&dir);
-
-    // 达轮次上限 → 迁移 MaxTurns，不续跑。
-    let (dir, store) = temp_store("resume_cap");
-    let mut goal = GoalState::new("g".into(), None);
-    goal.turns_executed = ava_harness::transcript::goal::MAX_GOAL_TURNS;
-    store.save(&goal).unwrap();
-    assert!(resume_continuation_prompt(&store, true).is_none());
-    assert_eq!(store.load().unwrap().status, GoalStatus::MaxTurns);
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
-#[serial]
-fn disarmed_goal_blocks_continuation_and_accounting() {
-    // 会话恢复 disarmed（阶段 D）：守卫链全口径按非 Active 跳过——续跑判定
-    // 不注入、token 计账不累加，根除无人值守空烧。
-    let (dir, store) = temp_store("disarmed");
-    let mut goal = GoalState::new("g".into(), None);
-    goal.increment_turns();
-    assert!(goal.disarm());
-    store.save(&goal).unwrap();
-    assert_eq!(store.load().unwrap().status, GoalStatus::Disarmed);
-
-    assert!(resume_continuation_prompt(&store, true).is_none());
-    assert_eq!(store.load().unwrap().turns_executed, 1, "不注入不计数");
-
-    // disarmed：资源累积（TurnStats 投影差值入口）按非 Active 跳过。
+fn decide_pull_blocks_on_turn_error_once() {
+    // 错误回合熔断：首次命中即持久迁移 Blocked(code=turn-error)；此后再次
+    // 错误（phase 已 Blocked）为 no-op，revision 不变（幂等）。
+    let (dir, store) = temp_store("turn_error");
+    seed_goal(&store, "立项", 4);
     let follow_up = GoalFollowUp::new(store.clone(), noop_emitter(), true);
-    follow_up.observe_turn_stats(2, 520);
-    assert_eq!(store.load().unwrap().tokens_used, 0, "disarmed 不计账");
-    assert_eq!(store.load().unwrap().turns_executed, 1, "disarmed 不计数");
-    assert_eq!(store.load().unwrap().status, GoalStatus::Disarmed);
-
-    // is_active（run 启动快照）同口径跳过。
-    assert!(!follow_up.is_active());
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
-#[serial]
-fn disarmed_goal_rearms_via_continue_suspended() {
-    // 用户显式 continue：Disarmed → Active（re-arm）→ 守卫链恢复续跑与计账。
-    let (dir, store) = temp_store("rearm");
-    let mut goal = GoalState::new("g".into(), None);
-    goal.increment_turns();
-    goal.disarm();
-    store.save(&goal).unwrap();
-    assert!(resume_continuation_prompt(&store, true).is_none());
-
-    // /goal continue → re-arm（事件流落 Active 迁移）。
-    let mut reloaded = store.load().unwrap();
-    assert!(reloaded.continue_suspended());
-    store.save(&reloaded).unwrap();
-    assert_eq!(store.load().unwrap().status, GoalStatus::Active);
-    assert!(resume_continuation_prompt(&store, true).is_some());
-    // re-arm 后恢复计账（TurnStats 投影差值入口）。
-    let follow_up = GoalFollowUp::new(store.clone(), noop_emitter(), true);
-    follow_up.observe_turn_stats(1, 10);
-    let goal = store.load().unwrap();
-    assert_eq!(goal.tokens_used, 10, "re-arm 后恢复计账");
-    assert_eq!(goal.turns_executed, 1);
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
-#[serial]
-fn disabled_continuation_leaves_active_goal_to_letters_and_heartbeat() {
-    // T7b：butler 常驻会话关闭自动续跑——goal Active 也不注入、不计数、不迁移。
-    let (dir, store) = temp_store("t7b_poll");
-    store.save(&GoalState::new("立项".into(), None)).unwrap();
-    let disabled = GoalFollowUp::new(store.clone(), noop_emitter(), false);
-    // 即便回合成功结束，也不开新轮。
-    disabled.observe_turn_status("success");
-    assert!(disabled.poll().is_empty(), "关闭续跑后 poll 必须返回空");
-    let goal = store.load().unwrap();
-    assert_eq!(goal.status, GoalStatus::Active, "不得迁移状态");
-    assert_eq!(goal.turns_executed, 0, "不得计数");
-
-    // 开关作用域是会话装配而非 goal：同一 store 打开开关即恢复注入语义
-    // （轮次累积由 TurnStats 投影在 run 收尾同步，poll 不再计数）。
-    let enabled = GoalFollowUp::new(store.clone(), noop_emitter(), true);
-    enabled.observe_turn_status("success");
-    assert_eq!(enabled.poll().len(), 1);
+    assert_yield(&follow_up.decide_pull(Some("model_error")));
+    let blocked = goal_service::goal_view(&store).unwrap().unwrap();
+    assert_eq!(blocked.phase, GoalPhase::Blocked);
     assert_eq!(
-        store.load().unwrap().turns_executed,
-        0,
-        "poll 不计数（累积走投影同步）"
+        blocked.blocked_reason.as_ref().map(|b| b.code.as_str()),
+        Some(GoalBlockCode::turn_error().as_str())
     );
-
-    // resume 空闲拉起入口同口径：关闭时不续跑（轮次由投影同步，与此开关无关）。
-    assert!(resume_continuation_prompt(&store, false).is_none());
-    assert_eq!(store.load().unwrap().turns_executed, 0);
+    assert_eq!(
+        blocked.blocked_reason.as_ref().map(|b| b.message.as_str()),
+        Some("turn_error: model_error")
+    );
+    // 幂等：第二次错误不重复迁移。
+    assert_yield(&follow_up.decide_pull(Some("max_turns_exceeded")));
+    let again = goal_service::goal_view(&store).unwrap().unwrap();
+    assert_eq!(again.revision, blocked.revision);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
 #[serial]
-fn observe_turn_stats_accumulates_and_migrates_budget() {
-    // active goal：轮次逐个计数、token 累加；越限迁移 BudgetLimited。
-    let (dir, store) = temp_store("ots_accum");
-    store.save(&GoalState::new("g".into(), Some(200))).unwrap();
-    let follow_up = GoalFollowUp::new(store.clone(), noop_emitter(), true);
-    follow_up.observe_turn_stats(2, 150);
-    let goal = store.load().unwrap();
-    assert_eq!(goal.turns_executed, 2);
-    assert_eq!(goal.tokens_used, 150);
-    assert_eq!(goal.status, GoalStatus::Active);
-    // 第二次差值：继续累加；token 越限迁移 budget_limited。
-    follow_up.observe_turn_stats(1, 100);
-    let goal = store.load().unwrap();
-    assert_eq!(goal.turns_executed, 3);
-    assert_eq!(goal.tokens_used, 250);
-    assert_eq!(goal.status, GoalStatus::BudgetLimited);
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
-#[serial]
-fn observe_turn_stats_zero_delta_skips_state_change() {
-    // 零差值（run 无 result item / 投影未变）不产生状态变更。
-    let (dir, store) = temp_store("ots_zero");
-    store.save(&GoalState::new("g".into(), None)).unwrap();
-    let follow_up = GoalFollowUp::new(store.clone(), noop_emitter(), true);
-    follow_up.observe_turn_stats(0, 0);
-    let goal = store.load().unwrap();
-    assert_eq!(goal.turns_executed, 0);
-    assert_eq!(goal.tokens_used, 0);
-    assert_eq!(goal.status, GoalStatus::Active);
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
-#[serial]
-fn session_bound_goal_rebuilds_from_event_stream_without_goal_json() {
-    // 验收（投影契约 Phase 2）：会话绑定 goal 的累积量活在 goal_change 事件流
-    // （goal.json 仅 seed 源，不再写入）——无 goal.json 时新 store 实例（模拟
-    // 重启）经 transcript 重放重建轮次与 token。
-    let dir = std::env::temp_dir().join(format!("ava_cont_rebuild_{}", std::process::id()));
-    let _ = std::fs::create_dir_all(&dir);
-    let store = GoalStore::new(&dir, &dir, Some("s-rebuild"));
-    store.save(&GoalState::new("重建".into(), None)).unwrap();
+fn decide_pull_yields_when_not_active() {
+    // 非 active（Paused / Blocked / Complete）一律让行。
+    let (dir, store) = temp_store("paused");
+    seed_goal(&store, "立项", 4);
+    goal_service::pause_goal(&store, None).unwrap();
     let follow_up = GoalFollowUp::new(store, noop_emitter(), true);
-    follow_up.observe_turn_stats(3, 450);
-    // 新实例重放事件流（流非空直接投影，不走 goal.json seed）。
-    let reloaded = GoalStore::new(&dir, &dir, Some("s-rebuild"))
-        .load()
-        .unwrap();
-    assert_eq!(reloaded.turns_executed, 3);
-    assert_eq!(reloaded.tokens_used, 450);
-    assert_eq!(reloaded.status, GoalStatus::Active);
+    assert_yield(&follow_up.decide_pull(None));
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+#[serial]
+fn decide_pull_reserves_next_round() {
+    // 正常拉起：Continue{round: 1}（rounds 由 goal source 消息派生，人类
+    // 轮次不计数——即便 transcript 已有人类消息也保持 0 + 预留 1）。
+    let (dir, store) = temp_store("reserve");
+    let goal = seed_goal(&store, "推进重构", 4);
+    let follow_up = GoalFollowUp::new(store.clone(), noop_emitter(), true);
+    let (goal_id, round, prompt) = assert_continue(&follow_up.decide_pull(None));
+    assert_eq!(goal_id, goal.id.as_str());
+    assert_eq!(round, 1, "首轮预留 = rounds_started(0) + 1");
+    assert!(prompt.contains("<goal_round>"), "续跑提示为 <goal_round> 块");
+    // 预留不落盘：goal 保持 Active、rounds 仍 0（run 开跑落盘才准入）。
+    let snapshot = goal_service::goal_view(&store).unwrap().unwrap();
+    assert_eq!(snapshot.phase, GoalPhase::Active);
+    assert_eq!(store.fold().unwrap().rounds_started(), 0);
+    // run 输入构造：RunSource::Goal + goal_round 随行 + 主输入即提示词。
+    let decision = follow_up.decide_pull(None);
+    let input = goal_round_run_input(&decision).expect("Continue → RunInput");
+    assert!(matches!(input.source, RunSource::Goal));
+    let gr = input.goal_round.expect("goal_round attached");
+    assert_eq!(gr.goal_id, goal.id.as_str());
+    assert_eq!(gr.round, 1);
+    assert!(matches!(
+        input.content.first(),
+        Some(ava_providers::InputContentBlock::Text { .. })
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+#[serial]
+fn decide_pull_blocks_at_round_cap() {
+    // 轮次耗尽：rounds >= max → 持久 block(round-limit)；此后判定（已
+    // Blocked）继续让行，不重复迁移。
+    let (dir, store) = temp_store("cap");
+    let goal = seed_goal(&store, "立项", 2);
+    append_goal_round_line(&store, goal.id.as_str(), 1);
+    append_goal_round_line(&store, goal.id.as_str(), 2);
+    let follow_up = GoalFollowUp::new(store.clone(), noop_emitter(), true);
+    assert_yield(&follow_up.decide_pull(None));
+    let blocked = goal_service::goal_view(&store).unwrap().unwrap();
+    assert_eq!(blocked.phase, GoalPhase::Blocked);
+    assert_eq!(
+        blocked.blocked_reason.as_ref().map(|b| b.code.as_str()),
+        Some(GoalBlockCode::round_limit().as_str())
+    );
+    assert_eq!(store.fold().unwrap().rounds_started(), 2, "轮次派生不跳号");
+    // 已 Blocked 后继续让行。
+    assert_yield(&follow_up.decide_pull(None));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+#[serial]
+fn decide_pull_after_run_reads_sink_status() {
+    // decide_pull_after_run 读 sink 写入的本 run 终态：success → 拉起；
+    // 错误 → 熔断让行；run 起始 reset 后不残留。
+    let (dir, store) = temp_store("after_run");
+    seed_goal(&store, "立项", 4);
+    let follow_up = GoalFollowUp::new(store.clone(), noop_emitter(), true);
+    follow_up.observe_turn_status("success");
+    assert_continue(&follow_up.decide_pull_after_run());
+    follow_up.observe_turn_status("model_error");
+    assert_yield(&follow_up.decide_pull_after_run());
+    let blocked = goal_service::goal_view(&store).unwrap().unwrap();
+    assert_eq!(blocked.phase, GoalPhase::Blocked);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+#[serial]
+fn reset_turn_status_clears_last_run_status() {
+    // 上一 run 的 interrupted 不得跨 run 残留：run 起始重置后恢复拉起
+    // （否则用户中断过一次，后续新建目标永不续跑）。
+    let (dir, store) = temp_store("reset");
+    seed_goal(&store, "立项", 4);
+    let follow_up = GoalFollowUp::new(store, noop_emitter(), true);
+    follow_up.observe_turn_status("interrupted");
+    assert_yield(&follow_up.decide_pull_after_run());
+    follow_up.reset_turn_status();
+    assert_continue(&follow_up.decide_pull_after_run());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+#[serial]
+fn goal_round_prompt_carries_audit_sections() {
+    let prompt = goal_round_prompt("推进重构", 3, 8);
+    assert!(prompt.contains("<goal_round>"));
+    assert!(prompt.contains("Objective: \"推进重构\""), "目标以 JSON 字面量引用");
+    assert!(prompt.contains("Round: 3/8"));
+    assert!(prompt.contains("Completion Audit"));
+    assert!(prompt.contains("Blocked Audit"));
+    assert!(prompt.contains("UpdateGoal(complete)"));
+}
+
+#[test]
+fn goal_error_turn_status_set() {
+    // 错误集命中；success / interrupted（用户中断单独让行）/ 未知状态不命中。
+    assert!(goal_error_turn("model_error"));
+    assert!(goal_error_turn("prompt_too_long"));
+    assert!(goal_error_turn("reactive_compact_failed"));
+    assert!(goal_error_turn("hook_blocked"));
+    assert!(goal_error_turn("max_turns_exceeded"));
+    assert!(goal_error_turn("budget_exceeded"));
+    assert!(!goal_error_turn("success"));
+    assert!(!goal_error_turn("interrupted"));
+    assert!(!goal_error_turn("stopped"));
 }

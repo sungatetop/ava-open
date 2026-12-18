@@ -741,8 +741,11 @@ pub fn spawn_task_execution(
         .await;
         let result = match resolved {
             Ok(id) => {
-                match tokio::time::timeout(TASK_RUN_TIMEOUT, sessions.run_and_wait(&id, prompt))
-                    .await
+                match tokio::time::timeout(
+                    TASK_RUN_TIMEOUT,
+                    sessions.run_and_wait(&partition, &id, prompt),
+                )
+                .await
                 {
                     Ok(result) => result,
                     Err(_) => Err(format!(

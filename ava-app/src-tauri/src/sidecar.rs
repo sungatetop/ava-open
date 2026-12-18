@@ -94,7 +94,7 @@ impl Sidecar {
         let mut cmd = Command::new(&binary);
         // Windows：release 态 ava-app 是 GUI 子系统（无控制台），若不加 CREATE_NO_WINDOW，
         // 控制台子进程（ava-server.exe）会申请新控制台并在 conhost 握手阶段死锁
-        // （单线程 / 0 CPU / 日志 0 字节，永不进入 main）。
+        // // （单线程 / 0 CPU / 日志 0 字节，永不进入 main）。
         #[cfg(windows)]
         cmd.creation_flags(CREATE_NO_WINDOW);
         cmd.env("AVA_SERVER_HOST", "127.0.0.1");

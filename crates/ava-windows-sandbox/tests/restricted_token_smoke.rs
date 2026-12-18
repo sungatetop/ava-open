@@ -21,7 +21,7 @@ fn make_restricted_token() -> anyhow::Result<HANDLE> {
         .iter()
         .map(|s| ava_windows_sandbox::token::CapabilitySid::from_string(s))
         .collect::<Result<Vec<_>, _>>()?;
-    let cap_ptrs: Vec<*mut c_void> = caps.iter().map(|c| c.as_ptr()).collect();
+    let cap_ptrs: Vec<*mut c_void> = caps.iter().map(ava_windows_sandbox::token::CapabilitySid::as_ptr).collect();
     unsafe { ava_windows_sandbox::token::create_readonly_token_with_caps_from(base, &cap_ptrs) }
 }
 
@@ -69,7 +69,7 @@ fn spawn_tests_enabled() -> bool {
 /// 用受限 token 拉起 `cmd /c <script>`，返回 (stdout, exit_code)。
 fn run_restricted(script: &str, cwd: &Path) -> anyhow::Result<(String, u32)> {
     let token = make_restricted_token()?;
-    let cmdline = format!("cmd.exe /c {}", script);
+    let cmdline = format!("cmd.exe /c {script}");
     let proc = unsafe {
         ava_windows_sandbox::process::spawn_sandboxed_process(token, &cmdline, cwd, None)
     }?;

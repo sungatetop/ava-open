@@ -137,7 +137,7 @@ export function CreativeProgressCard({ message }: CreativeProgressCardProps) {
       <div className="space-y-1.5">
         <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--color-bg-hover)] shadow-inner">
           <div
-            className="h-full w-[60%] rounded-full bg-[var(--color-accent)] transition-all duration-300 ease-out"
+            className="h-full w-[60%] rounded-full bg-[var(--color-accent)] transition-[width] duration-[var(--duration-slow)] ease-out"
           />
         </div>
         <p className="text-[length:var(--wl-meta-size)] italic text-[var(--color-text-tertiary)]">

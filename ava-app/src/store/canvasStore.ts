@@ -34,6 +34,10 @@ interface CanvasState extends CanvasSlice {
   scope: string;
   /** 各作用域状态快照：切换作用域时整份换入换出，保证视图间彻底隔离 */
   scopes: Record<string, CanvasSlice>;
+  /** 工作区文件树展开信号：文件产出型轮次完成后自增，CanvasView 收到即展开文件树（C-2）。 */
+  treeRevealSeq: number;
+  /** 展开画布并请求展开工作区文件树；保留当前前台标签，不抢占用户正在看的产物（C-2）。 */
+  revealWorkspaceFiles: () => void;
   setScope: (scope: string) => void;
   toggleCanvas: () => void;
   setIsOpen: (isOpen: boolean) => void;
@@ -60,6 +64,17 @@ export const useCanvasStore = create<CanvasState>((set) => ({
   activeArtifact: null,
   scope: CANVAS_SCOPE_CHAT,
   scopes: {},
+  treeRevealSeq: 0,
+
+  revealWorkspaceFiles: () =>
+    set((state) => ({
+      ...withSlice(state, {
+        isOpen: true,
+        artifacts: state.artifacts,
+        activeArtifactId: state.activeArtifactId,
+      }),
+      treeRevealSeq: state.treeRevealSeq + 1,
+    })),
 
   setScope: (scope) =>
     set((state) => {

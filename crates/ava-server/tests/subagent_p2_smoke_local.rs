@@ -165,6 +165,7 @@ async fn team_tools_mounted_when_enabled() {
         scope: ava_server::assembly::AssemblyScope::Session,
         todo_store_path: None,
         todo_event_sink: None,
+        turn_probe: None,
         active_tools: None,
         allowed_tools: None,
         excluded_tools: std::collections::HashSet::new(),

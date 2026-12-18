@@ -228,7 +228,19 @@ impl ResidentInbox {
 
 impl Inbox for ResidentInbox {
     fn claim(&self) -> BoxFuture<'_, Vec<AgentMessage>> {
-        Box::pin(async { self.resident.inbox.take_steering() })
+        Box::pin(async {
+            let entries = self.resident.inbox.take_steering_entries();
+            // 人类插话 = 人类直接主导（方案 §4.4 turn 级更新点）：本 turn 内出现
+            // 用户 steering 后，后续 step 的 goal 工具权限按 DirectHuman 判定；
+            // 通知类（meta）条目不改变来源，保持 fail-closed。
+            if entries.iter().any(|entry| !entry.message.meta) {
+                self.handle.turn_source.store(
+                    super::TurnSource::DirectHuman as u8,
+                    std::sync::atomic::Ordering::Relaxed,
+                );
+            }
+            entries.into_iter().map(entry_to_agent_message).collect()
+        })
     }
 
     fn claim_next_turn(&self) -> BoxFuture<'_, Vec<AgentMessage>> {
@@ -236,6 +248,17 @@ impl Inbox for ResidentInbox {
             let Some(entry) = self.resident.inbox.pop_follow_up_entry() else {
                 return Vec::new();
             };
+            // turn 边界来源刷新：用户输入拉起的 turn = DirectHuman；仅 meta
+            // 注入（通知 / 系统 follow-up）= NonHuman（无人类在场，goal 工具的
+            // create / edit / pause / resume 不可用）。
+            let source = if entry.message.meta {
+                super::TurnSource::NonHuman
+            } else {
+                super::TurnSource::DirectHuman
+            };
+            self.handle
+                .turn_source
+                .store(source as u8, std::sync::atomic::Ordering::Relaxed);
             // 空闲边界曾把 busy 降级为 `ResidentIdle`（`on_run_boundary` 钩子）：
             // 内核唤醒续轮即恢复「回合进行中」，权威运行态重新可见。
             if let Some(host) = self.resident.host.upgrade() {

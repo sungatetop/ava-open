@@ -19,8 +19,8 @@ pub use core_tools::{core_tool_names, is_core_tool};
 pub use image_budget::{
     budget_blocks, budget_blocks_async, budget_data_url_checked, budget_media_urls_async,
     budget_messages, budget_messages_async, enforce_request_body_budget, evict_old_images,
-    strip_all_media, IMAGE_TOKEN_ESTIMATE, MAX_CONTEXT_IMAGES, MAX_FILE_BYTES, MAX_IMAGE_BYTES,
-    MAX_IMAGE_PIXELS, MAX_REQUEST_BODY_BYTES,
+    resolve_file_image_refs, resolve_file_image_refs_async, strip_all_media, IMAGE_TOKEN_ESTIMATE,
+    MAX_CONTEXT_IMAGES, MAX_FILE_BYTES, MAX_IMAGE_BYTES, MAX_IMAGE_PIXELS, MAX_REQUEST_BODY_BYTES,
 };
 pub use permission::{ApprovalOutcome, Approver, Decision, PermissionEngine, PermissionRequest};
 pub use ports::{

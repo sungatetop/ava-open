@@ -28,6 +28,7 @@ fn notice_item(subtype: &str, text: &str) -> TranscriptItem {
             content: vec![TranscriptBlock::Text {
                 text: text.to_string(),
             }],
+            source: None,
         }),
         result: None,
         subtype: Some(subtype.to_string()),

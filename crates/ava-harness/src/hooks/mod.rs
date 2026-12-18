@@ -41,7 +41,10 @@ pub type ConvertToLlm = Arc<dyn Fn(&[AgentMessage]) -> Vec<InputMessage> + Send 
 /// 基础 `convert_to_llm`（三宿主统一口径）：`User`/`Assistant`/`ToolResult`
 /// 透传，`Custom` 过滤（审批/压缩事件改经事件通道后，再按需扩展转换规则）。
 /// ToolResult 的 Image 块压平进 `ToolResultContentBlock.images`（OpenAI 线协议
-/// tool 结果无图片位）。[`LoopHooks::default`] 默认使用它，一般无需自定义。
+/// tool 结果无图片位）；图片块顶层直出约定的文本 JSON（媒体块）在此压平——
+/// 媒体载荷（内联 base64 / `local_path` 引用）抽进 images，正文替换为元数据
+/// 摘要（ADR-016 D2：base64 不进消息流）。[`LoopHooks::default`] 默认使用它，
+/// 一般无需自定义。
 pub fn default_convert_to_llm() -> ConvertToLlm {
     Arc::new(|messages: &[AgentMessage]| {
         messages
@@ -85,7 +88,10 @@ pub fn default_convert_to_llm() -> ConvertToLlm {
                                 if !text.is_empty() {
                                     text.push('\n');
                                 }
-                                text.push_str(piece);
+                                match flatten_media_json(piece, &mut images) {
+                                    Some(compact) => text.push_str(&compact),
+                                    None => text.push_str(piece),
+                                }
                             }
                             ContentBlock::Image { image_url } => images.push(image_url.clone()),
                             _ => {}
@@ -106,6 +112,53 @@ pub fn default_convert_to_llm() -> ConvertToLlm {
             .collect()
     })
 }
+
+/// 媒体块文本 JSON 压平（「图片块顶层直出」工具结果约定，ADR-016 D2）。
+///
+/// 工具把媒体结果以标准图片块 JSON 顶层直出（`{"type":"image",...}`）。请求
+/// 视图中媒体载荷不进正文：
+/// - 旧格式 `source.data`（内联 base64）→ 抽进 images（data URL），修复
+///   base64 以 JSON 文本形态进入上下文的历史膨胀（字节口径打爆压缩阈值）；
+/// - 引用式 `local_path`（ADR-016 D2）→ 引用抽进 images（请求视图经
+///   `resolve_file_image_refs` 读盘还原 + 预算投影）；
+///
+/// 返回 `Some(精简 JSON)`（保留 width/height/original_width/original_height/
+/// window 坐标契约字段与 media_type）；非图片 JSON 返回 `None`（原样保留）。
+fn flatten_media_json(piece: &str, images: &mut Vec<String>) -> Option<String> {
+    let value: serde_json::Value = serde_json::from_str(piece.trim()).ok()?;
+    if value.get("type").and_then(serde_json::Value::as_str) != Some("image") {
+        return None;
+    }
+    if let Some(data) = value.pointer("/source/data").and_then(serde_json::Value::as_str) {
+        let media_type = value
+            .pointer("/source/media_type")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("image/jpeg");
+        images.push(format!("data:{media_type};base64,{data}"));
+    } else {
+        let path = value.get("local_path").and_then(serde_json::Value::as_str)?;
+        images.push(path.to_string());
+    }
+    let mut compact = serde_json::Map::new();
+    compact.insert("type".to_string(), serde_json::Value::String("image".into()));
+    for key in [
+        "width",
+        "height",
+        "original_width",
+        "original_height",
+        "window",
+        "media_type",
+    ] {
+        if let Some(v) = value.get(key) {
+            compact.insert(key.to_string(), v.clone());
+        }
+    }
+    Some(serde_json::Value::Object(compact).to_string())
+}
+
+#[cfg(test)]
+#[path = "mod_tests.rs"]
+mod tests;
 
 /// 请求前上下文变换（裁剪/压缩/注入）——策略归业务层，harness 只留端口。
 pub type TransformContext = Arc<dyn Fn(Vec<AgentMessage>) -> BoxFuture<'static, Vec<AgentMessage>> + Send + Sync>;

@@ -158,7 +158,7 @@ impl InteractiveTool {
         cancel: &CancellationToken,
     ) -> Result<Value, String> {
         // LLM 可能把 schema 双重编码为 JSON 字符串：先尝试解析还原为对象；
-        // 解析失败保留原值，交给校验统一报错（宽松修复策略）。
+        // 解析失败保留原值，交给校验统一报错。
         let mut arguments = call.arguments.clone();
         if let Some(Value::String(s)) = arguments.get("schema").cloned() {
             if let Ok(parsed) = serde_json::from_str::<Value>(&s) {

@@ -39,6 +39,8 @@ pub mod comfy_tools;
 pub mod computer_use;
 pub mod creative;
 pub mod creative_tools;
+pub mod cua_consent;
+pub mod cua_preview;
 pub mod db;
 pub mod git;
 pub mod goal_tool;

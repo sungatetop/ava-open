@@ -28,3 +28,6 @@ scripts/keys/
 .publish/
 ossutil64.exe
 scripts/ossutil*.exe
+
+# 前端单测覆盖率产物（vitest --coverage 生成，不入库）
+coverage/

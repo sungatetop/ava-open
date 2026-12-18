@@ -4,8 +4,7 @@
 //! 广场、不建团队）。落盘由调用方 `AgentTeamService::generate_members` 承担：
 //! 生成结果以 `source=user` 写入智能体广场，并把真实 `agent_type` 回填到
 //! [`GeneratedMember::agent_type`]。
-//! 生成机制如下
-//! 按形态强制约束的 prompt + JSON 数组输出 + markdown 围栏剥离。
+//! 的机制：按形态强制约束的 prompt + JSON 数组输出 + markdown 围栏剥离。
 //! LLM 调用对齐 autotitle 先例：非流式 + 显式关思考（思考型端点默认开思考会
 //! 吃满输出 token 导致空正文）+ 超时保护。
 
@@ -47,7 +46,7 @@ const TIMEOUT_PER_MEMBER: Duration = Duration::from_secs(30);
 const MAX_PER_GENERATION: usize = 4;
 /// 输出 token 上限：3-8 个角色的 JSON 正文足够。
 const MAX_TOKENS: u32 = 2048;
-/// 采样温度（0.7，保证角色多样性）。
+/// 采样温度。
 const TEMPERATURE: f32 = 0.7;
 
 /// 按生成人数推导超时预算（3 人=150s，4 人=180s）。

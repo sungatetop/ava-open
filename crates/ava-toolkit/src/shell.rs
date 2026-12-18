@@ -1,4 +1,4 @@
-﻿//! Shell 工具（按平台命名：Windows `PowerShell` / Unix `Bash`）。
+//! Shell 工具（按平台命名：Windows `PowerShell` / Unix `Bash`）。
 //!
 //! 高风险（需审批）、带输出留存：超限保留尾部，完整原文经
 //! [`crate::spill_policy`] 落盘 spill 文件（装配注入 [`SpillService`] 时），
@@ -218,7 +218,7 @@ impl RunShell {
         let cwd = if let Some(dir) = arguments.get("cwd").and_then(Value::as_str) {
             match self.workspace.resolve(dir) {
                 Resolved::Within { abs, .. } => abs,
-                _ => return Ok(finalize(json!({ "error": "path escapes the workspace" }))),
+                _ => return Err(ToolFailure::message("path escapes the workspace")),
             }
         } else {
             self.workspace.primary().to_path_buf()

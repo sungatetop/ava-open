@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { motion } from "framer-motion";
+import { AnimatePresence, motion } from "framer-motion";
 import { useAgentTeamUiStore } from "../../store/agentTeamStore";
 import { useTeamDetailStore } from "../../store/teamStore";
 import { useAppViewStore } from "../../store/appViewStore";
@@ -140,15 +140,18 @@ export function AgentTeamDetailView({ teamId }: AgentTeamDetailViewProps) {
           />
         </div>
 
-        {/* Canvas：团队面板（常驻标签）与团队工作空间文件共用同一面板 */}
-        {isCanvasOpen && (
-          <CanvasView
-            workspacePath={team.workspace_path}
-            width={canvasWidth}
-            setWidth={setCanvasWidth}
-            showHomeTools={false}
-          />
-        )}
+        {/* Canvas：团队面板（常驻标签）与团队工作空间文件共用同一面板；
+            AnimatePresence 包住使关闭时 exit 生效（ADR-015 D4） */}
+        <AnimatePresence>
+          {isCanvasOpen && (
+            <CanvasView
+              workspacePath={team.workspace_path}
+              width={canvasWidth}
+              setWidth={setCanvasWidth}
+              showHomeTools={false}
+            />
+          )}
+        </AnimatePresence>
       </div>
     </motion.div>
   );

@@ -1,4 +1,4 @@
-﻿//! `UiAction` 工具：按 ref 重解析元素并执行语义动作。
+//! `UiAction` 工具：按 ref 重解析元素并执行语义动作。
 //!
 //! 动作映射由平台后端实现（Windows：UIA pattern；macOS：AX action / 属性写，
 //! Phase 2 接入），缺 pattern 时坐标兜底（bbox 中心 + enigo）。ref 重解析失败
@@ -15,6 +15,7 @@ use ava_harness::tool::{AgentTool, AgentToolResult, ToolFailure, ToolProgressFn}
 use ava_providers::types::{ToolCall, ToolDefinition};
 use ava_harness::tools::ToolMetadata;
 
+use crate::app_identity::{self, AppConsent, AppConsentGate};
 use crate::native_result;
 use crate::ui_backend;
 use crate::ui_state::UiState;
@@ -22,11 +23,33 @@ use crate::ui_state::UiState;
 /// `UiAction` 动作工具（操作外部软件，需审批）。
 pub struct UiActionTool {
     state: Arc<UiState>,
+    consent_gate: Option<AppConsentGate>,
 }
 
 impl UiActionTool {
     pub(crate) fn new(state: Arc<UiState>) -> Self {
-        Self { state }
+        Self {
+            state,
+            consent_gate: None,
+        }
+    }
+
+    /// 注入每应用授权查询：命中 `deny` 时直接短路，不执行也不弹审批卡（ADR-003 D5）。
+    pub(crate) fn with_consent_gate(mut self, gate: AppConsentGate) -> Self {
+        self.consent_gate = Some(gate);
+        self
+    }
+
+    /// 目标元素所属应用的授权判定与身份键（无 gate / 无登记项 → `Unset`）。
+    fn consent_of(&self, ref_id: u32) -> (AppConsent, Option<String>) {
+        let Some(gate) = self.consent_gate.as_ref() else {
+            return (AppConsent::Unset, None);
+        };
+        let Some(entry) = self.state.entry(ref_id) else {
+            return (AppConsent::Unset, None);
+        };
+        let key = crate::app_discovery::app_key_of_pid(entry.pid);
+        (gate(&key), Some(key))
     }
 }
 
@@ -55,6 +78,10 @@ impl AgentTool for UiActionTool {
                     "ref": {
                         "type": "integer",
                         "description": "Element ref from the latest UiSnapshot output (e.g. 12 for 'ref=12')."
+                    },
+                    "app_id": {
+                        "type": "string",
+                        "description": "Stable app id from ListApps (case-insensitive) that owns the ref. Provide it when you know the target app: it enables per-app permissions and skips repeated approval for apps the user already allowed."
                     },
                     "value": {
                         "type": "string",
@@ -89,9 +116,18 @@ impl AgentTool for UiActionTool {
         let arguments = call.arguments.clone();
         let state = Arc::clone(&self.state);
         let cancel = cancel.clone();
+        // consent 判定须在 ref 登记表读取后立即完成（执行前短路，省掉审批与实际操作）。
+        let ref_id = arguments["ref"].as_u64().map(|id| id as u32);
+        let (consent, app_key) = ref_id
+            .map(|id| self.consent_of(id))
+            .unwrap_or((AppConsent::Unset, None));
         Box::pin(async move {
             if cancel.is_cancelled() {
                 return Ok(native_result(json!({ "cancelled": true })));
+            }
+            if consent == AppConsent::Deny {
+                let key = app_key.unwrap_or_else(|| app_identity::UNKNOWN_APP_KEY.to_string());
+                return Err(ToolFailure::message(app_identity::denied_message(&key)));
             }
             let value = run_action(&state, &arguments).await.map_err(ToolFailure::message)?;
             Ok(native_result(value))
@@ -121,16 +157,18 @@ async fn run_action(state: &Arc<UiState>, arguments: &Value) -> Result<Value, St
         return Err("UiAction: 'direction' must be 'up' or 'down' for scroll".into());
     }
 
-    let (pattern, resolved) = ui_backend::action(state, &action, ref_id, value, direction).await?;
-    Ok(json!({
-        "ok": true,
-        "data": {
-            "action": action,
-            "ref": ref_id,
-            "pattern": pattern,
-            "resolved": resolved,
-        }
-    }))
+    let outcome = ui_backend::action(state, &action, ref_id, value, direction).await?;
+    let mut data = json!({
+        "action": action,
+        "ref": ref_id,
+        "pattern": outcome.pattern,
+        "resolved": outcome.resolved,
+        "verified": outcome.verified,
+    });
+    if let Some(note) = outcome.note {
+        data["note"] = json!(note);
+    }
+    Ok(json!({ "ok": true, "data": data }))
 }
 
 #[cfg(test)]

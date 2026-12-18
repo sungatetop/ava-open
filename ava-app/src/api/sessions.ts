@@ -54,6 +54,8 @@ export interface MessageDto {
   sender?: string;
   /** 团队成员轮次（团队消息携带，与实时事件 turn 同源；主会话 None 不序列化） */
   team_turn?: number;
+  /** goal 自动续跑轮次号（`TranscriptSource::Goal.round`；None 不序列化） */
+  goal_round?: number;
   /** 用户消息携带的附件（图片/文件），用于历史回读展示 */
   attachments?: { id: string; name: string; path?: string; type: string }[];
   /** 工具结果携带的图片（data URL，结构化落盘自 ToolResult.images），历史回读渲染缩略块 */
@@ -100,6 +102,12 @@ export const sessionsApi = {
     api.get<{ session_ids: string[]; session_phases?: Record<string, string> }>("/v1/sessions/running"),
   /** 会话未决审批/提问事件：刷新与切会话时拉取，回填 ApprovalCard / QuestionPopover（引擎重启后为空数组）。 */
   getApprovals: (id: string) => api.get<{ events: EngineEvent[] }>(`/v1/sessions/${id}/approvals`),
+  /** 会话未消费的排队/插话条目（B-3 队列恢复）：刷新与切会话时拉取，重建 QueueDock。
+   * 后端句柄未装载时按 journal 重放重建，故刷新后仍能看到排队项。 */
+  getQueue: (id: string) =>
+    api.get<{ entries: { id: string; channel: "steering" | "follow_up"; text: string }[] }>(
+      `/v1/sessions/${id}/queue`,
+    ),
   /** 会话待办快照（会话恢复时拉取，运行期由 todo_updated 事件增量刷新）。 */
   getTodos: (id: string) => api.get<{ todos: TodoItem[] }>(`/v1/sessions/${id}/todos`),
   /** 最近一次落盘的上下文占用快照（会话恢复时拉取，恢复输入区占比 pill；null = 新会话/旧数据）。 */
@@ -118,24 +126,31 @@ export const sessionsApi = {
       /** 提交模式（对齐 dsh durable inbox）：`steer` 插话（缺省，下一轮模型调用前注入）
        * / `queue` 排队（run 结束停止判定处消费续跑）。空闲时两者等价。 */
       mode?: "steer" | "queue";
+      /** 强推发送：忙碌时后端取消当前回合，本输入暂存待 run 收尾后立即拉起新回合
+       * 消费（响应 forced=true）；空闲时等同普通发送。 */
+      force?: boolean;
     },
   ) =>
-    api.post<{ ok: boolean; queued?: boolean; item_id?: string }>(`/v1/sessions/${id}/send`, {
-      text,
-      model: options?.model,
-      reasoning_effort: options?.reasoningEffort,
-      directive: options?.directive,
-      mentions: options?.mentions,
-      mode: options?.mode,
-      attachments: options?.attachments?.map((a) => ({
-        name: a.name,
-        // 仅接受本地文件路径（后端 build_user_input 需读文件）；url 为展示用
-        // objectURL/data URL，禁止落入 path 字段（R#11）。附件一律先经
-        // /v1/uploads 落盘（MessageInput.handlePickAttachments），path 恒存在。
-        path: a.path || "",
-        type: a.mimeType || a.type || "application/octet-stream",
-      })),
-    }),
+    api.post<{ ok: boolean; queued?: boolean; forced?: boolean; item_id?: string }>(
+      `/v1/sessions/${id}/send`,
+      {
+        text,
+        model: options?.model,
+        reasoning_effort: options?.reasoningEffort,
+        directive: options?.directive,
+        mentions: options?.mentions,
+        mode: options?.mode,
+        force: options?.force,
+        attachments: options?.attachments?.map((a) => ({
+          name: a.name,
+          // 仅接受本地文件路径（后端 build_user_input 需读文件）；url 为展示用
+          // objectURL/data URL，禁止落入 path 字段（R#11）。附件一律先经
+          // /v1/uploads 落盘（MessageInput.handlePickAttachments），path 恒存在。
+          path: a.path || "",
+          type: a.mimeType || a.type || "application/octet-stream",
+        })),
+      },
+    ),
   interrupt: (id: string) => api.post<void>(`/v1/sessions/${id}/interrupt`),
   /** 取消一条待注入插话（409 = 已注入/不存在，不可取消）。 */
   cancelSteering: (id: string, itemId: string) =>

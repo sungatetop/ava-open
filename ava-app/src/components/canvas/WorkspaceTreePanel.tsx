@@ -164,7 +164,7 @@ export function WorkspaceTreePanel({ workspacePath, open }: WorkspaceTreePanelPr
     // 「容器宽 - 240px」，保证内容列至少留 240px；容器过窄时侧板自动让到 0。
     <div
       ref={panelRef}
-      className="relative shrink-0 overflow-hidden border-l border-[var(--color-border-default)] bg-[var(--color-bg-panel)] transition-all duration-300 theme-transition"
+      className="relative shrink-0 overflow-hidden border-l border-[var(--color-border-default)] bg-[var(--color-bg-panel)] transition-[width] duration-[var(--duration-slow)] theme-transition"
       style={{ width: open ? `${treeWidth}px` : "0px", maxWidth: open ? "calc(100% - 240px)" : undefined }}
     >
       {/* 常驻挂载（不随开关卸载）：宽度过渡期间保留展开状态，开关零重建成本。 */}

@@ -137,6 +137,24 @@ struct TokenSession {
 /// 仅在 `refresh_identity`（登录/切号/登出）时触发。
 pub type IdentitySwitchCallback = Arc<dyn Fn(&UserPartition) + Send + Sync>;
 
+/// 存量数据归属兜底用户：最早创建的 `admin` 账号，无 admin 则取最早创建账号。
+///
+/// 供启动期一次性迁移（如团队数据分区收编，ADR-008）在无法判定归属时兜底。
+/// 直接读 `<data>/users/accounts.json`（不构造 [`AuthService`]，避免迁移期副作用）；
+/// 注册表缺失/损坏返回 `None`（调用方据此保留原数据不迁移）。
+pub fn earliest_owner_uid(data_dir: &Path) -> Option<String> {
+    let raw = std::fs::read_to_string(data_dir.join("users").join(ACCOUNTS_FILE)).ok()?;
+    let users: Vec<User> = serde_json::from_str(&raw).ok()?;
+    let earliest = |filter: fn(&User) -> bool| {
+        users
+            .iter()
+            .filter(|u| filter(u))
+            .min_by_key(|u| u.created_at.parse::<u64>().unwrap_or(u64::MAX))
+            .map(|u| u.id.clone())
+    };
+    earliest(|u| u.role == UserRole::Admin).or_else(|| earliest(|_| true))
+}
+
 /// 认证服务：用户 CRUD + 密码哈希 + 令牌签发/校验。
 pub struct AuthService {
     /// 数据根目录（`<data_dir>`）：用户分区迁移的公共层来源与分区根。

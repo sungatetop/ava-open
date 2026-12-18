@@ -1,7 +1,5 @@
-import { RefreshCw, Download, RotateCcw, CheckCircle2, Loader2, AlertCircle, ExternalLink } from "lucide-react";
+import { RefreshCw, Download, RotateCcw, CheckCircle2, Loader2, AlertCircle } from "lucide-react";
 import { useUpdater } from "../../../hooks/useUpdater";
-import { RELEASES_PAGE_URL } from "../../../store/updateStore";
-import { openExternal } from "../../../constants/helpDoc";
 
 function formatBytes(bytes: number): string {
   if (bytes >= 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
@@ -9,13 +7,12 @@ function formatBytes(bytes: number): string {
   return `${bytes} B`;
 }
 
-/** 关于：版本信息与检查更新（更新通道为 GitHub Release：Windows 应用内自动更新，macOS 检测后引导重装）。 */
+/** 关于：版本信息与检查更新（对接 Tauri updater，更新通道为 OSS stable 频道）。 */
 export function AboutSettings() {
   const {
     status,
     currentVersion,
     available,
-    manualVersion,
     progress,
     error,
     rawError,
@@ -114,26 +111,6 @@ export function AboutSettings() {
             </div>
           )}
 
-          {status === "available" && !available && manualVersion && (
-            <div className="mt-4 rounded-md border border-[var(--color-border-subtle)] bg-[var(--color-bg-app)] p-4">
-              <div className="flex items-center justify-between">
-                <div className="text-sm font-medium text-[var(--color-text-primary)]">
-                  发现新版本 v{manualVersion}
-                </div>
-                <button
-                  onClick={() => openExternal(RELEASES_PAGE_URL)}
-                  className="flex items-center gap-1.5 rounded-md bg-[var(--color-accent)] px-3 py-1.5 text-sm font-medium text-white transition-colors hover:bg-[var(--color-accent-hover)]"
-                >
-                  <ExternalLink size={14} />
-                  打开下载页
-                </button>
-              </div>
-              <p className="mt-2 text-xs leading-relaxed text-[var(--color-text-tertiary)]">
-                macOS 暂不支持应用内自动更新：请前往 GitHub Releases 下载最新 DMG，用新版本替换安装即可完成升级。
-              </p>
-            </div>
-          )}
-
           {downloading && (
             <div className="mt-4">
               <div className="flex items-center justify-between text-xs text-[var(--color-text-tertiary)]">
@@ -145,7 +122,7 @@ export function AboutSettings() {
               </div>
               <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-[var(--color-bg-hover)]">
                 <div
-                  className="h-full rounded-full bg-[var(--color-accent)] transition-[width] duration-200"
+                  className="h-full rounded-full bg-[var(--color-accent)] transition-[width] duration-[var(--duration-normal)]"
                   style={{ width: `${progressPercent}%` }}
                 />
               </div>

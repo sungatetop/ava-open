@@ -122,6 +122,21 @@ function App() {
     return () => unlisten?.();
   }, []);
 
+  // 悬浮窗跨窗口协作（管家组队阶段 B）：团队卡「打开团队」→ 主窗口切到
+  // 智能体团队视图并选中该团队（appViewStore.openTeamSession）。
+  useEffect(() => {
+    if (typeof window === "undefined" || !("__TAURI_INTERNALS__" in window)) return;
+    let unlisten: (() => void) | undefined;
+    void import("@tauri-apps/api/event").then(({ listen }) =>
+      listen<{ teamId: string }>("butler:open-team", (event) => {
+        useAppViewStore.getState().openTeamSession(event.payload.teamId);
+      }),
+    ).then((fn) => {
+      unlisten = fn;
+    }).catch(() => {});
+    return () => unlisten?.();
+  }, []);
+
   // 内置浏览器命令跨窗口委托：悬浮窗（label=butler）没有浏览器能力，收到的
   // browser_cmd 会转发到主窗口，这里注册主窗口侧的接收与就地执行。
   useEffect(() => {

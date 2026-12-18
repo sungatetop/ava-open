@@ -327,10 +327,17 @@ impl SessionService {
         self.tasks.get().cloned()
     }
 
-    /// 回填全局结算观察者（butler SessionEventSource 回灌，§5.4；仅首次生效）。
-    /// 广播适配闭包在 `RunEnd` 事件处回调 tap（同步上下文，tap 内自行 spawn）。
+    /// 挂接全局结算观察者（butler SessionEventSource 回灌，§5.4；CUA 预览
+    /// 回合结束倒计时同挂此扇出，可重复挂接）。
+    /// 广播适配闭包在 `RunEnd` 事件处回调各 tap（同步上下文，tap 内自行 spawn）。
     pub(crate) fn attach_settle_tap(&self, tap: SettleTap) {
         self.runtime.attach_settle_tap(tap);
+    }
+
+    /// 挂接全局 `RunEnd` 观察者（对外装配接口：bin 装配期调用，如 CUA 预览的
+    /// 回合结束倒计时，ADR-008 D6）。多次挂接按序扇出。
+    pub fn attach_run_end_observer(&self, tap: SettleTap) {
+        self.attach_settle_tap(tap);
     }
 
     /// 回填全局审批观察者（butler approval_proxy 审批代理，§5.6；仅首次生效）。
@@ -419,11 +426,9 @@ impl SessionService {
 
     /// 会话改动 sidecar 路径（经 meta.workspace_path 解析项目目录；会话未知
     /// / 尚未持久化 meta 时返回 `None`）。
-    fn changes_sidecar_path(&self, session_id: &str) -> Option<PathBuf> {
-        // 过渡（P4 下传 Identity）：沿用进程级当前用户解析分区。
-        let partition = self.partition_for_current();
+    fn changes_sidecar_path(&self, partition: &UserPartition, session_id: &str) -> Option<PathBuf> {
         let ws = self
-            .load_meta(&partition)
+            .load_meta(partition)
             .get(session_id)?
             .workspace_path
             .clone();
@@ -437,23 +442,25 @@ impl SessionService {
     /// 后历史轮次不 404，再查内存存储）。
     pub fn changes_summary(
         &self,
+        partition: &UserPartition,
         session_id: &str,
         seq: u64,
     ) -> Option<crate::session_run::changes::store::WorkspaceChangesSummary> {
         let store = self.changes_store();
-        store.ensure_loaded(session_id, self.changes_sidecar_path(session_id).as_deref());
+        store.ensure_loaded(session_id, self.changes_sidecar_path(partition, session_id).as_deref());
         store.summary(session_id, seq)
     }
 
     /// 摘要中第 `index` 个文件的逐文件 diff（同上，先回灌再查）。
     pub fn changes_file_diff(
         &self,
+        partition: &UserPartition,
         session_id: &str,
         seq: u64,
         index: usize,
     ) -> Option<crate::session_run::changes::snapshot::WorkspaceFileDiff> {
         let store = self.changes_store();
-        store.ensure_loaded(session_id, self.changes_sidecar_path(session_id).as_deref());
+        store.ensure_loaded(session_id, self.changes_sidecar_path(partition, session_id).as_deref());
         store.file_diff(session_id, seq, index)
     }
 
@@ -461,19 +468,24 @@ impl SessionService {
     /// 仅广播不落 transcript，前端重启后凭此登记历史轮次卡片坐标）。
     pub fn changes_summaries(
         &self,
+        partition: &UserPartition,
         session_id: &str,
     ) -> Vec<crate::session_run::changes::store::WorkspaceChangesSummary> {
         let store = self.changes_store();
-        store.ensure_loaded(session_id, self.changes_sidecar_path(session_id).as_deref());
+        store.ensure_loaded(session_id, self.changes_sidecar_path(partition, session_id).as_deref());
         store.summaries(session_id)
     }
 
     /// 获取（或懒恢复）会话 run 句柄（M10c-3 句柄路径统一入口）。
+    ///
+    /// `partition`：请求身份分区（HTTP 路由经 Identity 下传；程序化调用方在
+    /// 调用点显式传座位分区）。
     pub(crate) async fn get_or_load_handle(
         &self,
+        partition: &UserPartition,
         id: &str,
     ) -> Result<Arc<crate::session_run::SessionRunHandle>, String> {
-        handle_assembly::get_or_load_handle(self, id).await
+        handle_assembly::get_or_load_handle(self, partition, id).await
     }
 
     /// 装配层依赖快照（`crate::assembly::assemble` 显式参数传入，不持
@@ -490,7 +502,7 @@ impl SessionService {
             data_dir: self.data_dir.clone(),
             partition: Arc::new(partition.clone()),
             router: Arc::clone(&self.router),
-            default_model: self.resolve_default_model(session_id),
+            default_model: self.resolve_default_model(partition, session_id),
             mcp: Arc::clone(&self.mcp),
             plugins: Arc::clone(&self.plugins),
             extra_tools: self.extra_tools.clone(),
@@ -582,13 +594,15 @@ impl SessionService {
     /// 请求级 `model` 不在此链——由调用方在 `RunInput.model` 显式传入时直接生效
     /// （`assembly::provider::resolve` 的第一优先级）。`session_id` 为 `None` 时
     /// 跳过会话内选择级（组队 / 工作流子代理等无会话上下文的调用方）。
-    pub fn resolve_default_model(&self, session_id: Option<&str>) -> String {
+    pub fn resolve_default_model(
+        &self,
+        partition: &UserPartition,
+        session_id: Option<&str>,
+    ) -> String {
         // 级别 2：会话内选择（已落盘 meta 或 lazy creation 进程内登记）。
         if let Some(sid) = session_id {
-            // 过渡（P4 下传 Identity）：沿用进程级当前用户解析分区。
-            let partition = self.partition_for_current();
             let from_meta = self
-                .load_meta(&partition)
+                .load_meta(partition)
                 .get(sid)
                 .and_then(|m| m.model_selection.clone());
             let selection = from_meta.or_else(|| {
@@ -656,7 +670,7 @@ impl SessionService {
         let host = crate::subagent::SubAgentHostImpl::new(
             self.assembly_deps(partition, None),
             ws_path,
-            self.resolve_default_model(None),
+            self.resolve_default_model(partition, None),
         )
         .with_catalog(Arc::new(catalog))
         .with_store_dir(store_dir);
@@ -715,7 +729,7 @@ impl SessionService {
         // 成员会话独立 trace 根（一会话一 trace）：不属于主会话 trace。
         self.runtime
             .set_session_anchor(&sid, ava_telemetry::SessionTraceAnchor::new_root(&sid));
-        handle_assembly::activate_run_handle(self, &handle, "startup", None).await?;
+        handle_assembly::activate_run_handle(self, partition, &handle, "startup", None).await?;
         Ok(handle)
     }
 
@@ -756,7 +770,7 @@ impl SessionService {
         // ACP 会话独立 trace 根（一会话一 trace）。
         self.runtime
             .set_session_anchor(&sid, ava_telemetry::SessionTraceAnchor::new_root(&sid));
-        handle_assembly::activate_run_handle(self, &handle, "startup", None).await?;
+        handle_assembly::activate_run_handle(self, partition, &handle, "startup", None).await?;
         Ok(handle)
     }
 
@@ -812,7 +826,8 @@ impl SessionService {
     ///
     /// 经读取链解析（P2-a-2，无会话上下文）：策略表 conversation → 装配期兜底。
     pub fn default_model_name(&self) -> String {
-        self.resolve_default_model(None)
+        // 程序化工具级调用（组队生成等，无请求身份上下文）：保留座位分区解析。
+        self.resolve_default_model(&self.partition_for_current(), None)
     }
 
     /// 解析 provider（`model` 缺省走默认模型读取链；无路由或模型为空返回 `None`）。
@@ -820,9 +835,10 @@ impl SessionService {
     /// 供会话外部的工具级 LLM 调用（如组队生成）复用路由表，返回 `Arc` 避免
     /// 调用方跨 await 持锁。
     pub fn resolve_provider(&self, model: Option<&str>) -> Option<Arc<dyn Provider>> {
-        let model = model
-            .map(str::to_string)
-            .unwrap_or_else(|| self.resolve_default_model(None));
+        let model = model.map(str::to_string).unwrap_or_else(|| {
+            // 程序化工具级调用（无请求身份上下文）：保留座位分区解析。
+            self.resolve_default_model(&self.partition_for_current(), None)
+        });
         if model.is_empty() {
             return None;
         }
@@ -1040,7 +1056,7 @@ impl SessionService {
         )
         .await?;
         self.runtime.set_session_anchor(&id, trace_anchor);
-        handle_assembly::activate_run_handle(self, &handle, "startup", None).await?;
+        handle_assembly::activate_run_handle(self, partition, &handle, "startup", None).await?;
         let workspace_path = ws.to_string_lossy().to_string();
         let now = now_str();
 
@@ -1478,7 +1494,7 @@ impl SessionService {
         });
         // 本轮改动摘要随会话删除清空（内存 + sidecar 落盘文件，生命周期一致）。
         self.runtime.changes.clear_session(id);
-        if let Some(path) = self.changes_sidecar_path(id) {
+        if let Some(path) = self.changes_sidecar_path(partition, id) {
             crate::session_run::changes::persist::delete(&path);
         }
         self.clear_pending_approvals(id);
@@ -1821,7 +1837,7 @@ impl SessionService {
     ///
     /// transcript 路径与 [`Self::build_registry`] 的 `todo_store` 派生同源：
     /// workspace_path → SessionStore 项目目录 → `<sessionId>.jsonl` 反扫，
-    /// 供前端会话恢复时拉取（快照 + 增量事件模式）。
+    /// 供前端会话恢复时拉取。
     pub fn todos(
         &self,
         partition: &UserPartition,
@@ -2095,7 +2111,7 @@ impl SessionService {
         id: &str,
         agent_type: Option<&str>,
     ) -> Result<(), String> {
-        let handle = self.get_or_load_handle(id).await?;
+        let handle = self.get_or_load_handle(partition, id).await?;
         let (binding, agent_name) = match agent_type {
             Some(at) => {
                 let def = crate::agents::AgentDef::from_expert(
@@ -2377,16 +2393,61 @@ impl SessionService {
         meta
     }
 
+    /// 单条目自愈（磁盘即真相）：索引文件完好但缺该会话条目（历史损坏恢复
+    /// 遗漏 / 转正漏写等），而 JSONL 在本分区存在时，按
+    /// [`Self::rebuild_meta_from_transcripts`] 同源语义合成条目并回写缓存。
+    /// 列表路径本就扫盘兜底可见，若恢复句柄坚持查索引，发送/订阅等 meta
+    /// 驱动路径会对同一会话报「未知会话」。返回合成条目；None = 本分区无该
+    /// 会话 transcript，维持「未知会话」语义（含未转正 lazy 会话）。
+    fn heal_missing_meta(
+        &self,
+        partition: &UserPartition,
+        id: &str,
+    ) -> Option<SessionMeta> {
+        let path = find_session_path(partition, id)?;
+        let workspace_id = path
+            .parent()
+            .and_then(|d| d.file_name().map(|n| n.to_string_lossy().to_string()))
+            .unwrap_or_default();
+        let session_type = if workspace_id == "_butler" || workspace_id.ends_with("-butler--") {
+            crate::butler::BUTLER_SESSION_TYPE.to_string()
+        } else {
+            "chat".to_string()
+        };
+        let workspace_paths = crate::workspaces::workspace_path_map(partition);
+        let m = SessionMeta {
+            title: "新会话".to_string(),
+            workspace_id: workspace_id.clone(),
+            workspace_path: workspace_paths
+                .get(&workspace_id)
+                .cloned()
+                .unwrap_or(workspace_id),
+            session_type,
+            updated_at: file_mtime_str(&path),
+            agent_type: None,
+            model_selection: None,
+            parent_session_id: None,
+        };
+        self.update_meta(partition, id, m.clone());
+        tracing::info!(
+            session = %id,
+            workspace = %m.workspace_id,
+            "sessions_meta 缺失条目已从 transcript 自愈补建"
+        );
+        Some(m)
+    }
+
     /// butler 派发投递（§5.2.2）：向 worker 会话发任务指令，run 打
     /// `RunSource::Delegated` 审计标记。运行中走 steering 插话入队（既有
     /// steer/queue 语义），已结束自动续跑新回合。
     pub async fn send_delegated(
         &self,
+        partition: &UserPartition,
         id: &str,
         task: String,
         force: bool,
     ) -> Result<SendOutcome, String> {
-        self.send_delegated_with_context(id, task, force, None)
+        self.send_delegated_with_context(partition, id, task, force, None)
             .await
     }
 
@@ -2395,6 +2456,7 @@ impl SessionService {
     /// 不展示为用户消息）。`send_delegated` 即本方法传 `None` 的薄封装。
     pub async fn send_delegated_with_context(
         &self,
+        partition: &UserPartition,
         id: &str,
         task: String,
         force: bool,
@@ -2403,6 +2465,7 @@ impl SessionService {
         self.runtime
             .submit(
                 self,
+                partition,
                 id,
                 task,
                 /*model*/ None,
@@ -2579,13 +2642,11 @@ impl SessionService {
     /// lazy creation 转正：未落盘会话的登记元信息移入 sessions_meta.json（幂等，
     /// 非 pending 会话为 no-op）。由 `runtime.submit` 在回合成功开跑（Started）
     /// 时调用，对齐 dsh「first append materializes」。
-    pub(super) fn materialize_pending_meta(&self, id: &str) {
-        if let Some(pending) = self.take_pending_meta(&self.partition_for_current(), id) {
-            // 过渡（P4 下传 Identity）：沿用进程级当前用户解析分区。
-            let partition = self.partition_for_current();
-            let mut meta = self.load_meta(&partition);
+    pub(super) fn materialize_pending_meta(&self, partition: &UserPartition, id: &str) {
+        if let Some(pending) = self.take_pending_meta(partition, id) {
+            let mut meta = self.load_meta(partition);
             meta.entry(id.to_string()).or_insert(pending);
-            self.save_meta(&partition, &meta);
+            self.save_meta(partition, &meta);
         }
     }
 
@@ -2600,6 +2661,7 @@ impl SessionService {
     #[allow(clippy::too_many_arguments)]
     pub async fn send(
         &self,
+        partition: &UserPartition,
         id: &str,
         text: String,
         model: Option<String>,
@@ -2613,6 +2675,7 @@ impl SessionService {
         self.runtime
             .submit(
                 self,
+                partition,
                 id,
                 text,
                 model,
@@ -2629,19 +2692,21 @@ impl SessionService {
     }
 
     /// 中断当前回合（转发 runtime）。
-    pub async fn interrupt(&self, id: &str) -> Result<(), String> {
-        self.runtime.interrupt(self, id).await
+    pub async fn interrupt(
+        &self,
+        partition: &UserPartition,
+        id: &str,
+    ) -> Result<(), String> {
+        self.runtime.interrupt(self, partition, id).await
     }
 
     /// 恢复后拉起 goal 续跑（转发 runtime）。
     pub async fn resume_goal_continuation(
         &self,
-        partition: &ava_harness::transcript::UserPartition,
+        partition: &UserPartition,
         id: &str,
     ) -> Result<bool, String> {
-        self.runtime
-            .resume_goal_continuation(self, partition, id)
-            .await
+        self.runtime.resume_goal_continuation(self, partition, id).await
     }
 
     /// 运行中会话清单（转发 runtime）。
@@ -2774,56 +2839,86 @@ impl SessionService {
     }
 
     /// 手动压缩当前会话上下文（转发 runtime）。
-    pub async fn compact(&self, id: &str) -> Result<(), String> {
-        self.runtime.compact(self, id).await
+    pub async fn compact(
+        &self,
+        partition: &UserPartition,
+        id: &str,
+    ) -> Result<(), String> {
+        self.runtime.compact(self, partition, id).await
     }
 
     /// 重试末轮（末轮以可重试错误收尾时；转发 runtime）。
     pub async fn retry(
         &self,
+        partition: &UserPartition,
         id: &str,
         model: Option<String>,
         reasoning_effort: Option<ava_providers::ReasoningEffort>,
     ) -> Result<(), String> {
-        self.runtime.retry(self, id, model, reasoning_effort).await
+        self.runtime
+            .retry(self, partition, id, model, reasoning_effort)
+            .await
     }
 
     /// 撤回尚未注入的插话（转发 runtime）。
-    pub async fn cancel_steering(&self, id: &str, item_id: &str) -> Result<bool, String> {
-        self.runtime.cancel_steering(self, id, item_id).await
+    pub async fn cancel_steering(
+        &self,
+        partition: &UserPartition,
+        id: &str,
+        item_id: &str,
+    ) -> Result<bool, String> {
+        self.runtime.cancel_steering(self, partition, id, item_id).await
     }
 
     /// 编辑尚未注入的插话（转发 runtime）。
     pub async fn edit_steering(
         &self,
+        partition: &UserPartition,
         id: &str,
         item_id: &str,
         text: String,
     ) -> Result<bool, String> {
-        self.runtime.edit_steering(self, id, item_id, text).await
+        self.runtime
+            .edit_steering(self, partition, id, item_id, text)
+            .await
     }
 
     /// 提升排队消息为插话（follow_up → steering，转发 runtime）。
-    pub async fn promote_steering(&self, id: &str, item_id: &str) -> Result<bool, String> {
-        self.runtime.promote_steering(self, id, item_id).await
+    pub async fn promote_steering(
+        &self,
+        partition: &UserPartition,
+        id: &str,
+        item_id: &str,
+    ) -> Result<bool, String> {
+        self.runtime.promote_steering(self, partition, id, item_id).await
     }
 
     /// 同步执行一轮并等待完成（转发 runtime）。
-    pub async fn run_and_wait(&self, id: &str, text: String) -> Result<String, String> {
-        self.runtime.run_and_wait(self, id, text).await
+    pub async fn run_and_wait(
+        &self,
+        partition: &UserPartition,
+        id: &str,
+        text: String,
+    ) -> Result<String, String> {
+        self.runtime.run_and_wait(self, partition, id, text).await
     }
 
     /// 订阅会话事件广播（转发 runtime）。
-    pub async fn subscribe(&self, id: &str) -> Result<broadcast::Receiver<SessionEvent>, String> {
-        self.runtime.subscribe(self, id).await
+    pub async fn subscribe(
+        &self,
+        partition: &UserPartition,
+        id: &str,
+    ) -> Result<broadcast::Receiver<SessionEvent>, String> {
+        self.runtime.subscribe(self, partition, id).await
     }
 
     /// 订阅会话浏览器命令广播（转发 runtime）。
     pub async fn subscribe_browser(
         &self,
+        partition: &UserPartition,
         id: &str,
     ) -> Result<broadcast::Receiver<BrowserDispatch>, String> {
-        self.runtime.subscribe_browser(self, id).await
+        self.runtime.subscribe_browser(self, partition, id).await
     }
 
     /// 向某会话广播浏览器命令下发帧（转发 runtime）。
@@ -2848,4 +2943,4 @@ impl SessionService {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

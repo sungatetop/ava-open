@@ -1,6 +1,8 @@
 //! 会话自动命名（借鉴 OpenWorker `conversations.py` 的 `title_from`）。
 //! 基于会话首条用户消息生成标题。
 
+use ava_harness::transcript::UserPartition;
+
 use crate::sessions::SessionService;
 
 /// 从首条消息生成会话标题。
@@ -40,18 +42,21 @@ pub(super) fn needs_title(current: &str) -> bool {
 
 /// 标题模型解析（P2-b-1，策略表单源）：`autotitle` 场景优先 →
 /// `conversation` 场景 → 装配期兜底（`SessionService.default_model`）。
-pub(in crate::sessions) fn resolve_title_model(svc: &SessionService) -> String {
+/// `partition`：spawn 调用方捕获的请求身份分区（autotitle 随回合启动，
+/// 与回合分区同源）。
+pub(in crate::sessions) fn resolve_title_model(
+    svc: &SessionService,
+    partition: &UserPartition,
+) -> String {
     svc.model_store
         .as_ref()
         .and_then(|store| {
-            // 过渡包装（P6 删）：按座位分区（未登录回退公共根）。
-            let partition = svc.partition_for_current();
             store
-                .policy_get(&partition, "autotitle")
+                .policy_get(partition, "autotitle")
                 .filter(|s| !s.is_empty())
                 .or_else(|| {
                     store
-                        .policy_get(&partition, "conversation")
+                        .policy_get(partition, "conversation")
                         .filter(|s| !s.is_empty())
                 })
         })
@@ -75,7 +80,9 @@ pub(super) mod title_llm {
     use ava_providers::{InputMessage, MessageRequest, ThinkingConfig, ThinkingKind};
 
     use super::{needs_title, title_from, TITLE_MAX_CHARS};
-    use crate::sessions::SessionService;
+    use ava_harness::transcript::UserPartition;
+
+use crate::sessions::SessionService;
 
     /// LLM 调用超时：单次调用超时视为该次失败。
     const TIMEOUT: Duration = Duration::from_secs(10);
@@ -159,12 +166,14 @@ pub(super) mod title_llm {
     /// 首条消息开跑后异步生成 LLM 语义标题（fire-and-forget）。
     ///
     /// 依赖注入（spawn 期一次性捕获，任务内不持 `&SessionService`）：
+    /// 请求身份分区（与回合分区同源，meta 写回不再随座位漂移）；
     /// 模型单源策略表（P2-b-1）——`autotitle` 场景优先，未配置回退
     /// `conversation`，再回退装配期兜底；provider 按该模型解析；meta 写回经
     /// `weak_self` 回读会话服务；事件复用渠道全局广播发送器。
     /// 任何一步不可用仅 `tracing::warn` 并放弃，不影响主请求。
     pub(in crate::sessions) fn spawn(
         svc: &SessionService,
+        partition: &UserPartition,
         id: &str,
         first_message: &str,
         expected: &str,
@@ -173,7 +182,7 @@ pub(super) mod title_llm {
             tracing::debug!(session = %id, "title llm: weak_self 未装配，跳过");
             return;
         };
-        let model = super::resolve_title_model(svc);
+        let model = super::resolve_title_model(svc, partition);
         if model.is_empty() {
             tracing::warn!(session = %id, "title llm: 无可用模型，跳过");
             return;
@@ -196,6 +205,7 @@ pub(super) mod title_llm {
             .map(|channels| channels.event_sender());
 
         let id = id.to_string();
+        let partition = partition.clone();
         let input = budget_input(first_message);
         let expected = expected.to_string();
         tokio::spawn(async move {
@@ -241,8 +251,7 @@ pub(super) mod title_llm {
             let Some(svc) = weak.upgrade() else {
                 return;
             };
-            // 过渡（P4 下传 Identity）：沿用进程级当前用户解析分区。
-            let partition = svc.partition_for_current();
+            // 分区为 spawn 期捕获的请求身份分区（与回合同源，不随座位漂移）。
             let mut meta = svc.load_meta(&partition);
             let allowed = meta
                 .get(&id)

@@ -89,6 +89,10 @@ pub struct MessageDto {
     /// 团队成员轮次（团队消息携带，与实时事件 turn 同源；主会话 None）。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub team_turn: Option<u64>,
+    /// goal 自动续跑轮次号（`TranscriptSource::Goal.round`；None = 用户消息）。
+    /// 前端据此把该条 user 消息渲染为「继续目标」卡片而非普通气泡。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub goal_round: Option<u32>,
 }
 
 /// 分叉版本元数据（旧版 regenerate 产生的存量分叉；由 `messages()` 按血缘分叉

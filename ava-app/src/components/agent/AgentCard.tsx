@@ -40,7 +40,7 @@ export function AgentCard({
               onDelete();
             }}
             aria-label="删除智能体"
-            className="flex h-7 w-7 items-center justify-center rounded-sm text-[var(--color-text-tertiary)] opacity-0 transition-[opacity,color,background-color] duration-100 ease-[var(--ease-out)] hover:bg-[var(--color-error-subtle)] hover:text-[var(--color-error)] focus-visible:opacity-100 group-hover:opacity-100 group-focus-within:opacity-100"
+            className="flex h-7 w-7 items-center justify-center rounded-sm text-[var(--color-text-tertiary)] opacity-0 transition-[opacity,color,background-color] duration-[var(--duration-micro)] ease-[var(--ease-out)] hover:bg-[var(--color-error-subtle)] hover:text-[var(--color-error)] focus-visible:opacity-100 group-hover:opacity-100 group-focus-within:opacity-100"
           >
             <Trash2 size={13} />
           </button>
@@ -67,7 +67,7 @@ export function AgentCard({
                 e.stopPropagation();
                 onUse();
               }}
-              className="shrink-0 rounded-sm bg-[var(--color-accent)] px-2.5 py-0.5 text-11 font-medium text-[var(--color-text-on-accent)] opacity-0 transition-[opacity,background-color] duration-100 ease-[var(--ease-out)] hover:bg-[var(--color-accent-hover)] focus-visible:opacity-100 group-hover:opacity-100 group-focus-within:opacity-100"
+              className="shrink-0 rounded-sm bg-[var(--color-accent)] px-2.5 py-0.5 text-11 font-medium text-[var(--color-text-on-accent)] opacity-0 transition-[opacity,background-color] duration-[var(--duration-micro)] ease-[var(--ease-out)] hover:bg-[var(--color-accent-hover)] focus-visible:opacity-100 group-hover:opacity-100 group-focus-within:opacity-100"
             >
               使用
             </button>

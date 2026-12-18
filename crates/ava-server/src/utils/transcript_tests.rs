@@ -48,6 +48,7 @@ fn tool_result_item(uuid: &str, parent_uuid: &str, tool_use_id: &str) -> Transcr
                     added_tool_names: Vec::new(),
                 },
             ],
+            source: None,
         }),
     )
 }
@@ -74,6 +75,7 @@ fn parallel_search_assistant() -> TranscriptItem {
                     input: json!({ "query": "明日天气" }),
                 },
             ],
+            source: None,
         }),
     )
 }
@@ -124,6 +126,7 @@ fn legacy_no_id_falls_back_to_name_match() {
             content: vec![TranscriptBlock::Text {
                 text: "[result of WebSearch]".into(),
             }],
+            source: None,
         }),
     );
     let items_by_uuid: HashMap<&str, &TranscriptItem> =

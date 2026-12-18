@@ -1,4 +1,4 @@
-﻿//! WebFetch 工具：抓取 URL 并转为可读文本，默认直接返回有界正文。
+//! WebFetch 工具：抓取 URL 并转为可读文本，默认直接返回有界正文。
 //!
 //! 对齐 claude-code WebFetch 的「抓取即返回」路径：归一化正文经
 //! [`crate::spill_policy`] 有界化（Head + spill 引用化）后直接交给

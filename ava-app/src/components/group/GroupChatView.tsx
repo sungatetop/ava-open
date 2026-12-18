@@ -1,5 +1,6 @@
 // 同事群聊视图（跨实例群聊；每个 Ava 实例是群成员，square 为聊天服务端）。
 import { useEffect, useMemo, useRef, useState } from "react";
+import { AnimatePresence } from "framer-motion";
 import {
   Users,
   Loader2,
@@ -19,38 +20,23 @@ import { useToastStore } from "../../store/toastStore";
 import { groupsApi } from "../../api/groups";
 import { CanvasView } from "../canvas/CanvasView";
 import { Modal } from "../common/Modal";
-import { Markdown } from "../common/Markdown";
 import { Tooltip } from "../common/Tooltip";
 import { GROUP_PANEL_ARTIFACT_ID, ensureGroupWorkspace, openGroupPanelTab } from "./GroupPanelArtifact";
-import { FileMessageCard, FILE_MSG_REGEX } from "./FileMessageCard";
 import { formatSize } from "./filePreview";
+import { MessageRow, TypingRow } from "./GroupMessageRows";
+import { plainMentionRegexFor, senderTone } from "./groupMessageMeta";
 import { ContentEditableMentionInput, type MentionNode } from "../chat/input/ContentEditableMentionInput";
 import { MentionOverlay } from "../chat/input/MentionOverlay";
 import { useMention } from "../../hooks/useMention";
 import type { SuggestionItem } from "../chat/input/SuggestionMenu";
-import { extractMentions, MENTION_REGEX } from "../../utils/mentionConstants";
+import { extractMentions } from "../../utils/mentionConstants";
 import type { GroupAttachment, GroupMessage, GroupPolicy } from "../../types/group";
-import { toneClass, type IconTone } from "../../constants/iconTones";
 
 const POLICY_OPTIONS: { value: GroupPolicy; label: string }[] = [
   { value: "mention_only", label: "被提及回复" },
   { value: "smart", label: "智能判断" },
   { value: "mute", label: "免打扰" },
 ];
-
-/** RFC3339 → 友好时间（今日 HH:mm，否则 MM-dd HH:mm）。 */
-function formatTime(rfc3339: string): string {
-  const date = new Date(rfc3339);
-  if (Number.isNaN(date.getTime())) return "";
-  const now = new Date();
-  const sameDay =
-    date.getFullYear() === now.getFullYear() &&
-    date.getMonth() === now.getMonth() &&
-    date.getDate() === now.getDate();
-  const hm = `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
-  if (sameDay) return hm;
-  return `${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")} ${hm}`;
-}
 
 /** 同一自然日判定（消息分组 / 日期分隔线共用）。 */
 function isSameDay(a: string, b: string): boolean {
@@ -74,14 +60,6 @@ function dayLabel(rfc3339: string): string {
   if (diffDays === 1) return "昨天";
   const year = date.getFullYear() !== new Date().getFullYear() ? `${date.getFullYear()}年` : "";
   return `${year}${date.getMonth() + 1}月${date.getDate()}日`;
-}
-
-/** 发送者 → 语义色调（7 色 hash，稳定复现；对齐 iconTones 的飞书式克制多彩约定）。 */
-const SENDER_TONES: IconTone[] = ["blue", "green", "amber", "cyan", "violet", "orange", "rose"];
-function senderTone(senderId: string): IconTone {
-  let hash = 0;
-  for (let i = 0; i < senderId.length; i++) hash = (hash * 31 + senderId.charCodeAt(i)) >>> 0;
-  return SENDER_TONES[hash % SENDER_TONES.length];
 }
 
 /** 连续消息判定窗口：同一发送者在该间隔内 consecutive 发言合并为一组（主流 IM 分组体验）。 */
@@ -557,14 +535,16 @@ export function GroupChatView() {
       {/* 群资源 Canvas：workspace_path 指向群资源本地镜像（对齐智能体团队用法，
           复用通用文件树/编辑器；群面板（成员/文件）为其常驻标签页；
           路径未就绪（首次同步中）时不渲染） */}
-      {isCanvasOpen && groupWsPath && (
-        <CanvasView
-          workspacePath={groupWsPath}
-          width={canvasWidth}
-          setWidth={setCanvasWidth}
-          showHomeTools={false}
-        />
-      )}
+      <AnimatePresence>
+        {isCanvasOpen && groupWsPath && (
+          <CanvasView
+            workspacePath={groupWsPath}
+            width={canvasWidth}
+            setWidth={setCanvasWidth}
+            showHomeTools={false}
+          />
+        )}
+      </AnimatePresence>
 
       {/* 退出/解散确认（前端 Modal） */}
       <Modal
@@ -590,219 +570,3 @@ export function GroupChatView() {
   );
 }
 
-/** 响应中占位行：智能体正在生成回复（头像 + 角色名 + 动画点气泡，对齐成员消息版式）。 */
-function TypingRow({ name, tone }: { name: string; tone: IconTone }) {
-  return (
-    <div className="flex items-start gap-2">
-      <div
-        className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-xs font-semibold ${toneClass(tone).chip}`}
-      >
-        {name.slice(0, 1).toUpperCase()}
-      </div>
-      <div className="flex max-w-[70%] flex-col gap-0.5 items-start">
-        <span className="text-11 font-medium text-[var(--color-text-tertiary)]">{name}</span>
-        <div className="flex items-center gap-1.5 rounded-2xl rounded-tl-md bg-[var(--color-bg-panel)] px-3.5 py-2.5">
-          <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-[var(--color-text-tertiary)]" style={{ animationDelay: "0ms" }} />
-          <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-[var(--color-text-tertiary)]" style={{ animationDelay: "150ms" }} />
-          <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-[var(--color-text-tertiary)]" style={{ animationDelay: "300ms" }} />
-        </div>
-      </div>
-    </div>
-  );
-}
-
-/** 单条消息渲染：系统消息居中；自己右侧气泡、他人左侧带头像与昵称；
- *  grouped（接续上一条）时隐藏头像与昵称行、悬停显示时间（主流 IM 分组版式）。 */
-function MessageRow({
-  message,
-  myId,
-  grouped,
-  plainMentionRegex,
-}: {
-  message: GroupMessage;
-  myId: string;
-  grouped: boolean;
-  plainMentionRegex: RegExp | null;
-}) {
-  if (message.kind === "system" || message.sender_role === "system") {
-    return (
-      <div className="flex justify-center">
-        <span className="rounded-full bg-[var(--color-bg-active)] px-2.5 py-0.5 text-11 text-[var(--color-text-tertiary)]">
-          {message.content}
-        </span>
-      </div>
-    );
-  }
-
-  // 「我」仅指本实例真人发言（sender_role=user）；本实例智能体的回复（sender_role=auto，
-  // sender_id 同为本实例 peer_id）按群成员消息渲染，显示智能体角色名而非「我」。
-  const mine = message.sender_id === myId && message.sender_role === "user";
-  const initial = (message.sender_name || message.sender_id).slice(0, 1).toUpperCase();
-  // 文件分享消息（`[文件] name (size)`，单行）渲染为文件卡：查看预览 + 下载。
-  const fileMatch =
-    message.kind === "text" && !message.content.includes("\n")
-      ? message.content.match(FILE_MSG_REGEX)
-      : null;
-  // 新链路附件（message.attachments 元数据）：每项一张文件卡（图片内联缩略图）；
-  // 兜底正文恰为单行 `[文件]` 时不重复渲染正文（卡片即正文，兼容旧版本对端）。
-  const atts = message.attachments ?? [];
-  const bubbleClass = `break-words text-sm leading-relaxed ${
-    mine
-      ? "whitespace-pre-wrap rounded-2xl rounded-br-md bg-[var(--color-accent-subtle)] px-3.5 py-2 text-[var(--color-text-primary)]"
-      : "rounded-2xl rounded-tl-md bg-[var(--color-bg-panel)] px-3.5 py-2 text-[var(--color-text-primary)]"
-  }`;
-
-  return (
-    <div className={`group flex items-start gap-2 ${mine ? "flex-row-reverse" : ""}`}>
-      {grouped ? (
-        /* 接续消息：头像占位保持缩进对齐（Slack/Telegram 式分组） */
-        <div className="w-8 shrink-0" />
-      ) : (
-        <div
-          className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-xs font-semibold ${
-            mine
-              ? "bg-[var(--color-accent-subtle)] text-[var(--color-accent)]"
-              : toneClass(senderTone(message.sender_id)).chip
-          }`}
-        >
-          {initial}
-        </div>
-      )}
-      <div className={`flex min-w-0 max-w-[70%] flex-col gap-0.5 ${mine ? "items-end" : "items-start"}`}>
-        {!grouped && (
-          <div className="flex items-baseline gap-1.5">
-            <span className="text-11 font-medium text-[var(--color-text-tertiary)]">
-              {mine ? "我" : message.sender_name || message.sender_id}
-            </span>
-            <span className="text-10 text-[var(--color-text-quaternary)] tabular-nums">
-              {formatTime(message.timestamp)}
-            </span>
-          </div>
-        )}
-        <div className="flex items-center gap-1.5">
-          {mine && grouped && (
-            <span className="shrink-0 self-center text-10 tabular-nums text-[var(--color-text-quaternary)] opacity-0 transition-opacity group-hover:opacity-100">
-              {formatTime(message.timestamp)}
-            </span>
-          )}
-          {atts.length > 0 ? (
-            <div className={`flex flex-col gap-1.5 ${mine ? "items-end" : "items-start"}`}>
-              {!fileMatch && (
-                <div className={bubbleClass}>
-                  <MessageContent content={message.content} mine={mine} plainMentionRegex={plainMentionRegex} />
-                </div>
-              )}
-              {atts.map((a) => (
-                <FileMessageCard key={a.path} groupId={message.group_id} name={a.name} mine={mine} />
-              ))}
-            </div>
-          ) : fileMatch ? (
-            <FileMessageCard groupId={message.group_id} name={fileMatch[1]} mine={mine} />
-          ) : (
-            <div className={bubbleClass}>
-              <MessageContent content={message.content} mine={mine} plainMentionRegex={plainMentionRegex} />
-            </div>
-          )}
-          {!mine && grouped && (
-            <span className="shrink-0 self-center text-10 tabular-nums text-[var(--color-text-quaternary)] opacity-0 transition-opacity group-hover:opacity-100">
-              {formatTime(message.timestamp)}
-            </span>
-          )}
-        </div>
-      </div>
-    </div>
-  );
-}
-
-/** 群文件引用路径匹配：正文中的裸路径 `groups/g-<gid>/<文件名>`（群资源区引用），
- *  渲染为可点击文件 chip（点击下载）；gid 段限定 `g-` 前缀避免误伤普通文本。 */
-const GROUP_PATH_REGEX = /groups\/g-[0-9a-f][0-9a-f-]*\/[^\s`'"<>）)】，。；！？]+/gu;
-
-/** 消息正文渲染：@Name(agent_id=…) token 与裸 @成员名（智能体回复/REST 直发场景）统一高亮为
- *  mention pill（accent 底色，对齐主界面语义）；群文件裸路径渲染为可下载文件 chip；
- *  其余文本段：自己的消息维持纯文本，他人消息走 Markdown 渲染。 */
-function MessageContent({
-  content,
-  mine,
-  plainMentionRegex,
-}: {
-  content: string;
-  mine: boolean;
-  plainMentionRegex: RegExp | null;
-}) {
-  const matches: { idx: number; len: number; display: string; path?: string }[] = [];
-  for (const m of content.matchAll(MENTION_REGEX)) {
-    matches.push({ idx: m.index ?? 0, len: m[0].length, display: `@${m[1].trim()}` });
-  }
-  if (plainMentionRegex) {
-    for (const m of content.matchAll(plainMentionRegex)) {
-      matches.push({ idx: m.index ?? 0, len: m[0].length, display: `@${m[1]}` });
-    }
-  }
-  for (const m of content.matchAll(GROUP_PATH_REGEX)) {
-    const path = m[0];
-    matches.push({ idx: m.index ?? 0, len: path.length, display: path.split("/").pop() || path, path });
-  }
-  matches.sort((a, b) => a.idx - b.idx);
-  const parts: React.ReactNode[] = [];
-  let last = 0;
-  let key = 0;
-  for (const hit of matches) {
-    if (hit.idx < last) continue; // token 与裸名重叠时 token 优先
-    if (hit.idx > last) parts.push(<TextSegment key={`text-${key++}`} content={content.slice(last, hit.idx)} mine={mine} />);
-    parts.push(
-      hit.path ? (
-        <span
-          key={`file-${key++}`}
-          role="button"
-          aria-label={`下载文件 ${hit.display}`}
-          tabIndex={0}
-          onClick={() => {
-            const gid = hit.path!.split("/")[1];
-            void useGroupStore.getState().downloadFile(gid, hit.path!, hit.display);
-          }}
-          className="mx-0.5 inline-flex max-w-full cursor-pointer items-center gap-1 rounded-[4px] bg-[var(--color-bg-active)] px-1 py-px align-baseline font-medium text-[var(--color-accent)] transition-colors hover:bg-[var(--color-bg-hover)]"
-        >
-          <FileText size={12} className="shrink-0" />
-          <span className="truncate">{hit.display}</span>
-        </span>
-      ) : (
-        <span
-          key={`mention-${key++}`}
-          className="mx-0.5 rounded-[4px] bg-[var(--color-accent-subtle)] px-1 py-px font-medium text-[var(--color-accent)]"
-        >
-          {hit.display}
-        </span>
-      ),
-    );
-    last = hit.idx + hit.len;
-  }
-  if (last < content.length) parts.push(<TextSegment key={`text-${key++}`} content={content.slice(last)} mine={mine} />);
-  return <>{parts}</>;
-}
-
-/** 正则元字符转义（动态成员名拼接用）。 */
-function escapeRegExp(text: string): string {
-  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
-/** 裸 @ 成员名匹配正则：无 agent_id token 的 @名字（智能体回复/REST 直发）按成员名高亮。
- *  名字含空格时同时生成去空格变体（「Ava 主实例」↔「Ava主实例」）；长名优先，避免短名前缀遮蔽长名。 */
-function plainMentionRegexFor(names: string[]): RegExp | null {
-  const variants = new Set<string>();
-  for (const name of names) {
-    const trimmed = name.trim();
-    if (trimmed) variants.add(trimmed);
-    const collapsed = trimmed.replace(/\s+/g, "");
-    if (collapsed) variants.add(collapsed);
-  }
-  if (variants.size === 0) return null;
-  const alts = [...variants].sort((a, b) => b.length - a.length).map(escapeRegExp);
-  return new RegExp(`(?<![\\w@])@(${alts.join("|")})`, "gu");
-}
-
-/** 文本段：自己的消息纯文本（气泡容器已含 pre-wrap），其余经 Markdown 组件渲染。 */
-function TextSegment({ content, mine }: { content: string; mine: boolean }) {
-  if (mine) return <>{content}</>;
-  return <Markdown content={content} />;
-}

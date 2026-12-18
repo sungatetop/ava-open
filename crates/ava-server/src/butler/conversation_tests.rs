@@ -1,8 +1,10 @@
 //! `conversation` 模块单元测试（append/load 尾部窗口分页与关键词检索）。
 
 use super::{
-    append_in, load_since_in, load_window_in, search_in, ConversationEntry, CONVERSATION_FILE,
+    append_in, load_since_in, load_window_in, search_in, update_in, ConversationEntry,
+    TeamCardMeta, CONVERSATION_FILE,
 };
+use serde_json::json;
 use ava_harness::transcript::UserPartition;
 use serial_test::serial;
 use std::fs;
@@ -20,6 +22,7 @@ fn entry(content: &str) -> ConversationEntry {
         level: None,
         session_id: None,
         proposal: None,
+        card: None,
         ts: "1794021224229".to_string(),
     }
 }
@@ -180,4 +183,146 @@ fn legacy_machine_log_migrates_into_user_partition() {
     assert_eq!(entries.last().unwrap().content, "new-1");
     assert!(!legacy.exists(), "删除旧文件后不再回落机器级");
     let _ = fs::remove_dir_all(&dir);
+}
+
+// ── 团队卡片元信息与原位更新（ADR-013 D1 阶段 B） ─────────────────
+
+#[test]
+#[serial]
+fn team_card_meta_roundtrips_with_card_type_tag() {
+    let member = TeamCardMeta::Member {
+        name: "小张".to_string(),
+        role: "planner".to_string(),
+        background: Some("负责拆解任务".to_string()),
+        model: None,
+        removed: false,
+    };
+    let raw = serde_json::to_value(&member).unwrap();
+    assert_eq!(raw["card_type"], json!("member"), "tag 应区分成员卡/团队卡");
+    assert_eq!(raw["name"], json!("小张"));
+    assert_eq!(raw["removed"], json!(false));
+    assert!(raw.get("model").is_none(), "None 字段不序列化");
+    assert_eq!(
+        serde_json::from_value::<TeamCardMeta>(raw).unwrap(),
+        member,
+        "序列化往返应还原成员卡"
+    );
+
+    let team = TeamCardMeta::Team {
+        name: "攻坚队".to_string(),
+        topic: "修复登录".to_string(),
+        mode: "collaboration".to_string(),
+        coord_mode: Some("leader_driven".to_string()),
+        max_turns: Some(6),
+        workdir_mode: None,
+        member_entry_ids: vec!["e1".to_string(), "e2".to_string()],
+        status: "pending".to_string(),
+        team_id: None,
+    };
+    let raw = serde_json::to_value(&team).unwrap();
+    assert_eq!(raw["card_type"], json!("team"));
+    assert_eq!(raw["status"], json!("pending"));
+    assert_eq!(raw["member_entry_ids"], json!(["e1", "e2"]));
+    assert_eq!(serde_json::from_value::<TeamCardMeta>(raw).unwrap(), team);
+
+    // 摘要正文：raw 枚举值不本地化（前端映射）。
+    assert_eq!(member.summary(), "成员卡：小张 · planner");
+    assert_eq!(
+        team.summary(),
+        "团队卡：《攻坚队》 · collaboration · 2 位成员 · pending"
+    );
+}
+
+#[test]
+#[serial]
+fn legacy_entry_without_card_field_deserializes_to_none() {
+    // 阶段 B 之前落盘的旧条目无 card 字段：serde(default) 应还原为 None。
+    let line = r#"{"id":"e1","role":"user","kind":"text","content":"你好","ts":"1000"}"#;
+    let parsed: ConversationEntry = serde_json::from_str(line).unwrap();
+    assert_eq!(parsed.card, None);
+}
+
+#[test]
+#[serial]
+fn update_in_rewrites_matching_entry_and_keeps_others() {
+    let dir = seeded_dir("upd_hit", 3);
+    let partition = UserPartition::public(&dir);
+    let updated = update_in(&partition, "id-m1", |e| {
+        e.card = Some(TeamCardMeta::Member {
+            name: "小张".to_string(),
+            role: "worker".to_string(),
+            background: None,
+            model: None,
+            removed: false,
+        });
+        e.content = e
+            .card
+            .as_ref()
+            .map(TeamCardMeta::summary)
+            .unwrap_or_default();
+    })
+    .unwrap()
+    .expect("命中条目应返回更新后的值");
+    assert_eq!(updated.id, "id-m1");
+    assert_eq!(updated.content, "成员卡：小张 · worker");
+
+    // 其他条目原样保留；命中条目带卡片。
+    let all = super::load_in(&partition);
+    assert_eq!(all.len(), 3);
+    assert_eq!(all[0].content, "m0");
+    assert_eq!(all[1].content, "成员卡：小张 · worker");
+    assert_eq!(all[2].content, "m2");
+    assert!(all[0].card.is_none());
+    assert!(all[1].card.is_some());
+    assert!(all[2].card.is_none());
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+#[serial]
+fn update_in_keeps_corrupted_lines_untouched() {
+    let dir = seeded_dir("upd_corrupt", 2);
+    let file = dir.join(BUTLER_DIR).join(CONVERSATION_FILE);
+    {
+        use std::io::Write as _;
+        let mut f = fs::OpenOptions::new().append(true).open(&file).unwrap();
+        write!(f, "{{\"id\":\"broken\"").unwrap();
+    }
+    let partition = UserPartition::public(&dir);
+    let updated = update_in(&partition, "id-m0", |e| {
+        e.content = "已更新".to_string();
+    })
+    .unwrap();
+    assert!(updated.is_some());
+
+    // 损坏行原样保留，可解析条目仍 2 条且首条已更新。
+    let raw = fs::read_to_string(&file).unwrap();
+    assert!(raw.contains("{\"id\":\"broken\""), "损坏行应原样保留");
+    let (entries, _) = load_window_in(&partition, 0, 10);
+    assert_eq!(entries.len(), 2);
+    assert_eq!(entries[0].content, "已更新");
+    assert_eq!(entries[1].content, "m1");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+#[serial]
+fn update_in_miss_or_missing_file_returns_none() {
+    let dir = seeded_dir("upd_miss", 1);
+    let partition = UserPartition::public(&dir);
+    let updated = update_in(&partition, "id-nope", |e| {
+        e.content = "不应生效".to_string();
+    })
+    .unwrap();
+    assert!(updated.is_none(), "未命中返回 None");
+    assert_eq!(super::load_in(&partition)[0].content, "m0", "未命中不改写");
+    let _ = fs::remove_dir_all(&dir);
+
+    // 文件缺失：Ok(None)，不创建文件。
+    let empty = std::env::temp_dir().join(format!("ava_conv_upd_empty_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&empty);
+    let updated = update_in(&UserPartition::public(&empty), "id-x", |_| {}).unwrap();
+    assert!(updated.is_none());
+    assert!(!empty.join(BUTLER_DIR).join(CONVERSATION_FILE).exists());
+    let _ = fs::remove_dir_all(&empty);
 }

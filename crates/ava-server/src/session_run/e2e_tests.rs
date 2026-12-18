@@ -567,6 +567,7 @@ impl SessionRunHost {
             agent_prompt: Mutex::new(None),
             approval_metadata: Arc::new(Mutex::new(HashMap::new())),
             goal: None,
+            turn_source: std::sync::Arc::new(std::sync::atomic::AtomicU8::new(0)),
             todo_store_path: None,
             active_tools: Mutex::new(None),
             registry: Mutex::new(None),

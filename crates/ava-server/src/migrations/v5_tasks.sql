@@ -1,5 +1,4 @@
 -- v5: 自动化（tasks）表，统一存于 user.db
--- ScheduledTask 模型：描述 + 调度表达式（cron / */5m / at:ISO）+ 提示词 + 工作目录。
 -- status: Idle / Running / Success / Failed(<err>)；enabled 用 0/1 表示。
 
 CREATE TABLE IF NOT EXISTS tasks (

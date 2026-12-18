@@ -321,6 +321,10 @@ fn render_compat_body(request: &MessageRequest) -> Result<Value> {
     if let Some(temp) = request.temperature {
         body["temperature"] = json!(temp);
     }
+    // 核采样未配置不下发（DashScope OpenAI 兼容模式不接受 top_k，仅下发 top_p）。
+    if let Some(top_p) = request.top_p {
+        body["top_p"] = json!(top_p);
+    }
     if let Some(tools) = &request.tools {
         // OpenAI 兼容格式：每个工具包裹为 {"type":"function","function":{...}}，
         // 且 schema 字段名为 parameters（而非内部 input_schema）。

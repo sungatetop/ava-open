@@ -94,6 +94,13 @@ impl AnthropicClient {
         if let Some(temp) = request.temperature {
             body["temperature"] = json!(temp);
         }
+        // 采样面：Chat Completions 无对应概念，Anthropic 原生支持 top_p / top_k。
+        if let Some(top_p) = request.top_p {
+            body["top_p"] = json!(top_p);
+        }
+        if let Some(top_k) = request.top_k {
+            body["top_k"] = json!(top_k);
+        }
         Ok(body)
     }
 

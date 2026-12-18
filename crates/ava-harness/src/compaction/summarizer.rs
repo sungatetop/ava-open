@@ -210,6 +210,8 @@ impl Compactor for ProviderSummarizer {
                     stream: false,
                     stream_usage: true,
                     temperature: Some(0.0),
+                    top_p: None,
+                    top_k: None,
                     // 摘要是纯文本抽取任务，显式禁思考：思考型模型（Qwen3/DeepSeek 默认
                     // 开思考）会把 max_tokens 预算耗在 reasoning 上，content 被截成中段
                     // 残片甚至为空（实测 Qwen3.8-27B 8192 预算下 content 只剩无闭合标签

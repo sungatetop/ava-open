@@ -36,6 +36,8 @@ export interface Message {
   thinking?: string;
   /** 团队成员轮次编号（按「成员 × 轮次」分组独立时间轴） */
   teamTurn?: number;
+  /** goal 自动续跑轮次号（user 消息携带 → 渲染「继续目标」卡片而非普通气泡） */
+  goalRound?: number;
   /** AskUserQuestion 工具消息的提问/回答内容 */
   question?: { message: string; answer?: string; cancelled?: boolean };
   /** 子智能体消息（subagent_started / subagent_progress / subagent_done） */
@@ -144,4 +146,8 @@ export interface SendMessageOptions {
   /** 提交模式（对齐 dsh durable inbox）：`steer` 插话（缺省）/ `queue` 排队。
    * 排队模式在回合进行中允许附件/@提及/指令随消息入队（后端以完整消息本体 admit）。 */
   mode?: "steer" | "queue";
+  /** 强推发送（QueueDock 插话发送场景）：忙碌时后端取消当前回合，本输入暂存
+   * 待 run 收尾后立即拉起新回合消费（响应 forced=true）；空闲时等同普通发送。
+   * 单次请求替代旧「interrupt + send」两步组合，消除收尾与入队的竞态。 */
+  force?: boolean;
 }

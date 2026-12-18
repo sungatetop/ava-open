@@ -7,11 +7,16 @@
 use std::path::PathBuf;
 
 use axum::extract::{Path, Query, State};
+use axum::http::StatusCode;
 use axum::Json;
 use serde_json::{json, Value};
 
 use crate::SharedState;
-use ava_server::agent_team::model::{CoordMode, MemberPhase, MemberRole, TeamMember, TeamMode};
+use ava_harness::transcript::UserPartition;
+use ava_server::agent_team::model::{
+    CoordMode, MemberPhase, MemberRole, TeamMember, TeamMode, WorkdirMode,
+};
+use ava_server::middleware::Identity;
 
 /// 创建团队请求体。
 #[derive(serde::Deserialize)]
@@ -27,6 +32,9 @@ pub struct CreateTeamBody {
     /// 团队归属工作区路径（缺省 = 当前激活工作区；用户可在创建时切换）。
     #[serde(default)]
     pub workspace_path: Option<String>,
+    /// 工作目录模式（缺省 `teams_subdir`；ADR-013 D3）。
+    #[serde(default)]
+    pub workdir_mode: WorkdirMode,
 }
 
 #[derive(serde::Deserialize)]
@@ -50,6 +58,19 @@ async fn active_ws(state: &SharedState) -> PathBuf {
         .unwrap_or_else(|| state.workspace_root.clone())
 }
 
+/// 团队归属校验（ADR-008）：团队目录不在当前请求分区即 404。
+///
+/// 不区分「不存在」与「无权限」，避免跨用户探测团队 id 是否存在。判定只看目录
+/// 存在性，不读 `team.json`（避免为校验多一次 IO 与解析失败分支）。
+fn ensure_owned(partition: &UserPartition, team_id: &str) -> Result<(), (StatusCode, String)> {
+    let dir = partition.root().join("teams").join(team_id);
+    if dir.is_dir() {
+        Ok(())
+    } else {
+        Err((StatusCode::NOT_FOUND, format!("团队 {team_id} 不存在")))
+    }
+}
+
 /// 团队列表分页查询参数（`limit` 缺省返回全部；`search` 按 name/topic 过滤）。
 #[derive(Debug, serde::Deserialize)]
 pub struct ListTeamsQuery {
@@ -65,12 +86,19 @@ pub struct ListTeamsQuery {
 /// GET /v1/agent-teams：列出团队摘要（按创建时间降序，`offset`/`limit` 分页，`search` 过滤）。
 pub async fn list_agent_teams(
     State(state): State<SharedState>,
+    identity: Identity,
     Query(query): Query<ListTeamsQuery>,
 ) -> Result<Json<Value>, (axum::http::StatusCode, String)> {
     let ws = active_ws(&state).await;
     let (teams, total) = state
         .agent_teams
-        .list_paged(&ws, query.offset, query.limit, query.search.as_deref())
+        .list_paged(
+            identity.partition(),
+            &ws,
+            query.offset,
+            query.limit,
+            query.search.as_deref(),
+        )
         .map_err(|e| (axum::http::StatusCode::INTERNAL_SERVER_ERROR, e))?;
     Ok(Json(json!({ "teams": teams, "total": total })))
 }
@@ -78,9 +106,10 @@ pub async fn list_agent_teams(
 /// POST /v1/agent-teams：创建团队。
 ///
 /// 团队归属工作区缺省为当前激活工作区，前端可显式指定（用户切换工作空间）；
-/// 团队元数据统一落全局数据目录，归属仅决定公共工作空间 `<ws>/.teams/<teamId>/`。
+/// 团队元数据落当前登录用户分区（ADR-008），归属工作区仅决定公共工作空间位置。
 pub async fn create_agent_team(
     State(state): State<SharedState>,
+    identity: Identity,
     Json(body): Json<CreateTeamBody>,
 ) -> Result<Json<Value>, (axum::http::StatusCode, String)> {
     let ws = match body
@@ -109,6 +138,7 @@ pub async fn create_agent_team(
     let team = state
         .agent_teams
         .create(
+            identity.partition(),
             &ws,
             body.name,
             body.topic,
@@ -116,6 +146,7 @@ pub async fn create_agent_team(
             body.coord_mode,
             members,
             body.max_turns,
+            body.workdir_mode,
         )
         .map_err(|e| (axum::http::StatusCode::BAD_REQUEST, e))?;
     Ok(Json(serde_json::to_value(&team).unwrap_or(json!({}))))
@@ -124,15 +155,19 @@ pub async fn create_agent_team(
 /// GET /v1/agent-teams/{team_id}：团队详情（定义 + 状态）。
 pub async fn get_agent_team(
     State(state): State<SharedState>,
+    identity: Identity,
     Path(team_id): Path<String>,
 ) -> Result<Json<Value>, (axum::http::StatusCode, String)> {
+    ensure_owned(identity.partition(), &team_id)?;
     let ws = active_ws(&state).await;
     let (def, st) = state
         .agent_teams
-        .get(&ws, &team_id)
+        .get(identity.partition(), &ws, &team_id)
         .map_err(|e| (axum::http::StatusCode::NOT_FOUND, e))?;
     // 团队工作空间绝对路径（前端 Canvas 打开团队产物用）。
-    let workspace_path = state.agent_teams.workspace_path(&ws, &team_id);
+    let workspace_path = state
+        .agent_teams
+        .workspace_path(identity.partition(), &ws, &team_id);
     Ok(Json(json!({
         "team": def,
         "state": st,
@@ -143,12 +178,14 @@ pub async fn get_agent_team(
 /// DELETE /v1/agent-teams/{team_id}：删除团队。
 pub async fn delete_agent_team(
     State(state): State<SharedState>,
+    identity: Identity,
     Path(team_id): Path<String>,
 ) -> Result<Json<Value>, (axum::http::StatusCode, String)> {
+    ensure_owned(identity.partition(), &team_id)?;
     let ws = active_ws(&state).await;
     state
         .agent_teams
-        .delete(&ws, &team_id)
+        .delete(identity.partition(), &ws, &team_id)
         .await
         .map_err(|e| (axum::http::StatusCode::BAD_REQUEST, e))?;
     Ok(Json(json!({ "ok": true })))
@@ -189,12 +226,14 @@ pub async fn generate_agents(
 /// GET /v1/agent-teams/{team_id}/tasks：团队任务看板。
 pub async fn get_team_tasks(
     State(state): State<SharedState>,
+    identity: Identity,
     Path(team_id): Path<String>,
 ) -> Result<Json<Value>, (axum::http::StatusCode, String)> {
+    ensure_owned(identity.partition(), &team_id)?;
     let ws = active_ws(&state).await;
     let tasks = state
         .agent_teams
-        .tasks(&ws, &team_id)
+        .tasks(identity.partition(), &ws, &team_id)
         .map_err(|e| (axum::http::StatusCode::NOT_FOUND, e))?;
     Ok(Json(serde_json::to_value(tasks).unwrap_or(json!({}))))
 }
@@ -202,12 +241,14 @@ pub async fn get_team_tasks(
 /// GET /v1/agent-teams/{team_id}/consensus：团队共识状态。
 pub async fn get_team_consensus(
     State(state): State<SharedState>,
+    identity: Identity,
     Path(team_id): Path<String>,
 ) -> Result<Json<Value>, (axum::http::StatusCode, String)> {
+    ensure_owned(identity.partition(), &team_id)?;
     let ws = active_ws(&state).await;
     let consensus = state
         .agent_teams
-        .consensus(&ws, &team_id)
+        .consensus(identity.partition(), &ws, &team_id)
         .map_err(|e| (axum::http::StatusCode::NOT_FOUND, e))?;
     Ok(Json(serde_json::to_value(consensus).unwrap_or(json!({}))))
 }
@@ -215,12 +256,14 @@ pub async fn get_team_consensus(
 /// GET /v1/agent-teams/{team_id}/messages：团队消息流（视角化数据源）。
 pub async fn get_team_messages(
     State(state): State<SharedState>,
+    identity: Identity,
     Path(team_id): Path<String>,
 ) -> Result<Json<Value>, (axum::http::StatusCode, String)> {
+    ensure_owned(identity.partition(), &team_id)?;
     let ws = active_ws(&state).await;
     let messages = state
         .agent_teams
-        .messages(&ws, &team_id)
+        .messages(identity.partition(), &ws, &team_id)
         .map_err(|e| (axum::http::StatusCode::NOT_FOUND, e))?;
     Ok(Json(serde_json::to_value(messages).unwrap_or(json!([]))))
 }
@@ -228,13 +271,15 @@ pub async fn get_team_messages(
 /// POST /v1/agent-teams/{team_id}/start：启动团队运行。
 pub async fn start_agent_team(
     State(state): State<SharedState>,
+    identity: Identity,
     Path(team_id): Path<String>,
 ) -> Result<Json<Value>, (axum::http::StatusCode, String)> {
+    ensure_owned(identity.partition(), &team_id)?;
     let ws = active_ws(&state).await;
     state
         .agent_teams
         // 手动启动固定全员（only=None）；mention 定向启动走 intervene 链路。
-        .start(&ws, &team_id, /*only*/ None)
+        .start(identity.partition(), &ws, &team_id, /*only*/ None)
         .await
         .map_err(|e| (axum::http::StatusCode::BAD_REQUEST, e))?;
     Ok(Json(json!({ "ok": true })))
@@ -243,8 +288,10 @@ pub async fn start_agent_team(
 /// POST /v1/agent-teams/{team_id}/stop：停止团队运行。
 pub async fn stop_agent_team(
     State(state): State<SharedState>,
+    identity: Identity,
     Path(team_id): Path<String>,
 ) -> Result<Json<Value>, (axum::http::StatusCode, String)> {
+    ensure_owned(identity.partition(), &team_id)?;
     state
         .agent_teams
         .stop(&team_id)
@@ -268,13 +315,15 @@ pub struct LinkTodoBody {
 /// POST /v1/agent-teams/{team_id}/tasks/{task_id}/link-todo：关联用户任务。
 pub async fn link_team_task_todo(
     State(state): State<SharedState>,
+    identity: Identity,
     Path((team_id, task_id)): Path<(String, String)>,
     Json(body): Json<LinkTodoBody>,
 ) -> Result<Json<Value>, (axum::http::StatusCode, String)> {
+    ensure_owned(identity.partition(), &team_id)?;
     let ws = active_ws(&state).await;
     state
         .agent_teams
-        .link_task_to_todo(&ws, &team_id, &task_id, &body.todo_id)
+        .link_task_to_todo(identity.partition(), &ws, &team_id, &task_id, &body.todo_id)
         .map_err(|e| (axum::http::StatusCode::BAD_REQUEST, e))?;
     Ok(Json(json!({ "ok": true })))
 }
@@ -282,12 +331,14 @@ pub async fn link_team_task_todo(
 /// POST /v1/agent-teams/{team_id}/tasks/{task_id}/export：导出为自动化任务。
 pub async fn export_team_task(
     State(state): State<SharedState>,
+    identity: Identity,
     Path((team_id, task_id)): Path<(String, String)>,
 ) -> Result<Json<Value>, (axum::http::StatusCode, String)> {
+    ensure_owned(identity.partition(), &team_id)?;
     let ws = active_ws(&state).await;
     let exported_id = state
         .agent_teams
-        .export_task(&ws, &team_id, &task_id)
+        .export_task(identity.partition(), &ws, &team_id, &task_id)
         .await
         .map_err(|e| (axum::http::StatusCode::BAD_REQUEST, e))?;
     Ok(Json(json!({ "ok": true, "exported_task_id": exported_id })))
@@ -297,13 +348,15 @@ pub async fn export_team_task(
 /// 消息，停止态按 mention 定向自动启动）。
 pub async fn intervene_agent_team(
     State(state): State<SharedState>,
+    identity: Identity,
     Path(team_id): Path<String>,
     Json(body): Json<InterventionBody>,
 ) -> Result<Json<Value>, (axum::http::StatusCode, String)> {
+    ensure_owned(identity.partition(), &team_id)?;
     let ws = active_ws(&state).await;
     state
         .agent_teams
-        .send_intervention(&ws, &team_id, &body.text)
+        .send_intervention(identity.partition(), &ws, &team_id, &body.text)
         .await
         .map_err(|e| (axum::http::StatusCode::BAD_REQUEST, e))?;
     Ok(Json(json!({ "ok": true })))

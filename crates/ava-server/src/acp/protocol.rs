@@ -311,9 +311,11 @@ pub async fn on_prompt(
     let task_cx = cx.clone();
     let task_approver = Arc::clone(&session.approver);
     let mut cancel_rx = session.cancel_rx();
+    // 程序化路径（ACP 无请求身份上下文）：spawn 期捕获座位分区（显式化）。
+    let partition = sessions.partition_for_current();
     cx.spawn(async move {
         // 先订阅后启动（避免丢事件）。
-        let mut rx = match sessions.subscribe(&sid).await {
+        let mut rx = match sessions.subscribe(&partition, &sid).await {
             Ok(rx) => rx,
             Err(e) => {
                 task_approver.clear_connection().await;
@@ -356,7 +358,7 @@ pub async fn on_prompt(
                 // 消费至终态事件（run_end{outcome:"interrupted"}）。
                 _ = cancel_rx.changed() => {
                     if *cancel_rx.borrow() {
-                        let _ = sessions.interrupt(&sid).await;
+                        let _ = sessions.interrupt(&partition, &sid).await;
                     }
                 }
                 event = rx.recv() => {

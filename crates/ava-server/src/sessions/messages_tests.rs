@@ -17,6 +17,7 @@ fn msg_item(
             content: vec![TranscriptBlock::Text {
                 text: text.to_string(),
             }],
+            source: None,
         }),
         result: None,
         subtype: None,

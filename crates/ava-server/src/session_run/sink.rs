@@ -102,6 +102,9 @@ pub(crate) struct RunScope {
     pub max_window: u32,
     /// 本轮改动记录器（deliverables 一期；`None` = 未装配，零开销）。
     pub changes: Option<Arc<super::changes::TurnChangesRecorder>>,
+    /// goal 续跑轮预留（`source == Goal` 时非空）：装配时登记 bridge 落盘槽，
+    /// 主输入 user item 落盘带 `TranscriptSource::Goal`（落盘即准入）。
+    pub goal_round: Option<(String, u32)>,
 }
 
 /// run 静态上下文（host 一次性构造；per-run 字段经 [`RunScope`] 轮换）。
@@ -121,9 +124,6 @@ pub(crate) struct RunSinkCtx {
     /// 差值累积（资源闸门读数与 transcript 重放一致），follow-up poll 守卫链
     /// 输入（`None` = 未装配，零开销）。
     pub goal: Option<Arc<GoalFollowUp>>,
-    /// 会话投影驱动器（投影契约 Phase 2）：run 收尾读取 TurnStats 视图差值
-    /// 同步 goal 资源闸门（与 append 观察者共享同一驱动器实例）。
-    pub projection: Arc<Mutex<crate::session_projection::SessionProjectionDriver>>,
     /// veto 等宿主已自行发射终态单帧的分支置位：抑制内核随后 AgentEnd 的
     /// 重复投影（取走一次，仅影响紧随的本次 AgentEnd）。
     pub suppress_agent_end: AtomicBool,
@@ -207,6 +207,12 @@ impl RunSink {
             run_open: true,
             ..Default::default()
         };
+        // 续跑守卫输入按 run 隔离：上一 run 的终态（尤其 interrupted）不得跨
+        // run 残留，否则用户重新发消息开启的新 run 在轮末仍读到旧状态，goal
+        // 永不续跑（实测：中断一次后新建目标的首个 run 不续跑）。
+        if let Some(goal) = &self.ctx.goal {
+            goal.reset_turn_status();
+        }
     }
 
     /// 取走 AgentEnd 投影抑制标志（veto 分支已自行发射终态单帧时置位；
@@ -267,9 +273,8 @@ impl RunSink {
     fn turn_start_uuid(&self, meta_uuid: Option<&str>) -> String {
         let scope = self.scope();
         match scope.source {
-            RunSource::User | RunSource::Butler | RunSource::Delegated | RunSource::Retry => {
-                scope.turn_uuid.clone()
-            }
+            RunSource::User | RunSource::Goal | RunSource::Butler | RunSource::Delegated
+            | RunSource::Retry => scope.turn_uuid.clone(),
             RunSource::Meta => meta_uuid.unwrap_or(&scope.turn_uuid).to_string(),
         }
     }
@@ -901,9 +906,8 @@ impl RunSink {
                 TurnReason::Completed => "completed",
             }
         };
-        // goal 续跑守卫链输入：终态在 run 收尾写入、下一 run 的 follow-up
-        // poll 读取——错误/
-        // 中断 run 不触发 poll，唯有此处写入才能让熔断/中断停续跨 run 生效。
+        // goal 续跑判定输入：终态在 run 收尾写入，idle 收尾拉起判定读取——
+        // 错误/中断 run 不拉起，唯有此处写入才能让熔断/中断让行跨 run 生效。
         if let Some(goal) = &self.ctx.goal {
             goal.observe_turn_status(outcome);
         }
@@ -915,37 +919,17 @@ impl RunSink {
         } else {
             None
         };
-        // TurnStats 投影快照（落盘前）：与落盘后的视图差值即本 run 的资源增量。
-        let stats_before = self
-            .ctx
-            .projection
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .turn_stats_view();
         let uuid = self
             .ctx
             .bridge
             .record_run_result(outcome, context, error.as_deref());
-        // goal 资源闸门同步（投影契约 Phase 2）：result item 落盘已由投影观察者
-        // 折叠，before/after 视图差值经 `observe_turn_stats` 累积（saturating_sub
-        // 防视图回退）——读数与 transcript 重放一致，goal.json 丢失后可由
-        // goal_change 事件流重建。此处不持 transcript 锁（record_run_result
-        // 已返回），与观察者路径的 transcript → driver 锁序无环。
+        // goal 续跑判定输入同步：终态在 run 收尾写入，idle 收尾拉起判定
+        // （`decide_pull_after_run`）读取——错误/中断 run 不拉起，熔断迁移
+        // 也以此状态为触发输入。
         if let Some(goal) = &self.ctx.goal {
-            let stats_after = self
-                .ctx
-                .projection
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .turn_stats_view();
-            goal.observe_turn_stats(
-                stats_after
-                    .turns_executed
-                    .saturating_sub(stats_before.turns_executed),
-                stats_after
-                    .tokens_used
-                    .saturating_sub(stats_before.tokens_used),
-            );
+            // 工具路径（UpdateGoal 自主 complete / blocked）只落盘不广播，
+            // run 收尾统一补发一次当前快照，避免前端 GoalBar 停在旧状态。
+            goal.broadcast_current();
         }
         // 中断终态 marker（R2）：interrupted result item 投影为「任务已手动终止」
         // notice，经 message_upserted 下发——与 reload 同源投影（item_to_message），

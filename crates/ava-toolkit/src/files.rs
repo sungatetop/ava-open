@@ -1,4 +1,4 @@
-﻿//! 文件工具：ReadFile / WriteFile / EditFile / ListDir。
+//! 文件工具：ReadFile / WriteFile / EditFile / ListDir。
 //!
 //! ReadFile 返回带行号的分页内容，大文件窗口化；只做 UTF-8 文本直读，不做
 //! 文档格式转换（二进制/文档内容由模型自选工具或写代码处理）。
@@ -103,16 +103,16 @@ impl AgentTool for ReadFile {
             // 缓存目录，工作区之外），相对路径仍相对主根。只做 UTF-8 文本直读，
             // 不做文档格式转换——二进制/文档内容由模型自选工具或写代码处理。
             let (abs, display) = workspace.resolve_any(path);
+            // 失败必须走 Err(ToolFailure)：走 Ok({"error": …}) 时 harness 会判
+            // is_error=false，UI 上把失败步骤渲染成成功（C-5），模型也拿不到错误标记。
             if !abs.is_file() {
-                return Ok(finalize(json!({ "error": format!("not a file: {path}") })));
+                return Err(ToolFailure::message(format!("not a file: {path}")));
             }
 
             let content = match std::fs::read_to_string(&abs) {
                 Ok(text) => text,
                 Err(e) if e.kind() == std::io::ErrorKind::InvalidData => {
-                    return Ok(finalize(json!({
-                        "error": "file is not valid UTF-8 text"
-                    })));
+                    return Err(ToolFailure::message("file is not valid UTF-8 text"));
                 }
                 Err(e) => return Err(ToolFailure::message(format!("read failed: {e}"))),
             };
@@ -204,7 +204,7 @@ impl AgentTool for WriteFile {
             let path = arg_str(&arguments, "path", "WriteFile")?;
             let content = arg_str(&arguments, "content", "WriteFile")?;
             let Resolved::Within { abs, rel } = workspace.resolve(path) else {
-                return Ok(finalize(json!({ "error": "path escapes the workspace" })));
+                return Err(ToolFailure::message("path escapes the workspace"));
             };
             // diff 详情：before 为旧文件内容
             //（新建为 null）。
@@ -272,12 +272,12 @@ impl AgentTool for EditFile {
             let old = arg_str(&arguments, "old_string", "EditFile")?;
             let new = arg_str(&arguments, "new_string", "EditFile")?;
             let Resolved::Within { abs, rel } = workspace.resolve(path) else {
-                return Ok(finalize(json!({ "error": "path escapes the workspace" })));
+                return Err(ToolFailure::message("path escapes the workspace"));
             };
             let content =
                 std::fs::read_to_string(&abs).map_err(|e| ToolFailure::message(format!("read failed: {e}")))?;
             if !content.contains(old) {
-                return Ok(finalize(json!({ "error": "old_string not found" })));
+                return Err(ToolFailure::message("old_string not found"));
             }
             let updated = content.replacen(old, new, 1);
             std::fs::write(&abs, &updated)

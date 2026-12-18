@@ -4,15 +4,9 @@
 use super::prompt::{mention_injection, plugin_mention_unavailable};
 use super::*;
 use crate::acp::permissions::DenyApprover;
-use crate::sessions::continuation::{block_goal_on_turn_error, goal_error_turn, GoalFollowUp};
 use crate::utils::parse_subagent_result;
 use ava_harness::tools::ports::{DirectoryRequester, PlanApprover, QuestionAsker};
 use serial_test::serial;
-
-/// goal 测试用旁路 emitter（不消费事件）。
-fn goal_test_emitter() -> crate::session_run::SessionEventEmitter {
-    Arc::new(|_: &crate::session_run::SessionEvent| {})
-}
 
 #[test]
 #[serial]
@@ -42,133 +36,6 @@ fn parse_subagent_result_supports_both_contracts() {
         parse_subagent_result(&serde_json::json!({"output": "x"})),
         None
     );
-}
-
-#[test]
-#[serial]
-fn advance_goal_tracks_tokens_via_projection_diff() {
-    let dir = std::env::temp_dir().join(format!("ava_goaladv_{}", std::process::id()));
-    let _ = std::fs::create_dir_all(&dir);
-    let store = ava_harness::transcript::goal::GoalStore::new(&dir, Path::new("/tmp/gw"), None);
-    store
-        .save(&ava_harness::transcript::goal::GoalState::new(
-            "g".into(),
-            Some(10_000),
-        ))
-        .unwrap();
-    // 轮次与 token 由 run 收尾的 TurnStats 投影差值累积（observe_turn_stats）。
-    let follow_up = GoalFollowUp::new(store.clone(), goal_test_emitter(), true);
-    follow_up.observe_turn_stats(2, 160);
-    let g = store.load().unwrap();
-    assert_eq!(g.tokens_used, 160);
-    assert_eq!(g.turns_executed, 2);
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
-#[serial]
-fn advance_goal_budget_limit_stops_continuation() {
-    let dir = std::env::temp_dir().join(format!("ava_goaladv_b_{}", std::process::id()));
-    let _ = std::fs::create_dir_all(&dir);
-    let store = ava_harness::transcript::goal::GoalStore::new(&dir, Path::new("/tmp/gw"), None);
-    store
-        .save(&ava_harness::transcript::goal::GoalState::new(
-            "g".into(),
-            Some(100),
-        ))
-        .unwrap();
-    // 投影差值累积 100 token 触发预算上限 → 状态转 BudgetLimited（turn 收口
-    // 判定前经 wrapup 通道注入收尾引导，同 turn 注入不唤醒）。
-    let follow_up = GoalFollowUp::new(store.clone(), goal_test_emitter(), true);
-    follow_up.observe_turn_stats(1, 100);
-    let g = store.load().unwrap();
-    assert_eq!(
-        g.status,
-        ava_harness::transcript::goal::GoalStatus::BudgetLimited
-    );
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
-#[serial]
-fn observe_turn_stats_ignores_inactive() {
-    let dir = std::env::temp_dir().join(format!("ava_goaladv_i_{}", std::process::id()));
-    let _ = std::fs::create_dir_all(&dir);
-    let store = ava_harness::transcript::goal::GoalStore::new(&dir, Path::new("/tmp/gw"), None);
-    let mut goal = ava_harness::transcript::goal::GoalState::new("g".into(), None);
-    goal.complete();
-    store.save(&goal).unwrap();
-    // 非 active 目标不累积资源。
-    let follow_up = GoalFollowUp::new(store.clone(), goal_test_emitter(), true);
-    follow_up.observe_turn_stats(1, 100);
-    assert_eq!(store.load().unwrap().tokens_used, 0);
-    assert_eq!(store.load().unwrap().turns_executed, 0);
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
-#[serial]
-fn goal_error_turn_classification() {
-    // 错误集命中：熔断。
-    for status in [
-        "model_error",
-        "prompt_too_long",
-        "reactive_compact_failed",
-        "hook_blocked",
-        "max_turns_exceeded",
-        "budget_exceeded",
-    ] {
-        assert!(goal_error_turn(status), "{status} 应命中错误集");
-    }
-    // 正常完成续跑；用户中断不迁移也不续跑。
-    assert!(!goal_error_turn("completed"));
-    assert!(!goal_error_turn("interrupted"));
-}
-
-#[test]
-#[serial]
-fn goal_error_turn_blocks_active_goal_once() {
-    let dir = std::env::temp_dir().join(format!("ava_goalerr_{}", std::process::id()));
-    let _ = std::fs::create_dir_all(&dir);
-    let store = ava_harness::transcript::goal::GoalStore::new(&dir, Path::new("/tmp/gw"), None);
-    store
-        .save(&ava_harness::transcript::goal::GoalState::new(
-            "目标".into(),
-            None,
-        ))
-        .unwrap();
-    // Active goal 命中错误回合：一次性迁移 Blocked，原因记录错误来源。
-    assert!(block_goal_on_turn_error(&store, "model_error"));
-    let goal = store.load().unwrap();
-    assert_eq!(
-        goal.status,
-        ava_harness::transcript::goal::GoalStatus::Blocked
-    );
-    assert_eq!(
-        goal.last_block_reason.as_deref(),
-        Some("turn_error: model_error")
-    );
-    // 已 Blocked 不再迁移（幂等），resume 可恢复为 Active。
-    assert!(!block_goal_on_turn_error(&store, "model_error"));
-    let mut goal = store.load().unwrap();
-    assert!(goal.resume());
-    assert_eq!(
-        goal.status,
-        ava_harness::transcript::goal::GoalStatus::Active
-    );
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
-#[serial]
-fn goal_error_turn_ignores_missing_goal() {
-    let dir = std::env::temp_dir().join(format!("ava_goalerr_miss_{}", std::process::id()));
-    let _ = std::fs::create_dir_all(&dir);
-    let store = ava_harness::transcript::goal::GoalStore::new(&dir, Path::new("/tmp/gw"), None);
-    // 无 goal 时熔断为 no-op。
-    assert!(!block_goal_on_turn_error(&store, "model_error"));
-    assert!(store.load().is_none());
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 fn def() -> ava_toolkit::ExpertDef {
@@ -497,7 +364,10 @@ impl PlanApprover for NoPlan {
 
 /// 离线最小 SessionService：mock provider + 空专家存储，不发起任何网络调用
 /// （DuckDuckGo 探测快速失败跳过）。
-fn test_service(name: &str) -> Arc<SessionService> {
+///
+/// `pub(crate)`：其他模块的测试装配需要包住它的服务（如 butler 团队工具要构造
+/// `AgentTeamService`，而该服务的只读路径用不到引擎能力）。
+pub(crate) fn test_service(name: &str) -> Arc<SessionService> {
     Arc::new(test_service_value(name, Arc::new(NoExperts)))
 }
 
@@ -658,7 +528,9 @@ async fn context_usage_falls_back_to_transcript_when_handle_has_no_baseline() {
         .await
         .unwrap();
     // 激活句柄但不跑任何回合：meter 无锚点无账面（measure 返回 None）。
-    svc.get_or_load_handle(&created.id).await.unwrap();
+    svc.get_or_load_handle(&public_partition(&svc), &created.id)
+        .await
+        .unwrap();
 
     // 向 transcript 追加一条带 usage 快照的 result item（模拟历史轮落盘）。
     let path = crate::utils::transcript::find_session_path(&public_partition(&svc), &created.id)
@@ -805,6 +677,7 @@ fn branch_item(
         message: Some(ava_harness::transcript::TranscriptMessage {
             role,
             content: Vec::new(),
+            source: None,
         }),
         result: None,
         subtype: None,
@@ -1110,7 +983,9 @@ async fn create_butler_lands_in_reserved_dir_and_excluded_from_list() {
             .as_deref(),
         Some(created.id.as_str())
     );
-    svc.get_or_load_handle(&created.id).await.unwrap();
+    svc.get_or_load_handle(&public_partition(&svc), &created.id)
+        .await
+        .unwrap();
 
     // 主列表排除；get 单点可见。
     assert!(svc
@@ -1170,7 +1045,7 @@ async fn explicit_title_survives_materialization() {
     svc.rename(&public_partition(&svc), &created.id, "重构支付模块")
         .await
         .unwrap();
-    svc.materialize_pending_meta(&created.id);
+    svc.materialize_pending_meta(&public_partition(&svc), &created.id);
     let saved = svc.load_meta(&public_partition(&svc));
     let m = saved
         .get(&created.id)
@@ -1466,6 +1341,44 @@ async fn load_meta_persists_rebuilt_index_when_missing() {
     let _ = std::fs::remove_dir_all(&svc.data_dir);
 }
 
+/// 索引完好但缺单条目（历史损坏恢复遗漏/转正漏写）：heal_missing_meta 从
+/// transcript 合成条目并回写缓存，会话可续聊；无 transcript 的 id 维持
+/// 「未知会话」语义。
+#[tokio::test]
+async fn heal_missing_meta_restores_orphaned_transcript() {
+    let svc = test_service("meta_heal_missing_entry");
+    svc.attach_run_host(test_pipeline(&svc));
+    let created = svc
+        .create(&public_partition(&svc), None, "chat")
+        .await
+        .unwrap();
+    let id = created.id;
+
+    // 模拟索引缺单条目：整表读出后仅删除该条目并写回（文件本身完好，
+    // 不触发 load_meta 的损坏重建分支）。
+    let mut all = svc.load_meta(&public_partition(&svc));
+    all.remove(&id);
+    svc.save_meta(&public_partition(&svc), &all);
+    assert!(
+        !svc.load_meta(&public_partition(&svc)).contains_key(&id),
+        "前置：该会话条目已缺失且索引可解析"
+    );
+
+    let healed = svc
+        .heal_missing_meta(&public_partition(&svc), &id)
+        .expect("transcript 在盘应合成条目");
+    assert_eq!(healed.title, "新会话", "标题无法从 transcript 反推，降级");
+    assert_eq!(healed.session_type, "chat");
+    // 回写落盘：后续 load_meta 直接命中，无需再次扫描。
+    assert!(
+        svc.load_meta(&public_partition(&svc)).contains_key(&id),
+        "合成条目应回写派生缓存"
+    );
+    // 无 transcript 的 id（含未转正 lazy 会话）维持未知语义。
+    assert!(svc.heal_missing_meta(&public_partition(&svc), "0xdead-00000001").is_none());
+    let _ = std::fs::remove_dir_all(&svc.data_dir);
+}
+
 /// 重建时 workspace_path 从注册表反查真实路径：编码目录名不可逆（路径内 `-`
 /// 与分隔符折叠同字符），注册表 id=project_dir_for(path) 是精确映射；未注册
 /// 目录降级为目录名（历史事故形态：侧栏分组显示编码指纹名）。
@@ -1621,7 +1534,7 @@ async fn pending_meta_materializes_into_sessions_meta() {
         .create_chat(&public_partition(&svc), None)
         .await
         .unwrap();
-    svc.materialize_pending_meta(&created.id);
+    svc.materialize_pending_meta(&public_partition(&svc), &created.id);
     let saved = svc.load_meta(&public_partition(&svc));
     let m = saved
         .get(&created.id)
@@ -1634,7 +1547,7 @@ async fn pending_meta_materializes_into_sessions_meta() {
         "转正后登记应清空"
     );
     // 幂等：已转正会话再次调用为 no-op（不 panic、meta 不回退）。
-    svc.materialize_pending_meta(&created.id);
+    svc.materialize_pending_meta(&public_partition(&svc), &created.id);
     assert!(svc
         .load_meta(&public_partition(&svc))
         .contains_key(&created.id));
@@ -1652,7 +1565,7 @@ async fn list_includes_meta_only_sessions_without_jsonl() {
         .create_chat(&public_partition(&svc), None)
         .await
         .unwrap();
-    svc.materialize_pending_meta(&created.id);
+    svc.materialize_pending_meta(&public_partition(&svc), &created.id);
     // 窗口态：pending 已清空、jsonl 未创建。
     assert!(
         svc.take_pending_meta(&public_partition(&svc), &created.id)
@@ -1730,9 +1643,12 @@ async fn default_model_read_chain_selection_then_policy_then_fallback() {
 
     // 未装配策略存储：策略级跳过，直接回退装配期兜底。
     let plain = test_service_value("chain_plain", Arc::new(NoExperts));
-    assert_eq!(plain.resolve_default_model(None), "test:mock");
     assert_eq!(
-        plain.resolve_default_model(Some("no-such-session")),
+        plain.resolve_default_model(&public_partition(&plain), None),
+        "test:mock"
+    );
+    assert_eq!(
+        plain.resolve_default_model(&public_partition(&plain), Some("no-such-session")),
         "test:mock"
     );
 
@@ -1745,7 +1661,10 @@ async fn default_model_read_chain_selection_then_policy_then_fallback() {
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .register_route_model(rec, Arc::new(MockProvider));
-    assert_eq!(svc.resolve_default_model(None), "local:m1");
+    assert_eq!(
+        svc.resolve_default_model(&public_partition(&svc), None),
+        "local:m1"
+    );
     svc.attach_run_host(test_pipeline(&svc));
 
     // 会话内选择（级别 2，pending 会话登记）覆盖策略级。
@@ -1755,15 +1674,24 @@ async fn default_model_read_chain_selection_then_policy_then_fallback() {
         .unwrap();
     svc.set_model_selection(&public_partition(&svc), &created.id, Some("test:mock"))
         .unwrap();
-    assert_eq!(svc.resolve_default_model(Some(&created.id)), "test:mock");
+    assert_eq!(
+        svc.resolve_default_model(&public_partition(&svc), Some(&created.id)),
+        "test:mock"
+    );
     // 清除选择 → 回落策略级。
     svc.set_model_selection(&public_partition(&svc), &created.id, None)
         .unwrap();
-    assert_eq!(svc.resolve_default_model(Some(&created.id)), "local:m1");
+    assert_eq!(
+        svc.resolve_default_model(&public_partition(&svc), Some(&created.id)),
+        "local:m1"
+    );
     // 策略未设置 → 级别 3.5 回退本分区首个启用的对话模型：账号已配置模型但
     // 未指定对话默认时仍可建会话（不再落到装配期兜底并报找不到 Provider）。
     store.policy_set(&p, "conversation", "").unwrap();
-    assert_eq!(svc.resolve_default_model(None), "local:m1");
+    assert_eq!(
+        svc.resolve_default_model(&public_partition(&svc), None),
+        "local:m1"
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -1783,21 +1711,24 @@ fn resolve_title_model_policy_precedence() {
 
     // 未装配策略存储 → 装配期兜底。
     let plain = test_service_value("title_plain", Arc::new(NoExperts));
-    assert_eq!(super::autotitle::resolve_title_model(&plain), "test:mock");
+    assert_eq!(
+        super::autotitle::resolve_title_model(&plain, &p),
+        "test:mock"
+    );
 
     // 装配存储但无策略行 → 兜底。
     let svc = Arc::new(
         test_service_value("title_none", Arc::new(NoExperts)).with_model_store(Arc::clone(&store)),
     );
-    assert_eq!(super::autotitle::resolve_title_model(&svc), "test:mock");
+    assert_eq!(super::autotitle::resolve_title_model(&svc, &p), "test:mock");
 
     // 仅 conversation → 回退 conversation。
     store.policy_set(&p, "conversation", "local:conv").unwrap();
-    assert_eq!(super::autotitle::resolve_title_model(&svc), "local:conv");
+    assert_eq!(super::autotitle::resolve_title_model(&svc, &p), "local:conv");
 
     // autotitle 优先。
     store.policy_set(&p, "autotitle", "local:title").unwrap();
-    assert_eq!(super::autotitle::resolve_title_model(&svc), "local:title");
+    assert_eq!(super::autotitle::resolve_title_model(&svc, &p), "local:title");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -1881,7 +1812,10 @@ async fn retry_requires_retriable_error_tail_with_user_anchor() {
         .create_chat(&public_partition(&svc), None)
         .await
         .unwrap();
-    let handle = svc.get_or_load_handle(&done.id).await.unwrap();
+    let handle = svc
+        .get_or_load_handle(&public_partition(&svc), &done.id)
+        .await
+        .unwrap();
     {
         let mut session = handle
             .transcript
@@ -1893,6 +1827,7 @@ async fn retry_requires_retriable_error_tail_with_user_anchor() {
     }
     let err = svc
         .retry(
+            &public_partition(&svc),
             &done.id, /*model*/ None, /*reasoning_effort*/ None,
         )
         .await
@@ -1908,7 +1843,10 @@ async fn retry_requires_retriable_error_tail_with_user_anchor() {
         .create_chat(&public_partition(&svc2), None)
         .await
         .unwrap();
-    let handle2 = svc2.get_or_load_handle(&broken.id).await.unwrap();
+    let handle2 = svc2
+        .get_or_load_handle(&public_partition(&svc2), &broken.id)
+        .await
+        .unwrap();
     let user_uuid = {
         let mut session = handle2
             .transcript
@@ -1919,6 +1857,7 @@ async fn retry_requires_retriable_error_tail_with_user_anchor() {
         u
     };
     svc2.retry(
+        &public_partition(&svc2),
         &broken.id, /*model*/ None, /*reasoning_effort*/ None,
     )
     .await
@@ -1969,7 +1908,10 @@ async fn retry_requires_retriable_error_tail_with_user_anchor() {
         .create_chat(&public_partition(&svc3), None)
         .await
         .unwrap();
-    let handle3 = svc3.get_or_load_handle(&empty.id).await.unwrap();
+    let handle3 = svc3
+        .get_or_load_handle(&public_partition(&svc3), &empty.id)
+        .await
+        .unwrap();
     handle3
         .transcript
         .lock()
@@ -1978,6 +1920,7 @@ async fn retry_requires_retriable_error_tail_with_user_anchor() {
         .unwrap();
     let err = svc3
         .retry(
+            &public_partition(&svc3),
             &empty.id, /*model*/ None, /*reasoning_effort*/ None,
         )
         .await
@@ -2006,6 +1949,7 @@ fn projection_baseline_cold_read_writes_then_hits_disk_cache() {
             content: vec![ava_harness::transcript::TranscriptBlock::Text {
                 text: "hello".to_string(),
             }],
+            source: None,
         }),
         result: None,
         subtype: None,

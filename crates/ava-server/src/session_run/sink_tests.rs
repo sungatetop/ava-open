@@ -55,6 +55,7 @@ fn ctx(bridge: TranscriptBridge, emit: SessionEventEmitter) -> RunSinkCtx {
             input_text: "你好".into(),
             source: RunSource::User,
             turn_uuid,
+            goal_round: None,
             initial_user_count: 1,
             cancel: CancellationToken::new(),
             max_window: 4096,
@@ -67,51 +68,15 @@ fn ctx(bridge: TranscriptBridge, emit: SessionEventEmitter) -> RunSinkCtx {
         skill: None,
         compaction: None,
         goal: None,
-        projection: standalone_projection(),
         suppress_agent_end: AtomicBool::new(false),
     }
 }
 
-/// 未接线 transcript 的独立投影驱动器（goal=None 测试用；TurnStats 差值恒 0）。
-fn standalone_projection() -> Arc<Mutex<crate::session_projection::SessionProjectionDriver>> {
+/// goal 资源闸门测试用会话（result item 落盘即写盘，与生产装配同构）。
+fn goal_test_session(dir: &std::path::Path) -> Arc<Mutex<ava_harness::transcript::Session>> {
     Arc::new(Mutex::new(
-        crate::session_projection::SessionProjectionDriver::new(
-            ava_harness::transcript::projection::SessionHeader::default(),
-        ),
-    ))
-}
-
-/// 会话 + 投影驱动器 + 观察者接线（goal 资源闸门测试用）：result item 落盘
-/// 即折叠进驱动器，与生产装配（handle_assembly）同构。
-fn session_with_projection(
-    dir: &std::path::Path,
-) -> (
-    Arc<Mutex<ava_harness::transcript::Session>>,
-    Arc<Mutex<crate::session_projection::SessionProjectionDriver>>,
-) {
-    let session = Arc::new(Mutex::new(
         ava_harness::transcript::Session::start(dir, dir).unwrap(),
-    ));
-    let header = ava_harness::transcript::projection::SessionHeader::from_session(
-        &session.lock().unwrap_or_else(PoisonError::into_inner),
-    );
-    let projection = Arc::new(Mutex::new(
-        crate::session_projection::SessionProjectionDriver::new(header),
-    ));
-    {
-        let s = Arc::clone(&session);
-        let p = Arc::clone(&projection);
-        s.lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .add_observer(Arc::new(
-                move |item: &ava_harness::transcript::TranscriptItem| {
-                    p.lock()
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .on_append(item);
-                },
-            ));
-    }
-    (session, projection)
+    ))
 }
 
 fn assistant(text: &str, usage: Usage) -> AgentMessage {
@@ -720,30 +685,23 @@ fn spawn_agent_result_usage_aggregates_into_run_usage() {
     );
 }
 
-/// run 收尾经 TurnStats 投影差值同步 goal 资源闸门（投影契约 Phase 2）：
-/// result item 落盘即被观察者折叠 → before/after 视图差 → observe_turn_stats
-/// 累积落盘，goal_updated Notice 同步旁路广播。装配与生产（handle_assembly
-/// 观察者接线）同构。
+/// run 收尾旁路广播 goal_updated Notice（`broadcast_current`，投影契约）：
+/// 人类轮次不消耗轮次（rounds 由 goal source 消息派生，fold 时 +1），
+/// token 遥测随 v:2 重构移除（「round cap, not resource budget」）。
 #[test]
 #[serial]
-fn run_end_syncs_goal_from_projection_diff() {
+fn run_end_broadcasts_goal_updated_notice() {
     let dir = std::env::temp_dir().join(format!("ava_sink_goal_{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    let (session, projection) = session_with_projection(&dir);
+    let session = goal_test_session(&dir);
     let bridge = TranscriptBridge::shared(Arc::clone(&session), None);
     let (emit, emitted) = collector();
     // session-bound goal store（与 Session transcript 同路径派生）。
     let sid = bridge.session_id();
     let store = ava_harness::transcript::goal::GoalStore::new(&dir, &dir, Some(&sid));
-    store
-        .save(&ava_harness::transcript::goal::GoalState::new(
-            "目标".into(),
-            Some(100_000),
-        ))
-        .unwrap();
+    ava_harness::transcript::goal_service::create_goal(&store, "目标", 4, None).unwrap();
     let goal = Arc::new(GoalFollowUp::new(store, Arc::clone(&emit), true));
     let mut sink_ctx = ctx(bridge, emit);
-    sink_ctx.projection = projection;
     sink_ctx.goal = Some(Arc::clone(&goal));
     let sink = RunSink::new(sink_ctx);
     let run = sink.sink();
@@ -751,38 +709,17 @@ fn run_end_syncs_goal_from_projection_diff() {
     run(AgentEvent::MessageEnd {
         message: AgentMessage::user_text("干"),
     });
-    // 主调用 100/10 → context_tokens = 100（首个锚点整段计入 TurnStats）。
-    run(AgentEvent::MessageEnd {
-        message: assistant(
-            "完成",
-            Usage {
-                input_tokens: 100,
-                output_tokens: 10,
-                ..Default::default()
-            },
-        ),
-    });
-    run(AgentEvent::StepEnd {
-        turn: 1,
-        step: 1,
-        usage: Usage::default(),
-    });
     run(AgentEvent::AgentEnd {
         messages: vec![],
         reason: TurnReason::Completed,
     });
 
-    // goal 闸门读数与 transcript 重放一致：1 轮 / 100 tokens（首锚整段），
-    // 且经 goal.json 持久化（重新构造 store 读回）。
-    let reloaded = ava_harness::transcript::goal::GoalStore::new(&dir, &dir, Some(&sid))
-        .load()
-        .unwrap();
-    assert_eq!(reloaded.turns_executed, 1);
-    assert_eq!(reloaded.tokens_used, 100);
-    assert_eq!(
-        reloaded.status,
-        ava_harness::transcript::goal::GoalStatus::Active
-    );
+    // 人类轮次不计数：goal 保持 Active、revision 不动（run 收尾不做计账迁移，
+    // 续跑轮次由 RunSource::Goal 的落盘主输入派生）。
+    let reloaded = ava_harness::transcript::goal::GoalStore::new(&dir, &dir, Some(&sid));
+    let goal_view = ava_harness::transcript::goal_service::goal_view(&reloaded).unwrap().unwrap();
+    assert_eq!(goal_view.phase, ava_harness::transcript::goal::GoalPhase::Active);
+    assert_eq!(goal_view.revision, 1);
     // goal_updated Notice 已旁路广播。
     let events = emitted.lock().unwrap_or_else(PoisonError::into_inner);
     assert!(events.iter().any(|e| matches!(

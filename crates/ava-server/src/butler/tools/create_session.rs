@@ -246,7 +246,7 @@ impl AgentTool for CreateSessionTool {
                 )
             });
             match svc
-                .send_delegated_with_context(&session_id, task, false, context)
+                .send_delegated_with_context(self.partition.as_ref(), &session_id, task, false, context)
                 .await
             {
                 Ok(_) => {}

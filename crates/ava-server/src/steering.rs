@@ -91,6 +91,17 @@ pub struct QueueEntry {
     pub journaled: bool,
 }
 
+/// 队列条目快照（只读投影，供 `GET /v1/sessions/{id}/queue` 前端水合）：
+/// 刷新/切会话后据此重建 QueueDock，避免排队条目在 UI 上「消失」。
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct QueueSnapshotEntry {
+    pub id: String,
+    /// 通道：`steering`（轮内插话）/ `follow_up`（轮后排队）。
+    pub channel: &'static str,
+    /// 文本预览（附件块不计，与 `InputQueued` 事件载荷同口径）。
+    pub text: String,
+}
+
 /// 会话级插话/追加队列（每会话一实例，跨 run 存活）。
 pub struct SteeringQueue {
     /// 步间插话：下次 poll 注入（H1 step 化统一 inbox 认领）。
@@ -339,6 +350,39 @@ impl SteeringQueue {
                 .unwrap_or_else(std::sync::PoisonError::into_inner),
         )
         .into()
+    }
+
+    /// 双队列未消费条目快照（只读，不消费）：前端刷新/切会话后重建 QueueDock
+    /// （B-3 队列恢复）。meta 通知类条目不返回——它们不是用户可见的排队消息。
+    /// 顺序 = 消费顺序（steering 在前，follow_up 在后）。
+    pub fn snapshot(&self) -> Vec<QueueSnapshotEntry> {
+        let steering = self
+            .steering
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let follow_up = self
+            .follow_up
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        steering
+            .iter()
+            .filter(|e| !e.message.meta)
+            .map(|e| QueueSnapshotEntry {
+                id: e.id.clone(),
+                channel: "steering",
+                text: e.message.text_of(),
+            })
+            .chain(
+                follow_up
+                    .iter()
+                    .filter(|e| !e.message.meta)
+                    .map(|e| QueueSnapshotEntry {
+                        id: e.id.clone(),
+                        channel: "follow_up",
+                        text: e.message.text_of(),
+                    }),
+            )
+            .collect()
     }
 
     /// 双队列未消费条目总数（steering + follow_up；butler 进度查询的队列

@@ -17,7 +17,7 @@ fn loopback_and_unspecified_are_local_only() {
 fn routable_addresses_are_not_local_only() {
     assert!(!is_local_only("192.168.1.10"));
     assert!(!is_local_only("10.0.0.5"));
-    assert!(!is_local_only("10.0.0.5"));
+    assert!(!is_local_only("10.1.2.3"));
     assert!(!is_local_only("example.com"));
 }
 

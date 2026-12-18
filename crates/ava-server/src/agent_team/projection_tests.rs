@@ -2,7 +2,9 @@
 use super::*;
 use serial_test::serial;
 
-use crate::agent_team::model::{CoordMode, MemberPhase, MemberRole, TeamMember, TeamMode};
+use crate::agent_team::model::{
+    CoordMode, MemberPhase, MemberRole, TeamMember, TeamMode, WorkdirMode,
+};
 use ava_harness::transcript::{TranscriptBlock, TranscriptItem, TranscriptMessage};
 use std::path::PathBuf;
 
@@ -17,6 +19,7 @@ fn msg_item(uuid: &str, role: TranscriptRole, text: &str) -> TranscriptItem {
             content: vec![TranscriptBlock::Text {
                 text: text.to_string(),
             }],
+            source: None,
         }),
         result: None,
         subtype: None,
@@ -54,6 +57,8 @@ fn team_def(members: Vec<TeamMember>) -> TeamDef {
         max_turns: 3,
         created_at: "0".into(),
         workspace_path: None,
+        workdir_mode: WorkdirMode::TeamsSubdir,
+        owner_uid: None,
     }
 }
 

@@ -33,132 +33,18 @@ import { apiErrorMessage } from "../../../api/client";
 import { compressToSquare } from "../../agent/AvatarPicker";
 import { isImageAvatar, USER_AVATAR_LIBRARY, userPresetAvatarUrl } from "../../../constants/userAvatars";
 import { HELP_DOC_URL, openExternal } from "../../../constants/helpDoc";
-
-interface WorkspacePrefs {
-  defaultWorkspace: string;
-}
-
-const STORAGE_KEY = "ava.user.workspace";
-const DEFAULT_PREFS: WorkspacePrefs = { defaultWorkspace: "" };
-
-/** 表单控件统一样式（与设置面板既有输入风格一致）。 */
-const INPUT_CLS =
-  "h-9 w-full field px-3 text-sm text-[var(--color-text-primary)] outline-none focus:border-[var(--color-border-focus)]";
-const LABEL_CLS = "mb-1 block text-xs font-medium text-[var(--color-text-tertiary)]";
-
-function loadPrefs(): WorkspacePrefs {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (raw) return { ...DEFAULT_PREFS, ...JSON.parse(raw) };
-  } catch {
-    /* ignore */
-  }
-  return DEFAULT_PREFS;
-}
-
-/** 加入时间格式化（created_at 为 ISO 字符串；解析失败返回 null 不展示）。 */
-function formatJoinDate(iso: string): string | null {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return null;
-  const mm = String(d.getMonth() + 1).padStart(2, "0");
-  const dd = String(d.getDate()).padStart(2, "0");
-  return `${d.getFullYear()}-${mm}-${dd}`;
-}
-
-/** 积分展示格式化移至用量统计页（components/settings/usage/UsageView.tsx）。 */
-
-/** 设置分区卡标题：icon + 标题 + 可选右侧说明胶囊（全卡统一模式）。 */
-function SectionHeader({
-  icon,
-  title,
-  hint,
-}: {
-  icon: React.ReactNode;
-  title: string;
-  hint?: string;
-}) {
-  return (
-    <div className="mb-4 flex items-center gap-2">
-      <h4 className="flex items-center gap-2 text-sm font-semibold text-[var(--color-text-primary)]">
-        {icon}
-        {title}
-      </h4>
-      {hint && (
-        <span className="ml-auto rounded-full bg-[var(--color-bg-active)] px-2 py-px text-11 font-medium text-[var(--color-text-quaternary)]">
-          {hint}
-        </span>
-      )}
-    </div>
-  );
-}
-
-/** 卡片外壳：surface-card（radius-lg + border-subtle，对齐统一卡片语言）。 */
-function Section({ children }: { children: React.ReactNode }) {
-  return (
-    <section className="surface-card p-5">
-      {children}
-    </section>
-  );
-}
-
-/** 分段选择：替代原生 select（即时生效偏好项）。 */
-function Segmented<T extends string>({
-  label,
-  value,
-  options,
-  onChange,
-}: {
-  label: string;
-  value: T;
-  options: { value: T; label: string }[];
-  onChange: (v: T) => void;
-}) {
-  return (
-    <div>
-      <label className={LABEL_CLS}>{label}</label>
-      <div className="flex gap-0.5 rounded-sm bg-[var(--color-bg-active)] p-0.5">
-        {options.map((o) => (
-          <button
-            key={o.value}
-            type="button"
-            onClick={() => onChange(o.value)}
-            className={`h-7 flex-1 truncate rounded-sm px-2 text-12 transition-colors ${
-              value === o.value
-                ? "bg-[var(--color-bg-panel)] font-semibold text-[var(--color-text-primary)] shadow-[0_1px_3px_rgba(0,0,0,0.10)]"
-                : "font-medium text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]"
-            }`}
-          >
-            {o.label}
-          </button>
-        ))}
-      </div>
-    </div>
-  );
-}
-
-/** 新密码强度：0 无输入 / 1 过短或弱 / 2 中 / 3 强。 */
-function pwdStrength(v: string): { level: 0 | 1 | 2 | 3; label: string } {
-  if (!v) return { level: 0, label: "—" };
-  if (v.length < 6) return { level: 1, label: "过短（至少 6 位）" };
-  const kinds = [/[a-z]/, /[A-Z]/, /[0-9]/, /[^a-zA-Z0-9]/].filter((r) => r.test(v)).length;
-  if (v.length >= 10 && kinds >= 3) return { level: 3, label: "强" };
-  if (kinds >= 2) return { level: 2, label: "中" };
-  return { level: 1, label: "弱" };
-}
-
-/** 强度条分段填充色（按强度级别着色；0 为未输入占位，不会被选中）。 */
-const STRENGTH_FILL: Record<0 | 1 | 2 | 3, string> = {
-  0: "bg-transparent",
-  1: "bg-[var(--color-error)]",
-  2: "bg-[var(--color-warning)]",
-  3: "bg-[var(--color-success)]",
-};
-const STRENGTH_TEXT: Record<0 | 1 | 2 | 3, string> = {
-  0: "text-[var(--color-text-quaternary)]",
-  1: "text-[var(--color-error)]",
-  2: "text-[var(--color-warning)]",
-  3: "text-[var(--color-success)]",
-};
+import { Section, SectionHeader, Segmented } from "./UserSettingsSections";
+import {
+  INPUT_CLS,
+  LABEL_CLS,
+  STRENGTH_FILL,
+  STRENGTH_TEXT,
+  STORAGE_KEY,
+  formatJoinDate,
+  loadPrefs,
+  pwdStrength,
+  type WorkspacePrefs,
+} from "./userSettingsMeta";
 
 /** 个人中心：身份概览 + 账户信息（/v1/auth/me）、工作目录与对话排版偏好（本地持久化）。 */
 export function UserSettings() {
@@ -335,7 +221,7 @@ export function UserSettings() {
                       {avatarChar}
                     </span>
                   )}
-                  <span className="absolute inset-0 flex flex-col items-center justify-center gap-0.5 rounded-full bg-black/50 text-white opacity-0 transition-opacity duration-150 group-hover:opacity-100">
+                  <span className="absolute inset-0 flex flex-col items-center justify-center gap-0.5 rounded-full bg-black/50 text-white opacity-0 transition-opacity duration-[var(--duration-fast)] group-hover:opacity-100">
                     <Pencil size={13} />
                     <span className="text-11 font-medium">编辑</span>
                   </span>

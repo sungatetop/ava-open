@@ -295,6 +295,11 @@ fn render_compat_body(request: &MessageRequest) -> Result<Value> {
     if let Some(temp) = request.temperature {
         body["temperature"] = json!(temp);
     }
+    // 核采样：与 temperature 同属模型级采样配置，未配置不下发（不覆盖网关默认）。
+    // top_k 不走 OpenAI 兼容线协议（官方无该字段，严格网关会 400）。
+    if let Some(top_p) = request.top_p {
+        body["top_p"] = json!(top_p);
+    }
     // 思考模式开关与思考强度（对齐 DeepSeek V4：thinking + reasoning_effort）。
     // 强度 Off 即显式关思考（对齐 dsh：off 单档位同时驱动开关）。
     if let Some(t) = &request.thinking {
@@ -954,13 +959,18 @@ const PROBE_PNG_DATA_URL: &str =
 /// 仅 **2xx 视为支持**：调用方只采信正例落库，失败不写 false——各网关对
 /// `tools` / 图像块的兼容性差异太大（未知字段 400、图像降级、鉴权互质），
 /// 把失败误标为「不支持」比不标更糟。已确认支持的维度由调用方跳过，不重复探测。
+///
+/// `sampling` 为模型记录里的采样配置：部分模型对取值有硬约束（Kimi 3.1 要求
+/// `temperature=1`），探测请求必须沿用同一配置，否则探测本身先被拒绝、
+/// 能力永远探测不到。
 pub async fn probe_capabilities(
     base_url: &str,
     api_key: &str,
     model: &str,
+    sampling: Option<&crate::capabilities::SamplingParams>,
 ) -> (Option<bool>, Option<bool>) {
     let url = format!("{}/chat/completions", base_url.trim_end_matches('/'));
-    let tools_body = json!({
+    let mut tools_body = json!({
         "model": model,
         "messages": [{ "role": "user", "content": "ping" }],
         "tools": [{
@@ -974,7 +984,7 @@ pub async fn probe_capabilities(
         "tool_choice": "auto",
         "max_tokens": 1,
     });
-    let vision_body = json!({
+    let mut vision_body = json!({
         "model": model,
         "messages": [{
             "role": "user",
@@ -985,6 +995,16 @@ pub async fn probe_capabilities(
         }],
         "max_tokens": 1,
     });
+    if let Some(s) = sampling {
+        for body in [&mut tools_body, &mut vision_body] {
+            if let Some(temp) = s.temperature {
+                body["temperature"] = json!(temp);
+            }
+            if let Some(top_p) = s.top_p {
+                body["top_p"] = json!(top_p);
+            }
+        }
+    }
     let tools_ok = probe_once(&url, api_key, &tools_body).await;
     let vision_ok = probe_once(&url, api_key, &vision_body).await;
     (tools_ok, vision_ok)

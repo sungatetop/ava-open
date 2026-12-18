@@ -24,6 +24,34 @@
         }
       })();
     </script>
+    <script>
+      // 标记辅助窗口（?window=butler / cua-preview）：首绘前打上属性，配合下方
+      // CSS 屏蔽静态 Splash，避免小尺寸透明窗口把整屏 Splash 显示成一块白底。
+      // 辅助窗口没有 Splash 兜底，因此加一次性自愈：8s 后若 React 仍未挂载
+      // （开发期热更新/模块加载失败会表现为窗口一直停在首绘画面），重载一次。
+      (function () {
+        try {
+          var kind = new URLSearchParams(window.location.search).get("window");
+          if (!kind) return;
+          document.documentElement.setAttribute("data-aux-window", kind);
+          window.addEventListener("load", function () {
+            setTimeout(function () {
+              if (document.querySelector("#root > :not(#static-splash)")) return;
+              var key = "aux-reload:" + kind;
+              try {
+                if (sessionStorage.getItem(key)) return;
+                sessionStorage.setItem(key, "1");
+              } catch (e) {
+                return;
+              }
+              window.location.reload();
+            }, 8000);
+          });
+        } catch (e) {
+          /* 老浏览器不支持 URLSearchParams 时按主窗口处理 */
+        }
+      })();
+    </script>
     <style>
       /* ===== 静态首绘 Splash（不依赖 JS/React/设计令牌 CSS） =====
          颜色镜像 design-tokens.css 的 --color-bg-app / --color-text-* 取值：
@@ -32,6 +60,12 @@
       html,
       body {
         height: 100%;
+      }
+      /* 辅助窗口（butler / cua-preview）不显示静态首绘：它们是小尺寸透明窗口，
+         整屏 Splash 会被窗口裁成一块白底（只露出头像和被裁的文字），且这类窗口
+         若启动首绘后未重绘，会长期停在 Splash 上。 */
+      html[data-aux-window] #static-splash {
+        display: none;
       }
       #root {
         display: flex;

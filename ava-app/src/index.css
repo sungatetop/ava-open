@@ -629,7 +629,7 @@
     color: var(--color-text-primary);
     text-decoration: none;
     border-bottom: var(--hairline) solid var(--color-border-default);
-    transition: border-color 0.15s ease, color 0.15s ease;
+    transition: border-color var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out);
   }
   .markdown-prose a:hover {
     color: var(--color-accent);
@@ -1118,7 +1118,7 @@
 @media (hover: hover) {
   [data-actions-reveal='hover'] .msg-actions {
     opacity: 0;
-    transition: opacity 80ms ease;
+    transition: opacity var(--duration-micro) var(--ease-out);
   }
   [data-actions-reveal='hover']:hover .msg-actions,
   [data-actions-reveal='hover']:focus-within .msg-actions {

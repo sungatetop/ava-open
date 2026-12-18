@@ -1,4 +1,4 @@
-﻿import { useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { Search, MessageCircleQuestion, Lightbulb, Sparkles } from "lucide-react";
 
 const placeholderSteps = [

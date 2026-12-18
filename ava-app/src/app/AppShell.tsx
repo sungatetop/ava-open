@@ -3,6 +3,7 @@ import { ReactNode, useEffect } from "react";
 import { Sidebar } from "../components/layout/Sidebar";
 import { SettingsSidebar } from "../components/settings/SettingsSidebar";
 import { GlobalOverlay } from "./GlobalOverlay";
+import { ConnectionBanner } from "../components/common/ConnectionBanner";
 import { View, SettingsTab } from "../types/ui";
 import type { ThemePreference } from "../hooks/useTheme";
 
@@ -72,6 +73,8 @@ export function AppShell({
 
         <main className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
           <div className="relative z-0 flex-1 overflow-hidden min-h-0">{children}</div>
+          {/* 服务断连横幅（B-2 错误可见性）：主区顶部覆盖条，重连成功自动消失 */}
+          <ConnectionBanner />
           {/* 全局浮窗层：路由之上的独立 overlay，不参与任何视图布局 */}
           <GlobalOverlay />
         </main>

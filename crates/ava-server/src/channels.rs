@@ -716,6 +716,7 @@ impl ChannelRouter for ChannelServiceRouter {
             let media_paths: Vec<String> = attachments.iter().map(|a| a.path.clone()).collect();
             if let Err(e) = sessions
                 .send(
+                    &self.session_partition(),
                     &session_id,
                     msg.content,
                     None,
@@ -820,7 +821,7 @@ impl ChannelServiceRouter {
             bindings.get(&session_key)
         };
         if let Some(old) = old_id {
-            if let Err(e) = sessions.interrupt(&old).await {
+            if let Err(e) = sessions.interrupt(&self.session_partition(), &old).await {
                 tracing::debug!(%e, session = %old, "channels: /new interrupt old session failed");
             }
             self.bindings

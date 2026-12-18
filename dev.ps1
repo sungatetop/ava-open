@@ -52,14 +52,20 @@ if (-not $SkipBuild) {
 
 Write-Step "copy sidecar to src-tauri/resources"
 if (-not (Test-Path $TauriRes)) { New-Item -ItemType Directory -Path $TauriRes -Force | Out-Null }
-$serverSrc = Join-Path $WsRoot "target\debug\ava-server.exe"
-if (-not (Test-Path $serverSrc)) { throw "sidecar not found: $serverSrc" }
-Copy-Item $serverSrc (Join-Path $TauriRes "ava-server.exe") -Force
-Write-Host "copied ava-server.exe -> $TauriRes"
-$daemonSrc = Join-Path $WsRoot "target\debug\ava-daemon.exe"
-if (-not (Test-Path $daemonSrc)) { throw "sidecar not found: $daemonSrc" }
-Copy-Item $daemonSrc (Join-Path $TauriRes "ava-daemon.exe") -Force
-Write-Host "copied ava-daemon.exe -> $TauriRes"
+# 内容未变化时跳过拷贝：cargo 增量构建 / 重复运行都会更新 exe 的 mtime，
+# 无条件 Copy-Item 会触发 tauri dev 的文件监听（bundle.resources 也纳入 watch）
+# 导致应用无谓重建重启（重启竞态下边车端口/单实例 mutex 可能踩到异常退出）。
+function Copy-SidecarIfChanged([string]$Src, [string]$Dst) {
+    if (-not (Test-Path $Src)) { throw "sidecar not found: $Src" }
+    if ((Test-Path $Dst) -and (Get-FileHash $Src).Hash -eq (Get-FileHash $Dst).Hash) {
+        Write-Host "unchanged, skip copy: $(Split-Path $Dst -Leaf)"
+        return
+    }
+    Copy-Item $Src $Dst -Force
+    Write-Host "copied $(Split-Path $Dst -Leaf) -> $TauriRes"
+}
+Copy-SidecarIfChanged (Join-Path $WsRoot "target\debug\ava-server.exe") (Join-Path $TauriRes "ava-server.exe")
+Copy-SidecarIfChanged (Join-Path $WsRoot "target\debug\ava-daemon.exe") (Join-Path $TauriRes "ava-daemon.exe")
 
 # sherpa-onnx 为静态链接（.cargo/config.toml 的 +crt-static 与预编译 /MT 静态库
 # 匹配），ava-server.exe 无任何 sherpa/onnxruntime DLL 依赖，无需拷贝。

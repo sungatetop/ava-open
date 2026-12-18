@@ -20,6 +20,7 @@ import {
   Image as ImageIcon,
   ListTodo,
   MessageCircleQuestion,
+  Monitor,
   Puzzle,
   Search,
   Sparkles,
@@ -155,6 +156,9 @@ export function toolGlyph(toolName: string): LucideIcon {
   if (!toolName || parseMcpToolName(toolName)) return Puzzle;
   if (SUBAGENT_TOOLS.has(toolName)) return Bot;
   if (CREATIVE_TOOLS.has(toolName)) return Sparkles;
+  // 桌面操控（computer use）语义是「操作这台电脑」，用显示器图标而非相机；
+  // 浏览器截图类工具仍归相机（SCREENSHOT_TOOLS 的相机分支）。
+  if (toolName === "computer" || toolName === "ComputerUse") return Monitor;
   if (SCREENSHOT_TOOLS.has(toolName)) return Camera;
   if (COMFY_TOOLS.has(toolName)) return Workflow;
   if (SHELL_TOOLS.has(toolName)) return SquareTerminal;

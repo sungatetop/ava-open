@@ -157,7 +157,9 @@ impl TeamRuntime {
         };
 
         // 订阅先于启动（对齐 run_and_wait）：broadcast 缓冲保证启动与消费之间的事件不丢。
-        let mut rx = match sessions.subscribe(&handle.session_id).await {
+        // 程序化路径（团队调度无请求身份上下文）：座位分区解析（显式化）。
+        let partition = sessions.partition_for_current();
+        let mut rx = match sessions.subscribe(&partition, &handle.session_id).await {
             Ok(rx) => rx,
             Err(e) => {
                 tracing::warn!(member = %member_id, error = %e, "订阅成员会话事件失败");

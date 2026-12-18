@@ -231,6 +231,7 @@ fn coordinator_dto(id: String, role: &str, entry: &TeamSessionEntry, team_id: &s
         branch: None,
         sender: None,
         team_turn: None,
+        goal_round: None,
     }
 }
 

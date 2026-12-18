@@ -242,6 +242,7 @@ impl AgentTool for SendMessageToUserTool {
                     Some(session_id.to_string())
                 },
                 proposal,
+                card: None,
                 ts: ts.clone(),
             };
             if let Err(err) = crate::butler::conversation::append_in(&self.partition, &entry) {

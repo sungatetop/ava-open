@@ -7,12 +7,14 @@
 // 对齐 dsh web ModelListEditor）；「模型 ID」手动输入保留为兜底，提交 = 单条 POST /v1/models，
 // 单条成功后自动发一次模型级连通性测试（失败仅提示，不阻塞添加）。
 import { useEffect, useMemo, useState } from "react";
-import { AlertTriangle, ChevronDown, ExternalLink, Loader2, Plus, Trash2 } from "lucide-react";
+import { AlertTriangle, ExternalLink, Loader2, Plus, Trash2 } from "lucide-react";
 import { Modal } from "../../common/Modal";
 import { Tooltip } from "../../common/Tooltip";
 import { CandidatePicker } from "./CandidatePicker";
+import { AdvancedSection } from "./AdvancedSection";
+import { EMPTY_ADVANCED, buildAdvancedCaps, inputCls, labelCls, type AdvancedState } from "./modelFormMeta";
 import { modelsApi } from "../../../api/models";
-import type { CatalogCandidateDTO, ModelCapsDTO } from "../../../types/models";
+import type { CatalogCandidateDTO } from "../../../types/models";
 import { useToastStore } from "../../../store/toastStore";
 import { getProviderLogo } from "../../../utils/provider";
 
@@ -26,125 +28,6 @@ const KEY_HELP_URLS: Record<string, string> = {
   minimax: "https://platform.minimaxi.com/user-center/basic-information/interface-key",
 };
 
-const INPUT_PRESETS = ["128k", "256k", "512k", "1M"] as const;
-const OUTPUT_PRESETS = ["4k", "16k", "32k", "128k"] as const;
-const EFFORT_LEVELS = ["off", "low", "medium", "high", "xhigh", "max"] as const;
-
-function presetToTokens(v: string): number {
-  const n = Number(String(v).replace(/[kKmM]/g, ""));
-  if (/m$/i.test(v)) return n * 1_000_000;
-  if (/k$/i.test(v)) return n * 1024;
-  return n;
-}
-
-/** 高级配置共用子表单（P1-g-1 / P1-g-2 同款）：窗口快捷档位 + 工具轮数 + 视觉 + 思考 + 采样。 */
-function AdvancedSection(props: {
-  open: boolean;
-  onToggle: () => void;
-  winIn: number | null;
-  winOut: number | null;
-  maxToolRounds: number | null;
-  vision: boolean;
-  thinking: string;
-  temperature: number | null;
-  topP: number | null;
-  onChange: (patch: {
-    winIn?: number | null;
-    winOut?: number | null;
-    maxToolRounds?: number | null;
-    vision?: boolean;
-    thinking?: string;
-    temperature?: number | null;
-    topP?: number | null;
-  }) => void;
-}) {
-  if (!props.open) {
-    return (
-      <button
-        type="button"
-        onClick={props.onToggle}
-        className="flex cursor-pointer items-center gap-1 text-xs font-semibold text-[var(--color-text-tertiary)] transition-colors hover:text-[var(--color-text-primary)]"
-      >
-        <ChevronDown size={13} className="-rotate-90" /> 高级配置
-      </button>
-    );
-  }
-  return (
-    <div className="space-y-3 surface-inset-row">
-      <button
-        type="button"
-        onClick={props.onToggle}
-        className="flex cursor-pointer items-center gap-1 text-xs font-semibold text-[var(--color-text-secondary)]"
-      >
-        <ChevronDown size={13} /> 高级配置
-      </button>
-      <div className="grid grid-cols-2 gap-3">
-        <div>
-          <label className="mb-1 block text-11 font-semibold text-[var(--color-text-tertiary)]">上下文输入窗口</label>
-          <div className="mb-1 flex gap-1">
-            {INPUT_PRESETS.map((p) => (
-              <button key={p} type="button" onClick={() => props.onChange({ winIn: presetToTokens(p) })}
-                className="rounded border border-[var(--color-border-subtle)] px-1.5 py-0.5 text-11 font-semibold text-[var(--color-text-secondary)] transition-colors hover:bg-[var(--color-bg-hover)]">
-                {p}
-              </button>
-            ))}
-          </div>
-          <input type="number" value={props.winIn ?? ""} onChange={(e) => props.onChange({ winIn: e.target.value === "" ? null : Number(e.target.value) })}
-            placeholder="留空默认" className={inputCls} />
-        </div>
-        <div>
-          <label className="mb-1 block text-11 font-semibold text-[var(--color-text-tertiary)]">上下文输出窗口</label>
-          <div className="mb-1 flex gap-1">
-            {OUTPUT_PRESETS.map((p) => (
-              <button key={p} type="button" onClick={() => props.onChange({ winOut: presetToTokens(p) })}
-                className="rounded border border-[var(--color-border-subtle)] px-1.5 py-0.5 text-11 font-semibold text-[var(--color-text-secondary)] transition-colors hover:bg-[var(--color-bg-hover)]">
-                {p}
-              </button>
-            ))}
-          </div>
-          <input type="number" value={props.winOut ?? ""} onChange={(e) => props.onChange({ winOut: e.target.value === "" ? null : Number(e.target.value) })}
-            placeholder="留空默认" className={inputCls} />
-        </div>
-      </div>
-      <div className="grid grid-cols-3 items-end gap-3">
-        <div>
-          <label className="mb-1 block text-11 font-semibold text-[var(--color-text-tertiary)]">工具调用轮数</label>
-          <input type="number" min={1} value={props.maxToolRounds ?? ""} onChange={(e) => props.onChange({ maxToolRounds: e.target.value === "" ? null : Number(e.target.value) })}
-            placeholder="默认 500" className={inputCls} />
-        </div>
-        <div>
-          <label className="mb-1 block text-11 font-semibold text-[var(--color-text-tertiary)]">思考强度</label>
-          <select value={props.thinking} onChange={(e) => props.onChange({ thinking: e.target.value })} className={inputCls}>
-            <option value="default">跟随默认</option>
-            {EFFORT_LEVELS.map((lv) => (
-              <option key={lv} value={lv}>{lv}</option>
-            ))}
-          </select>
-        </div>
-        <label className="flex h-9 cursor-pointer items-center gap-2 text-xs font-medium text-[var(--color-text-secondary)]">
-          <input type="checkbox" checked={props.vision} onChange={(e) => props.onChange({ vision: e.target.checked })} className="h-3.5 w-3.5 accent-[var(--color-accent)]" />
-          支持图片输入
-        </label>
-      </div>
-      <div className="grid grid-cols-2 gap-3">
-        <div>
-          <label className="mb-1 block text-11 font-semibold text-[var(--color-text-tertiary)]">Temperature</label>
-          <input type="number" min={0} max={2} step="0.01" value={props.temperature ?? ""} onChange={(e) => props.onChange({ temperature: e.target.value === "" ? null : Number(e.target.value) })}
-            placeholder="留空默认" className={inputCls} />
-        </div>
-        <div>
-          <label className="mb-1 block text-11 font-semibold text-[var(--color-text-tertiary)]">Top P</label>
-          <input type="number" min={0} max={1} step="0.01" value={props.topP ?? ""} onChange={(e) => props.onChange({ topP: e.target.value === "" ? null : Number(e.target.value) })}
-            placeholder="留空默认" className={inputCls} />
-        </div>
-      </div>
-    </div>
-  );
-}
-
-const inputCls =
-  "w-full field px-3 py-2 text-sm font-medium text-[var(--color-text-primary)] outline-none focus:border-[var(--color-border-focus)] placeholder:text-[var(--color-text-tertiary)]";
-const labelCls = "mb-1.5 block text-xs font-semibold text-[var(--color-text-primary)]";
 
 interface ProviderRowView {
   name: string;
@@ -154,39 +37,6 @@ interface ProviderRowView {
   builtin: boolean;
 }
 
-/** 高级字段 → capabilities 对象（全部留空则 undefined = 交给后端按 kind 推导）。 */
-function buildAdvancedCaps(a: {
-  winIn: number | null;
-  winOut: number | null;
-  maxToolRounds: number | null;
-  vision: boolean;
-  thinking: string;
-  temperature: number | null;
-  topP: number | null;
-}): ModelCapsDTO | undefined {
-  const caps: ModelCapsDTO = {};
-  if (a.winIn != null) caps.context_window_input = a.winIn;
-  if (a.winOut != null) caps.context_window_output = a.winOut;
-  if (a.maxToolRounds != null) caps.max_tool_rounds = a.maxToolRounds;
-  if (a.vision) caps.vision = true;
-  if (a.thinking !== "default") caps.reasoning_effort = a.thinking as ModelCapsDTO["reasoning_effort"];
-  const sampling: ModelCapsDTO["sampling"] = {};
-  if (a.temperature != null) sampling.temperature = a.temperature;
-  if (a.topP != null) sampling.top_p = a.topP;
-  if (Object.keys(sampling).length > 0) caps.sampling = sampling;
-  return Object.keys(caps).length > 0 ? caps : undefined;
-}
-
-type AdvancedState = {
-  winIn: number | null;
-  winOut: number | null;
-  maxToolRounds: number | null;
-  vision: boolean;
-  thinking: string;
-  temperature: number | null;
-  topP: number | null;
-};
-const EMPTY_ADVANCED: AdvancedState = { winIn: null, winOut: null, maxToolRounds: null, vision: false, thinking: "default", temperature: null, topP: null };
 
 /** 目录发现失败 → 按 code 分级文案（后端结构化错误码；对齐 dsh discovery 语义）。 */
 function catalogErrorText(err: unknown): string {

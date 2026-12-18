@@ -24,6 +24,12 @@ import { currentMonitor } from "@tauri-apps/api/window";
 import { connectEvents } from "../../events";
 import { useButlerStore } from "../../store/butlerStore";
 import { useChatStore } from "../../store/chatStore";
+import {
+  mergeInbox,
+  useTeamBridgeStore,
+  type TeamBridgeKind,
+  type TeamBridgeSummary,
+} from "../../store/butlerTeamBridge";
 import { useTheme } from "../../hooks/useTheme";
 import type {
   ButlerConversationEntry,
@@ -39,10 +45,12 @@ import {
   formatTime,
   tsDate,
 } from "./ButlerConversation";
+import { openTeamDetail } from "./butlerActions";
+import { ButlerDispatchSheet } from "./ButlerDispatchSheet";
 import { ButlerSettingsModal } from "./ButlerSettingsModal";
 import { ButlerAvatar } from "./ButlerAvatar";
 import { useButlerAvatarStore } from "../../store/butlerAvatarStore";
-import { ResizeHandles } from "./ResizeHandles";
+import { ResizeHandles } from "../common/ResizeHandles";
 import { Tooltip } from "../common/Tooltip";
 import { ToastContainer } from "../common/Toast";
 import { useToastStore } from "../../store/toastStore";
@@ -97,6 +105,19 @@ function savePanelSize(w: number, h: number) {
 function inTauri(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 }
+
+/** 团队动态类别徽标（与通知的 L2/L3/L4 并列，避免两路事件源视觉混淆）。 */
+const TEAM_KIND_LABEL: Record<TeamBridgeKind, string> = {
+  status: "团队",
+  deliverables: "交付",
+  system: "协作",
+};
+
+const TEAM_KIND_COLOR: Record<TeamBridgeKind, string> = {
+  status: "var(--color-info)",
+  deliverables: "var(--color-success)",
+  system: "var(--color-text-secondary)",
+};
 
 
 function InboxRow({ item }: { item: ButlerInboxItem }) {
@@ -278,15 +299,65 @@ function HistoryTab() {
   );
 }
 
-/** 通知信箱 tab：系统通报列表 + 本地关键词过滤 + 清空。 */
+/**
+ * 团队动态行（W3 事件桥投影）：状态迁移 / 交付物 / 协调面系统提示。
+ * 点击跳主窗口团队详情——团队是团队，不是 worker 会话，动作必须区分。
+ */
+function TeamRow({ item }: { item: TeamBridgeSummary }) {
+  return (
+    <Tooltip content={item.body} variant="multiline" wrapperClassName="block w-full">
+      <div
+        role="button"
+        tabIndex={0}
+        onClick={() => void openTeamDetail(item.teamId)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") void openTeamDetail(item.teamId);
+        }}
+        className="w-full cursor-pointer rounded-md px-2 py-1.5 text-left hover:bg-[var(--color-bg-hover)]"
+      >
+        <div className="flex items-center gap-1.5">
+          <span
+            className="rounded px-1 text-10 font-semibold"
+            style={{
+              color: TEAM_KIND_COLOR[item.kind],
+              border: `1px solid ${TEAM_KIND_COLOR[item.kind]}`,
+            }}
+          >
+            {TEAM_KIND_LABEL[item.kind]}
+          </span>
+          <span className="min-w-0 flex-1 truncate text-12 text-[var(--color-text-primary)]">
+            {item.title}
+          </span>
+          <span className="shrink-0 text-10 text-[var(--color-text-tertiary)]">打开团队 →</span>
+        </div>
+      </div>
+    </Tooltip>
+  );
+}
+
+/**
+ * 通知信箱 tab：系统通报列表 + 团队动态（并列第二事件源）+ 本地关键词过滤 + 清空。
+ *
+ * 两路事件源在此**只在渲染层合并**（`mergeInbox`）：butler_notice 仍是信箱本体，
+ * 团队动态不落 butlerStore，避免一条事实两处写。
+ */
 function InboxTab({ inbox }: { inbox: ButlerInboxItem[] }) {
+  const summaries = useTeamBridgeStore((s) => s.summaries);
   const [query, setQuery] = useState("");
+  // W2 派活面板：入口常驻（空态也要能派活给已有团队）。
+  const [dispatchOpen, setDispatchOpen] = useState(false);
   const q = query.trim().toLowerCase();
-  const filtered = q
-    ? inbox.filter(
-        (i) => i.title.toLowerCase().includes(q) || i.body.toLowerCase().includes(q),
-      )
-    : inbox;
+  const feed = useMemo(() => {
+    const merged = mergeInbox(inbox, summaries);
+    if (!q) return merged;
+    return merged.filter((e) =>
+      (e.kind === "notice" ? [e.notice.title, e.notice.body] : [e.team.title, e.team.body])
+        .join("\n")
+        .toLowerCase()
+        .includes(q),
+    );
+  }, [inbox, summaries, q]);
+  const empty = inbox.length === 0 && summaries.length === 0;
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex shrink-0 items-center gap-2 border-b border-[var(--color-border-default)] px-2.5 py-1.5">
@@ -296,29 +367,46 @@ function InboxTab({ inbox }: { inbox: ButlerInboxItem[] }) {
           value={query}
           onChange={(e) => setQuery(e.target.value)}
         />
-        {inbox.length > 0 ? (
+        {empty ? null : (
           <button
             type="button"
             className="shrink-0 text-11 text-[var(--color-text-tertiary)] hover:text-[var(--color-text-primary)]"
-            onClick={() => useButlerStore.getState().clearInbox()}
+            onClick={() => {
+              useButlerStore.getState().clearInbox();
+              useTeamBridgeStore.getState().clear();
+            }}
           >
             清空
           </button>
-        ) : null}
+        )}
+        <button
+          type="button"
+          className="shrink-0 rounded-sm border border-[var(--color-border-default)] px-1.5 py-0.5 text-11 text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)]"
+          onClick={() => setDispatchOpen(true)}
+        >
+          给团队派活
+        </button>
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto px-1.5 py-1">
-        {inbox.length === 0 ? (
+        {empty ? (
           <div className="mt-8 text-center text-11 text-[var(--color-text-tertiary)]">
             暂无通知
           </div>
-        ) : filtered.length === 0 ? (
+        ) : feed.length === 0 ? (
           <div className="mt-8 text-center text-11 text-[var(--color-text-tertiary)]">
             未找到匹配通知
           </div>
         ) : (
-          filtered.map((item) => <InboxRow key={item.id} item={item} />)
+          feed.map((e) =>
+            e.kind === "notice" ? (
+              <InboxRow key={e.id} item={e.notice} />
+            ) : (
+              <TeamRow key={e.id} item={e.team} />
+            ),
+          )
         )}
       </div>
+      <ButlerDispatchSheet isOpen={dispatchOpen} onClose={() => setDispatchOpen(false)} />
     </div>
   );
 }
@@ -367,6 +455,10 @@ export function ButlerWindow() {
   // 全局事件连接（S4：上移到 store，幂等 + 引用计数，与 ButlerConversation
   // 共用同一条 WS）：对话增量、信箱未读、会话重发现与在线状态统一处理。
   useEffect(() => useButlerStore.getState().initGlobalEvents(), []);
+
+  // 团队动态桥（W3）：团队事件只走 per-team WS，全局流收不到——由桥按 running
+  // 团队集合 diff 建/拆连接，把状态迁移与交付回流到信箱（渲染层合并）。
+  useEffect(() => useTeamBridgeStore.getState().start(), []);
 
   // butler 会话运行收尾：订阅 per-session 事件流，仅消费 run_end（回合终态）
   // 兜底清忙——管家长回合内只派发不说话时，靠它解除「思考中」（悬浮窗不完整

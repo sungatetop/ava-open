@@ -22,7 +22,9 @@ use std::time::Duration;
 use ava_harness::tools::ports::{PlanApprover, QuestionAsker, SessionContext};
 use ava_harness::tools::{Approver, PermissionRequest};
 use ava_harness::transcript::projection::SessionHeader;
-use ava_harness::transcript::{next_uuid, Session, SessionStore, TranscriptBlock, TranscriptItem};
+use ava_harness::transcript::{
+    next_uuid, Session, SessionStore, TranscriptBlock, TranscriptItem, UserPartition,
+};
 use tokio::sync::broadcast;
 use tokio_util::sync::CancellationToken;
 
@@ -84,7 +86,7 @@ pub(super) async fn build_run_handle(
     // 默认模型读取链（P2-a-2）：会话内选择 → 策略表 conversation → 分区首个
     // 启用模型 → 装配期兜底。链路全空说明该账号从未配置模型，直接给可行动提示
     // （不要落到 provider 解析报笼统的「未找到 Provider」）。
-    let resolved_default = svc.resolve_default_model(Some(session_id));
+    let resolved_default = svc.resolve_default_model(partition, Some(session_id));
     if resolved_default.trim().is_empty() {
         return Err("未配置对话模型：请先在「设置 → 模型」中添加模型".to_string());
     }
@@ -583,6 +585,9 @@ pub(super) async fn build_run_handle(
         agent_prompt: Mutex::new(agent_prompt),
         approval_metadata,
         goal: Some(goal),
+        turn_source: std::sync::Arc::new(std::sync::atomic::AtomicU8::new(
+            crate::session_run::TurnSource::NonHuman as u8,
+        )),
         todo_store_path,
         active_tools: Mutex::new(None),
         registry: Mutex::new(None),
@@ -605,33 +610,37 @@ pub(super) async fn build_run_handle(
 /// 句柄重建 → 智能体绑定恢复 → 压缩边界恢复 → `resume` 激活。
 pub(super) async fn get_or_load_handle(
     svc: &SessionService,
+    partition: &UserPartition,
     id: &str,
 ) -> Result<Arc<SessionRunHandle>, String> {
     if let Some(handle) = svc.runtime.run_host.get().and_then(|host| host.handle(id)) {
         return Ok(handle);
     }
-    // 过渡（P4 下传 Identity）：沿用进程级当前用户解析分区。
-    let partition = svc.partition_for_current();
-    let meta = svc.load_meta(&partition);
-    let m = meta
-        .get(id)
-        .cloned()
-        .ok_or_else(|| format!("未知会话: {id}"))?;
+    let meta = svc.load_meta(partition);
+    let m = match meta.get(id).cloned() {
+        Some(m) => m,
+        // 索引完好但缺该条目（历史损坏恢复遗漏/转正漏写）而 transcript 在盘：
+        // 单条目自愈补建后继续恢复。磁盘即真相——列表本就扫盘可见，恢复句柄
+        // 不得对同一会话报「未知会话」。
+        None => svc
+            .heal_missing_meta(partition, id)
+            .ok_or_else(|| format!("未知会话: {id}"))?,
+    };
     // butler 会话：transcript 落保留目录 `projects/_butler/`（与 create 路径
     // 一致，设计 §5.8）；其余会话按 meta.workspace_path 指纹恢复。
     let (ws, store) = if m.session_type == crate::butler::BUTLER_SESSION_TYPE {
         let ws = ava_harness::transcript::canonical_workspace_root(&svc.data_dir.join("butler"));
-        let store = SessionStore::butler_in(&partition).map_err(|e| e.to_string())?;
+        let store = SessionStore::butler_in(partition).map_err(|e| e.to_string())?;
         (ws, store)
     } else {
         let ws = PathBuf::from(&m.workspace_path);
         let ws = ava_harness::transcript::canonical_workspace_root(&ws);
-        let store = SessionStore::in_partition(&partition, &ws).map_err(|e| e.to_string())?;
+        let store = SessionStore::in_partition(partition, &ws).map_err(|e| e.to_string())?;
         (ws, store)
     };
     let session = store.load(id).map_err(|e| e.to_string())?;
     let (restore_scope, restore_tools) = svc
-        .restore_scope_and_tools(&partition, &m.session_type, id)
+        .restore_scope_and_tools(partition, &m.session_type, id)
         .await;
     // 会话级智能体绑定恢复（重启/重载后身份保持）；绑定的智能体已被删除 →
     // 清除绑定回退主智能体（容错，不阻塞会话）。主会话（未绑定专家）默认
@@ -653,11 +662,11 @@ pub(super) async fn get_or_load_handle(
                     "恢复会话：绑定的智能体已删除，回退主智能体并清除绑定"
                 );
                 agent_type = None;
-                let mut meta = svc.load_meta(&partition);
+                let mut meta = svc.load_meta(partition);
                 if let Some(m) = meta.get_mut(id) {
                     m.agent_type = None;
                 }
-                svc.save_meta(&partition, &meta);
+                svc.save_meta(partition, &meta);
             }
         }
     }
@@ -672,7 +681,7 @@ pub(super) async fn get_or_load_handle(
         .and_then(|host| host.resident_inbox(id));
     let handle = build_run_handle(
         svc,
-        &partition,
+        partition,
         &ws,
         id,
         &m.session_type,
@@ -688,11 +697,10 @@ pub(super) async fn get_or_load_handle(
     .await?;
     restore_compaction_state(&handle);
     restore_meter(&handle);
-    disarm_goal_on_resume(&partition, &ws, id);
     // 恢复路径独立 trace 根：进程重启后原锚点丢失，会话作为新 trace 的根。
     svc.runtime
         .set_session_anchor(id, ava_telemetry::SessionTraceAnchor::new_root(id));
-    activate_run_handle(svc, &handle, "resume", agent_type.as_deref()).await?;
+    activate_run_handle(svc, partition, &handle, "resume", agent_type.as_deref()).await?;
     Ok(handle)
 }
 
@@ -701,6 +709,7 @@ pub(super) async fn get_or_load_handle(
 /// `pending_meta` 槽；预填输入广播 `session_initial_message`，单次消费语义）。
 pub(super) async fn activate_run_handle(
     svc: &SessionService,
+    partition: &UserPartition,
     handle: &Arc<SessionRunHandle>,
     source: &str,
     agent_type: Option<&str>,
@@ -724,7 +733,7 @@ pub(super) async fn activate_run_handle(
         .await
         .entry(id.clone())
         .or_insert_with(|| broadcast::channel(256).0);
-    let resolved_default = svc.resolve_default_model(Some(&id));
+    let resolved_default = svc.resolve_default_model(partition, Some(&id));
     let bare_default = crate::utils::bare_model(&resolved_default);
     let emit_broadcast = svc.runtime.session_broadcast();
     let emit_sid = id.clone();
@@ -942,29 +951,6 @@ fn restore_meter(handle: &SessionRunHandle) {
         return;
     }
     compaction.replay_meter(&events);
-}
-
-/// 会话恢复 disarmed（阶段 D）：fork/resume 重载句柄后，Active goal 迁移
-/// `Disarmed`（事件流记录）——自动续跑守卫链按非 Active 跳过，根除无人值守
-/// 空烧；用户显式 `/goal continue` 经 `continue_suspended` re-arm。7x24 常驻
-/// 如需自动续跑以 agent 配置显式开启（opt-in，后续扩展）。disarm 失败静默
-/// （无 goal / 非 Active 均为 no-op）。
-fn disarm_goal_on_resume(
-    partition: &ava_harness::transcript::UserPartition,
-    ws: &Path,
-    session_id: &str,
-) {
-    let store = ava_harness::transcript::goal::GoalStore::new_in(partition, ws, Some(session_id));
-    if let Some(mut goal) = store.load() {
-        if goal.disarm() {
-            let _ = store.save(&goal);
-            tracing::info!(
-                session = %session_id,
-                turns = goal.turns_executed,
-                "会话恢复：goal 解除自动续跑武装（disarmed），`/goal continue` 复活"
-            );
-        }
-    }
 }
 
 /// 提取 notice item 的 payload 文本（`message.content[0]` 的 `Text` 块）。

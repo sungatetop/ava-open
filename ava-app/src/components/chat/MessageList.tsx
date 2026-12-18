@@ -81,6 +81,16 @@ export function MessageList({ messages, isLoading, onSuggestionClick, approvals,
     sessionId: sessionId ?? currentSessionId ?? null,
     pendingApprovals: unresolvedApprovals,
   });
+  // contentRef 是回调 ref（hook 内部管理 RO 观测挂载）；TurnRail 测量需要节点本体，
+  // 组合一个稳定回调转发挂载并登记节点，供下方内容盒 RO 观测。
+  const contentNodeRef = useRef<HTMLDivElement | null>(null);
+  const setContentNode = useCallback(
+    (node: HTMLDivElement | null) => {
+      contentRef(node);
+      contentNodeRef.current = node;
+    },
+    [contentRef],
+  );
   // 下发给深层折叠控件（TurnGroup 的 todo 段/耗时摘要行）：展开属读者手势，
   // 先解除贴底跟随，避免 RO 钉底把展开内容顶出视口。
   const scrollControl = useMemo(() => ({ releaseFollow }), [releaseFollow]);
@@ -104,10 +114,46 @@ export function MessageList({ messages, isLoading, onSuggestionClick, approvals,
     if (delta > 0) el.scrollTop = anchor.scrollTop + delta;
   }, [loadingOlder, messages, scrollRef]);
 
+  // 近顶自动预取（P1-2，对标 dsh use-chat-viewport 距顶 ≤2 视口高自动加载下一页）：
+  // 独立 scroll 监听，互斥由 loadingOlder 状态保证；预取同时登记几何锚点，
+  // prepend 完成后由上方补偿逻辑回补 scrollTop，视口停留原消息位置不跳顶。
+  useEffect(() => {
+    if (!canPage) return;
+    const el = scrollRef.current;
+    if (!el) return;
+    const onScroll = () => {
+      const { hasMoreOlder: more, loadingOlder: busy } = useChatStore.getState();
+      if (!more || busy) return;
+      if (el.scrollTop <= el.clientHeight * 2) {
+        olderAnchorRef.current = { scrollHeight: el.scrollHeight, scrollTop: el.scrollTop };
+        void loadOlderMessages();
+      }
+    };
+    el.addEventListener("scroll", onScroll, { passive: true });
+    return () => el.removeEventListener("scroll", onScroll);
+  }, [canPage, loadOlderMessages, scrollRef]);
+
   // ── 轮次导引 rail（对标 dsh TurnNavigator）：视口顶所在轮次高亮 ──
   // scroll 几何计算：距容器顶 80px 判定线以上最近的轮次容器即 active
   //（同值 setState 由 React bailout，仅在跨轮边界时重渲染）。
   const [activeTurnIndex, setActiveTurnIndex] = useState<number | null>(null);
+
+  // 测量与滚动解耦（P1-1）：turns/DOM 变化后 rAF 批量测一次 offsetTop 缓存，
+  // scroll 热路径只读缓存二分定位——不再逐 scroll 事件 querySelectorAll +
+  // offsetTop 强制同步布局（长会话滚动掉帧的根因之一）。
+  const turnTopsRef = useRef<Array<{ index: number; top: number }>>([]);
+
+  const measureTurnTops = useCallback(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const base = el.offsetTop;
+    const tops: Array<{ index: number; top: number }> = [];
+    el.querySelectorAll<HTMLElement>("[data-turn-index]").forEach((mark) => {
+      tops.push({ index: Number(mark.dataset.turnIndex), top: mark.offsetTop - base });
+    });
+    tops.sort((a, b) => a.top - b.top);
+    turnTopsRef.current = tops;
+  }, [scrollRef]);
 
   useEffect(() => {
     if (!canPage || turns.length < 2) return;
@@ -115,17 +161,46 @@ export function MessageList({ messages, isLoading, onSuggestionClick, approvals,
     if (!el) return;
     const update = () => {
       const line = el.scrollTop + 80;
+      const tops = turnTopsRef.current;
+      // 二分定位：top ≤ line 的最后一个轮次即 active（tops 按 top 升序缓存）。
       let current: number | null = null;
-      el.querySelectorAll<HTMLElement>("[data-turn-index]").forEach((mark) => {
-        const idx = Number(mark.dataset.turnIndex);
-        if (mark.offsetTop - el.offsetTop <= line) current = idx;
-      });
+      let lo = 0;
+      let hi = tops.length - 1;
+      while (lo <= hi) {
+        const mid = (lo + hi) >> 1;
+        if (tops[mid].top <= line) {
+          current = tops[mid].index;
+          lo = mid + 1;
+        } else {
+          hi = mid - 1;
+        }
+      }
       setActiveTurnIndex(current);
     };
-    update();
+    // 布局稳定后批量测量一次；尺寸变化触发缓存重测：滚动容器（窗口尺寸）+
+    // 内容容器（内容增高——图片加载 / markdown 重排不改变 turns 身份，仅靠
+    // 内容盒 RO 才能捕获，否则 tops 缓存过期导致高亮滞留）。turns 随每条消息
+    // 变化重建，流式增长 / 加载更早引起的节距漂移也会重测。
+    const raf = requestAnimationFrame(() => {
+      measureTurnTops();
+      update();
+    });
+    const ro =
+      typeof ResizeObserver === "undefined"
+        ? null
+        : new ResizeObserver(() => {
+            measureTurnTops();
+            update();
+          });
+    ro?.observe(el);
+    if (contentNodeRef.current) ro?.observe(contentNodeRef.current);
     el.addEventListener("scroll", update, { passive: true });
-    return () => el.removeEventListener("scroll", update);
-  }, [canPage, turns, scrollRef]);
+    return () => {
+      cancelAnimationFrame(raf);
+      ro?.disconnect();
+      el.removeEventListener("scroll", update);
+    };
+  }, [canPage, turns, scrollRef, setContentNode, measureTurnTops]);
 
   const scrollToTurn = useCallback((index: number) => {
     scrollRef.current
@@ -167,7 +242,7 @@ export function MessageList({ messages, isLoading, onSuggestionClick, approvals,
       >
         <ChatScrollControlContext.Provider value={scrollControl}>
         <motion.div
-          ref={contentRef}
+          ref={setContentNode}
           className="max-w-[var(--chat-max-width)] mx-auto w-full space-y-[var(--msg-turn-gap)]"
           variants={turnListVariants}
           initial="hidden"

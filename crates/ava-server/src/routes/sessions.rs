@@ -10,7 +10,7 @@ use ava_server::agents::{compile_system_prompt, AgentInput, AgentSource};
 use ava_server::sessions::{
     ApprovalTier, AttachmentInput, MentionInput, SendOutcome, WorkflowState,
 };
-use ava_server::ws::handle_session_ws;
+use ava_server::ws::{handle_session_ws, WsMessagesSnapshot};
 
 use crate::SharedState;
 use ava_server::middleware::Identity;
@@ -268,6 +268,22 @@ pub async fn session_approvals(
     }
 }
 
+/// GET /v1/sessions/{id}/queue：读取会话未消费的排队/插话条目（B-3 队列恢复）。
+///
+/// 前端刷新 / 切会话时拉取，重建 QueueDock——否则排队条目在 UI 上消失且用户
+/// 无从得知它们仍会被消费。句柄未装载时按 journal 重放重建（不触发装配）。
+pub async fn session_queue(
+    State(state): State<SharedState>,
+    identity: Identity,
+    Path(id): Path<String>,
+) -> Json<Value> {
+    let entries = state.sessions.queue_snapshot(identity.partition(), &id).await;
+    match serde_json::to_value(entries) {
+        Ok(entries) => Json(json!({ "entries": entries })),
+        Err(e) => Json(json!({ "entries": [], "error": e.to_string() })),
+    }
+}
+
 /// 会话消息分页参数（对齐群聊 `ListMessagesParams` 先例）。
 #[derive(Deserialize)]
 pub struct SessionMessagesParams {
@@ -354,6 +370,7 @@ pub async fn session_context_usage(
 /// POST /v1/sessions/{id}/send：发送消息并启动回合。
 pub async fn session_send(
     State(state): State<SharedState>,
+    identity: Identity,
     Path(id): Path<String>,
     Json(body): Json<Value>,
 ) -> Result<Json<Value>, (StatusCode, String)> {
@@ -409,6 +426,7 @@ pub async fn session_send(
     let outcome = state
         .sessions
         .send(
+            identity.partition(),
             &id,
             text,
             model,
@@ -438,11 +456,12 @@ pub async fn session_send(
 /// POST /v1/sessions/{id}/interrupt：中断当前回合。
 pub async fn session_interrupt(
     State(state): State<SharedState>,
+    identity: Identity,
     Path(id): Path<String>,
 ) -> Result<Json<Value>, (StatusCode, String)> {
     state
         .sessions
-        .interrupt(&id)
+        .interrupt(identity.partition(), &id)
         .await
         .map_err(|e| (StatusCode::BAD_REQUEST, e))?;
     Ok(Json(json!({ "ok": true })))
@@ -453,9 +472,14 @@ pub async fn session_interrupt(
 /// 已注入 / 不存在 → 409（对齐设计「已注入不可撤回」）。
 pub async fn session_cancel_steering(
     State(state): State<SharedState>,
+    identity: Identity,
     Path((id, item_id)): Path<(String, String)>,
 ) -> Result<Json<Value>, (StatusCode, String)> {
-    match state.sessions.cancel_steering(&id, &item_id).await {
+    match state
+        .sessions
+        .cancel_steering(identity.partition(), &id, &item_id)
+        .await
+    {
         Ok(true) => Ok(Json(json!({ "ok": true }))),
         Ok(false) => Err((
             StatusCode::CONFLICT,
@@ -470,6 +494,7 @@ pub async fn session_cancel_steering(
 /// 已注入 / 不存在 → 409。
 pub async fn session_edit_steering(
     State(state): State<SharedState>,
+    identity: Identity,
     Path((id, item_id)): Path<(String, String)>,
     Json(body): Json<Value>,
 ) -> Result<Json<Value>, (StatusCode, String)> {
@@ -478,7 +503,11 @@ pub async fn session_edit_steering(
         .and_then(|v| v.as_str())
         .ok_or((StatusCode::BAD_REQUEST, "missing text".to_string()))?
         .to_string();
-    match state.sessions.edit_steering(&id, &item_id, text).await {
+    match state
+        .sessions
+        .edit_steering(identity.partition(), &id, &item_id, text)
+        .await
+    {
         Ok(true) => Ok(Json(json!({ "ok": true }))),
         Ok(false) => Err((
             StatusCode::CONFLICT,
@@ -493,9 +522,14 @@ pub async fn session_edit_steering(
 /// 仅回合进行中且条目在 follow_up 队列时可操作；不在队列 / 已注入 → 409。
 pub async fn session_promote_steering(
     State(state): State<SharedState>,
+    identity: Identity,
     Path((id, item_id)): Path<(String, String)>,
 ) -> Result<Json<Value>, (StatusCode, String)> {
-    match state.sessions.promote_steering(&id, &item_id).await {
+    match state
+        .sessions
+        .promote_steering(identity.partition(), &id, &item_id)
+        .await
+    {
         Ok(true) => Ok(Json(json!({ "ok": true }))),
         Ok(false) => Err((
             StatusCode::CONFLICT,
@@ -511,11 +545,12 @@ pub async fn session_promote_steering(
 /// 回合进行中返回 400。
 pub async fn session_compact(
     State(state): State<SharedState>,
+    identity: Identity,
     Path(id): Path<String>,
 ) -> Result<Json<Value>, (StatusCode, String)> {
     state
         .sessions
-        .compact(&id)
+        .compact(identity.partition(), &id)
         .await
         .map_err(|e| (StatusCode::BAD_REQUEST, e))?;
     Ok(Json(json!({ "ok": true })))
@@ -536,6 +571,7 @@ pub(crate) struct RetryBody {
 
 pub async fn session_retry(
     State(state): State<SharedState>,
+    identity: Identity,
     Path(id): Path<String>,
     body: Option<Json<RetryBody>>,
 ) -> Result<Json<Value>, (StatusCode, String)> {
@@ -545,7 +581,7 @@ pub async fn session_retry(
     };
     state
         .sessions
-        .retry(&id, model, reasoning_effort)
+        .retry(identity.partition(), &id, model, reasoning_effort)
         .await
         .map_err(|e| (StatusCode::BAD_REQUEST, e))?;
     Ok(Json(json!({ "ok": true })))
@@ -868,35 +904,68 @@ pub async fn delete_agent(
     Ok(Json(json!({ "ok": true })))
 }
 
+/// WS 会话订阅升级查询参数（演进 B）：`window` = 尾窗轮数——传入即下发尾窗
+/// 快照（`cursor` + `has_more` 随发，复用 HTTP 分页同一轮计切窗）；缺省 =
+/// 全量快照（现状不变，旧客户端与 Canvas 内嵌聊天兼容路径）。
+#[derive(Deserialize)]
+pub struct SessionWsParams {
+    #[serde(default)]
+    pub window: Option<usize>,
+}
+
 /// GET /ws/session/{id}：升级 WS，订阅该会话事件流并推送。
 ///
 /// 订阅先于快照读取：rx 缓冲自订阅瞬间累积，快照与缓冲窗口的重叠由前端
 /// 按 uuid 幂等合并（upsert 同 uuid 同内容 / turn_start uuid 去重）。
 /// 快照帧（`messages_state`）供断线重连 / 后加入者直接对齐 live 态（pi
-/// 快照语义），无需事件游标重放。投影基线帧（`projection_baseline`，Phase 3）
-/// 同序随发：此后仅接受 `as_of_seq` 更大的 `projection_delta`，缓冲窗口内的
-/// 陈旧 delta 由前端按水位丢弃防回退。基线读取失败降级为 None（不发帧，
-/// 前端 pill 走既有 REST 拉取兜底）。
+/// 快照语义），无需事件游标重放——演进 B：带 `window` 参数（轮数，clamp
+/// 1..=50 与 HTTP 分页一致）下发尾窗快照（`cursor` = 窗口最旧消息 uuid +
+/// `has_more`，切窗与 HTTP `messages_page` 同源），缺省保持全量快照兼容路径。
+/// 投影基线帧（`projection_baseline`，Phase 3）同序随发：此后仅接受
+/// `as_of_seq` 更大的 `projection_delta`，缓冲窗口内的陈旧 delta 由前端按
+/// 水位丢弃防回退。基线读取失败降级为 None（不发帧，前端 pill 走既有 REST
+/// 拉取兜底）。
 pub async fn session_ws_upgrade(
     State(state): State<SharedState>,
     identity: Identity,
     Path(id): Path<String>,
+    Query(params): Query<SessionWsParams>,
     ws: axum::extract::WebSocketUpgrade,
 ) -> Result<axum::response::Response, (StatusCode, String)> {
     let rx = state
         .sessions
-        .subscribe(&id)
+        .subscribe(identity.partition(), &id)
         .await
         .map_err(|e| (StatusCode::NOT_FOUND, e))?;
     let brx = state
         .sessions
-        .subscribe_browser(&id)
+        .subscribe_browser(identity.partition(), &id)
         .await
         .map_err(|e| (StatusCode::NOT_FOUND, e))?;
-    let snapshot = state
-        .sessions
-        .messages(identity.partition(), &id)
-        .unwrap_or_default();
+    // 快照产出口（演进 B 两形态）：全量 = `messages` 同源投影；尾窗 =
+    // `messages_page`（before=None 自末尾收窗），`cursor` 取窗口最旧消息 uuid。
+    let snapshot = match params.window {
+        None => WsMessagesSnapshot {
+            messages: state
+                .sessions
+                .messages(identity.partition(), &id)
+                .unwrap_or_default(),
+            cursor: None,
+            has_more: None,
+        },
+        Some(turns) => {
+            let (messages, has_more) = state
+                .sessions
+                .messages_page(identity.partition(), &id, turns.clamp(1, 50), None)
+                .unwrap_or_default();
+            let cursor = messages.first().map(|m| m.id.clone());
+            WsMessagesSnapshot {
+                messages,
+                cursor,
+                has_more: Some(has_more),
+            }
+        }
+    };
     let baseline = state
         .sessions
         .projection_baseline(identity.partition(), &id)

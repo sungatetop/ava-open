@@ -27,6 +27,10 @@ use super::BUTLER_DIR;
 /// 机器级 `<AVA_HOME>/butler/conversation.jsonl`）。
 pub const CONVERSATION_FILE: &str = "conversation.jsonl";
 
+/// 团队卡最大轮数缺省档（平台语义：`max_turns` 为正整数、无「无限」——
+/// `agent_team::service::create` 校验拒 0；缺省 10 与前端建团表单一致）。
+pub const DEFAULT_TEAM_MAX_TURNS: usize = 10;
+
 /// 对话日志条目：一方发言。`role` 为 `user`（用户发言，仅 content）或
 /// `butler`（管家发言，kind/level/session_id 携带消息上下文）。
 ///
@@ -53,6 +57,9 @@ pub struct ConversationEntry {
     /// 提案元信息（A3-3 机会提案；仅提案类 butler 发言携带）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub proposal: Option<ProposalMeta>,
+    /// 结构化卡片（ADR-013 D1 阶段 B 组队：成员卡/团队卡；仅卡片类发言携带）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub card: Option<TeamCardMeta>,
     /// 发言时间（ISO 风格字符串）。
     pub ts: String,
 }
@@ -67,6 +74,81 @@ pub struct ProposalMeta {
     /// 预计耗时/费用量级/影响面（成本）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cost: Option<String>,
+}
+
+/// 团队卡片元信息（ADR-013 D1 阶段 B）：成员卡（拟建团队成员，用户可编辑/
+/// 移除）或团队卡（成员就位后的汇总卡，用户确认后服务端建团）。卡片即条目
+/// ——卡片 id = 条目 id，工具结果返回 entry.id 作 card_id 供后续更新/引用；
+/// `card_type` tag 区分变体（TS 侧镜像同名字段）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "card_type", rename_all = "snake_case")]
+pub enum TeamCardMeta {
+    /// 成员卡：拟建团队的一名成员（`removed` 只做标记不删条目，日志可回看）。
+    Member {
+        /// 成员名。
+        name: String,
+        /// 团队角色（snake_case：planner/worker/moderator/participant/observer）。
+        role: String,
+        /// 职责/专长（一两句，可空缺）。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        background: Option<String>,
+        /// 独立模型（缺省跟随默认模型）。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        model: Option<String>,
+        /// 用户移除标记（confirm_start 时已移除的成员不进团队）。
+        #[serde(default)]
+        removed: bool,
+    },
+    /// 团队卡：汇总 + 确认入口（`pending` → 用户确认 → `confirmed`/`cancelled`）。
+    Team {
+        /// 团队名。
+        name: String,
+        /// 协作主题一句话。
+        topic: String,
+        /// 协作形态（snake_case：brainstorm/debate/socratic/meeting/collaboration）。
+        mode: String,
+        /// 协调模式（缺省 flat）。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        coord_mode: Option<String>,
+        /// 最大讨论轮数（缺省服务端档）。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        max_turns: Option<usize>,
+        /// 工作空间模式（缺省 teams_subdir）。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        workdir_mode: Option<String>,
+        /// 成员卡条目 id 列表（confirm_start 以此组装成员）。
+        member_entry_ids: Vec<String>,
+        /// 卡片状态：`pending` / `confirmed` / `cancelled`。
+        status: String,
+        /// 建团成功后回填的团队 id（confirmed）。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        team_id: Option<String>,
+    },
+}
+
+impl TeamCardMeta {
+    /// 对话流摘要正文（content 重建用）：raw 枚举值不本地化，前端按 snake_case
+    /// 自行映射展示名。
+    pub fn summary(&self) -> String {
+        match self {
+            TeamCardMeta::Member {
+                name, role, model, ..
+            } => match model {
+                Some(model) => format!("成员卡：{name} · {role} · 模型 {model}"),
+                None => format!("成员卡：{name} · {role}"),
+            },
+            TeamCardMeta::Team {
+                name,
+                mode,
+                member_entry_ids,
+                status,
+                ..
+            } => format!(
+                "团队卡：《{name}》 · {mode} · {} 位成员 · {status}",
+                member_entry_ids.len()
+            ),
+        }
+    }
 }
 
 /// 进程内追加写锁（send_message_to_user 工具与路由端点并发写同一文件）。
@@ -219,6 +301,49 @@ pub fn search_in(
     let total = hits.len();
     let start = total.saturating_sub(limit);
     (hits[start..].to_vec(), total)
+}
+
+/// 原位更新一条对话条目（卡片编辑）：读改写整文件，命中第一条 `id` 匹配的
+/// 条目应用 `f` 后重写；损坏行原样保留。返回更新后的条目（未命中/文件缺失
+/// 返回 `None`）。行数不变，仅命中行被重写——append-only 形态不破坏。
+pub fn update_in(
+    partition: &UserPartition,
+    entry_id: &str,
+    mut f: impl FnMut(&mut ConversationEntry),
+) -> io::Result<Option<ConversationEntry>> {
+    let _guard = APPEND_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let (path, legacy) = resolve_paths_in(partition);
+    if let Some(legacy) = legacy {
+        migrate_legacy(&legacy, &path);
+    }
+    let Ok(raw) = fs::read_to_string(&path) else {
+        return Ok(None);
+    };
+    let mut updated: Option<ConversationEntry> = None;
+    let mut lines: Vec<String> = Vec::new();
+    for line in raw.lines() {
+        let parsed = if updated.is_none() {
+            serde_json::from_str::<ConversationEntry>(line).ok()
+        } else {
+            None
+        };
+        match parsed.filter(|e| e.id == entry_id) {
+            Some(mut entry) => {
+                f(&mut entry);
+                lines.push(serde_json::to_string(&entry).map_err(|e| {
+                    io::Error::other(format!("conversation entry 序列化失败: {e}"))
+                })?);
+                updated = Some(entry);
+            }
+            None => lines.push(line.to_string()),
+        }
+    }
+    if updated.is_some() {
+        fs::write(&path, lines.join("\n") + "\n")?;
+    }
+    Ok(updated)
 }
 
 #[cfg(test)]

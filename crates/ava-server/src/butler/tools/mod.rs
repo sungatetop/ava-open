@@ -1,9 +1,11 @@
 //! butler 专属工具面（设计 §5.2 / §5.6 / D2 / D11 / D12）。
 //!
-//! 八件 scoped 工具：`create_session` / `send_message_to_session`（核心派发
+//! 十一件 scoped 工具：`create_session` / `send_message_to_session`（核心派发
 //! 两件）+ `list_workspaces` / `list_sessions`（落点盘点与进度查询）/
 //! `create_workspace`（隔离工作空间）/ `resolve_approval`（代批回填）/
-//! `send_message_to_user`（分级通知）/ `cancel_worker`（中止监督，A1-2）。
+//! `send_message_to_user`（分级通知）/ `cancel_worker`（中止监督，A1-2）/
+//! `team_member_card` / `team_summary_card`（组队结构化卡片，ADR-013 D1 阶段 B）/
+//! `list_teams`（团队盘点与任务看板查询，ADR-013 D1 阶段 A）。
 //! **身份即授权**（D3）：工具集仅在
 //! `session_type == "butler"` 的会话装配（`handle_assembly` 注入点），其他
 //! 会话结构性不可见。注：定时任务增查改删四件为公共工具面（不属 butler 专属，
@@ -16,10 +18,13 @@ mod cancel_worker;
 mod create_session;
 mod create_workspace;
 mod list_sessions;
+mod list_teams;
 mod list_workspaces;
 mod resolve_approval;
 mod send_message;
 mod send_message_to_user;
+mod team_member_card;
+mod team_summary_card;
 
 use std::path::Path;
 use std::sync::{Arc, Weak};
@@ -27,9 +32,11 @@ use std::sync::{Arc, Weak};
 use ava_harness::tool::{AgentTool, AgentToolResult, ToolFailure};
 use ava_harness::transcript::UserPartition;
 use ava_providers::ContentBlock;
-use serde_json::Value;
+use serde_json::{json, Value};
 
+use crate::agent_team::AgentTeamService;
 use crate::approval::WsApprover;
+use crate::butler::conversation::ConversationEntry;
 use crate::butler::notification::Notifier;
 use crate::sessions::SessionService;
 use crate::workspaces::WorkspaceService;
@@ -43,6 +50,8 @@ pub struct ButlerDeps {
     pub workspaces: Arc<WorkspaceService>,
     /// L2/L3 通知聚合器（§5.5 M1 子集；`send_message_to_user` 广播前置过滤）。
     pub notifier: Arc<Notifier>,
+    /// 智能体团队服务（`list_teams` 团队盘点/详情查询，ADR-013 D1 阶段 A）。
+    pub agent_teams: Arc<AgentTeamService>,
 }
 
 /// 装配 butler 全部专属工具（仅在但ler 会话的 `build_run_handle` 调用）。
@@ -96,7 +105,22 @@ pub(crate) fn build_all(
             Arc::clone(&deps.notifier),
             Arc::clone(&partition),
         )),
-        Arc::new(cancel_worker::CancelWorkerTool::new(svc_weak, partition)),
+        Arc::new(team_member_card::TeamMemberCardTool::new(
+            Arc::clone(&deps.notifier),
+            Arc::clone(&partition),
+        )),
+        Arc::new(team_summary_card::TeamSummaryCardTool::new(
+            Arc::clone(&deps.notifier),
+            Arc::clone(&partition),
+        )),
+        Arc::new(cancel_worker::CancelWorkerTool::new(
+            svc_weak,
+            Arc::clone(&partition),
+        )),
+        Arc::new(list_teams::ListTeamsTool::new(
+            Arc::clone(&deps.agent_teams),
+            partition,
+        )),
     ]
 }
 
@@ -113,6 +137,16 @@ pub(super) fn text_result(text: String, details: Value) -> AgentToolResult {
 /// 提取字符串参数（缺失/类型不符返回 `None`）。
 pub(super) fn arg_str<'a>(args: &'a Value, key: &str) -> Option<&'a str> {
     args.get(key).and_then(Value::as_str)
+}
+
+/// 广播 `butler_conversation` 事件（对话日志条目的实时投影；卡片等结构化
+/// 条目同样经此通道到达前端，前端按 entry.id 去重/替换实现卡片更新）。
+/// 无订阅者静默丢弃——对话日志本体是唯一权威，广播只做实时加速。
+pub(super) fn broadcast_entry(notifier: &Notifier, entry: &ConversationEntry) {
+    let payload = json!({ "type": "butler_conversation", "entry": entry });
+    if let Err(err) = notifier.event_sender().send(payload) {
+        tracing::debug!(error = %err, "butler_conversation 无订阅者，丢弃");
+    }
 }
 
 /// upgrade 共享会话服务（工具执行前置）。

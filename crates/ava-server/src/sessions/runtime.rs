@@ -16,7 +16,7 @@ use std::sync::{Arc, Weak};
 
 use tokio::sync::broadcast;
 
-use ava_harness::transcript::next_uuid;
+use ava_harness::transcript::{next_uuid, UserPartition};
 use ava_providers::InputContentBlock;
 use ava_telemetry::SessionTraceAnchor;
 
@@ -44,7 +44,7 @@ pub(crate) enum SubmitLane {
 
 /// 全局结算观察者（butler SessionEventSource 回灌，§5.4）：
 /// `(session_id, RunEnd 事件)` 同步回调，tap 内自行 spawn 异步工作。
-pub(crate) type SettleTap = Arc<dyn Fn(&str, &SessionEvent) + Send + Sync>;
+pub type SettleTap = Arc<dyn Fn(&str, &SessionEvent) + Send + Sync>;
 
 /// 全局审批观察者（butler approval_proxy 审批代理，§5.6）：
 /// `(session_id, PermissionRequired 事件)` 同步回调，tap 内自行 spawn 异步
@@ -80,10 +80,10 @@ pub(super) struct SessionRuntime {
     /// 本轮改动摘要存储（deliverables 一期；log-only，路由经 SessionService
     /// 访问读取；会话删除时清空）。
     pub(super) changes: Arc<crate::session_run::ChangesStore>,
-    /// 全局结算观察者（butler SessionEventSource 回灌，§5.4）：广播适配闭包
-    /// 在 `RunEnd` 处调用。OnceLock 惰性回填（butler 装配晚于 run host 构造），
-    /// 未回填 = 无观察者（零开销路径）。
-    pub(super) settle_tap: Arc<std::sync::OnceLock<SettleTap>>,
+    /// 全局结算观察者集合（butler SessionEventSource 回灌，§5.4；CUA 预览
+    /// 回合结束倒计时同挂此扇出）：广播适配闭包在 `RunEnd` 处依次调用全部
+    /// tap。惰性挂接（butler 装配晚于 run host 构造），空集合 = 零开销路径。
+    pub(super) settle_tap: Arc<std::sync::Mutex<Vec<SettleTap>>>,
     /// 全局审批观察者（butler approval_proxy 审批代理，§5.6）：广播适配闭包
     /// 在 `PermissionRequired` 处调用。OnceLock 惰性回填，未回填 = 零开销路径。
     pub(super) approval_tap: Arc<std::sync::OnceLock<ApprovalTap>>,
@@ -119,7 +119,7 @@ impl SessionRuntime {
             pending_approvals: Arc::new(std::sync::Mutex::new(HashMap::new())),
             session_anchors: Arc::new(std::sync::Mutex::new(HashMap::new())),
             changes: Arc::new(crate::session_run::ChangesStore::new()),
-            settle_tap: Arc::new(std::sync::OnceLock::new()),
+            settle_tap: Arc::new(std::sync::Mutex::new(Vec::new())),
             approval_tap: Arc::new(std::sync::OnceLock::new()),
             pending_sessions: std::sync::Mutex::new(HashMap::new()),
             a2a_senders: Arc::new(std::sync::Mutex::new(HashMap::new())),
@@ -230,10 +230,12 @@ impl SessionRuntime {
                                 }
                             }
                         }
-                        // butler SessionEventSource 回灌（§5.4）：run 终态即结算
-                        // 信件来源；tap 惰性回填，未装配时零开销。
-                        if let Some(tap) = settle_tap.get() {
-                            tap(session_id, event);
+                        // 全局结算观察者扇出（§5.4 + CUA 预览回合结束倒计时）：
+                        // tap 惰性挂接，空集合时零开销。
+                        if let Ok(taps) = settle_tap.lock() {
+                            for tap in taps.iter() {
+                                tap(session_id, event);
+                            }
                         }
                     }
                     _ => {}
@@ -249,9 +251,13 @@ impl SessionRuntime {
         )
     }
 
-    /// 回填全局结算观察者（butler `events::attach` 调用，仅首次生效）。
+    /// 挂接全局结算观察者（butler `events::attach` / CUA 预览装配期调用；
+    /// 多观察者扇出，可重复挂接）。
     pub(super) fn attach_settle_tap(&self, tap: SettleTap) {
-        let _ = self.settle_tap.set(tap);
+        self.settle_tap
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(tap);
     }
 
     /// 回填全局审批观察者（butler `approval_proxy::attach` 调用，仅首次生效）。
@@ -283,10 +289,13 @@ impl SessionRuntime {
     /// `lane` 当前统一 [`SubmitLane::Default`]；S6-6c 分 lane 隔离时在此分流。
     /// `source` 进 `RunInput.source`（turn_start 审计）：常规用户消息 / butler
     /// 派发（[`RunSource::Delegated`]，§5.2.2）。
+    /// `partition`：请求身份分区——HTTP 路由经 `Identity` 下传；程序化调用方
+    /// 在调用点显式传座位分区（不再回退进程级座位，消除多账号共存下的分区漂移）。
     #[allow(clippy::too_many_arguments)]
     pub(super) async fn submit(
         &self,
         svc: &SessionService,
+        partition: &UserPartition,
         id: &str,
         text: String,
         model: Option<String>,
@@ -300,12 +309,10 @@ impl SessionRuntime {
         force: bool,
     ) -> Result<SendOutcome, String> {
         let _ = lane; // lane 贯通（S6c）；并发上限 / 嵌套防护等通用策略按 lane 在此分流。
-                      // 过渡（P4 下传 Identity）：沿用进程级当前用户解析分区。
-        let partition = svc.partition_for_current();
         // 归档门（对齐 dsh `ArchivedSessionGate`）：归档会话一律拒绝开新回合。
         // 归档语义是「用户主动收起，不该再产生新内容」；拦住后 butler 派发 /
         // 定时任务 / 渠道入站等程序化入口也不会把已归档会话重新写活。
-        if svc.is_archived(&partition, id) {
+        if svc.is_archived(partition, id) {
             return Err("会话已归档，请先恢复后再继续对话".to_string());
         }
         // 请求级预检：手动压缩中一律拒绝；忙碌中排队资格判定（G2 自动路由）：
@@ -334,7 +341,7 @@ impl SessionRuntime {
                 }
             }
         }
-        let handle = svc.get_or_load_handle(id).await?;
+        let handle = svc.get_or_load_handle(partition, id).await?;
         // directive：/swarm toggle 会话级 swarm 单元（激活/解除经提醒总线在下一
         // turn 边界注入；run 内已激活的编排指令持续生效至解除）。
         if let Some(cmd) = directive {
@@ -352,7 +359,7 @@ impl SessionRuntime {
         // 默认模型读取链（P2-a-2）：请求级 model 缺省时按「会话内选择 →
         // 策略表 conversation → 装配期兜底」解析后显式注入 RunInput，
         // 使请求级 → 会话级 → 策略级的五级链在发送入口一处收口。
-        let model = Some(model.unwrap_or_else(|| svc.resolve_default_model(Some(id))));
+        let model = Some(model.unwrap_or_else(|| svc.resolve_default_model(partition, Some(id))));
         // P2-d-3：默认模型链全空（无会话选择 / 策略 / env 兜底）时明确报错，
         // 不再静默落回失效的硬编码模型。
         if model.as_deref().is_none_or(|m| m.trim().is_empty()) {
@@ -415,13 +422,13 @@ impl SessionRuntime {
             // lazy creation 转正（对齐 dsh first-append materialization）：未落盘
             // 会话首次发送成功开跑 → pending 元信息移入 sessions_meta.json 落盘。
             // 此前该会话零磁盘足迹，进程崩溃即从未存在。
-            svc.materialize_pending_meta(id);
+            svc.materialize_pending_meta(partition, id);
             // 首条消息自动生成标题并持久化（插话入队不刷新——消息尚未落盘）。
             // 仅空标题 / 占位「新会话」参与（`needs_title`）：显式命名的会话
             // （HTTP create 的 title、butler 派发 worker 的摘要标题、用户 rename）
             // 不被自动标题覆盖。
             let need_title = {
-                let meta = svc.load_meta(&partition);
+                let meta = svc.load_meta(partition);
                 meta.get(id)
                     .is_some_and(|m| super::autotitle::needs_title(&m.title))
             };
@@ -429,23 +436,23 @@ impl SessionRuntime {
                 // 标题用剥离命令前缀后的文本（落盘原文保留 /命令 pill 噪音不进标题）。
                 let stripped = super::messages::strip_slash_prefix(&text);
                 if let Some(t) = title_from(stripped, super::autotitle::TITLE_MAX_CHARS) {
-                    let mut meta = svc.load_meta(&partition);
+                    let mut meta = svc.load_meta(partition);
                     if let Some(m) = meta.get_mut(id) {
                         m.title = t.clone();
                     }
-                    svc.save_meta(&partition, &meta);
+                    svc.save_meta(partition, &meta);
                     // 异步 LLM 语义标题（fire-and-forget）：失败静默保留兜底；
                     // 提交经 CAS 守卫让位生成期间的 rename 竞态。
                     // 模型来源策略表（P2-b-1）：autotitle → conversation → 兜底。
-                    super::autotitle::title_llm::spawn(svc, id, stripped, &t);
+                    super::autotitle::title_llm::spawn(svc, partition, id, stripped, &t);
                 }
             }
             // 更新会话更新时间。
-            let mut meta = svc.load_meta(&partition);
+            let mut meta = svc.load_meta(partition);
             if let Some(m) = meta.get_mut(id) {
                 m.updated_at = now_str();
             }
-            svc.save_meta(&partition, &meta);
+            svc.save_meta(partition, &meta);
             // 广播 sessions_changed：发送路径的列表变更（转正 / 标题 / 更新时间）
             // 即时推送前端刷新侧边栏（对齐 tasks/channels/autotitle 广播模式；
             // 渠道服务未装配时跳过，变更仍随下次主动刷新可见）。
@@ -470,26 +477,30 @@ impl SessionRuntime {
         }
     }
 
-    /// 恢复目标后拉起续跑：目标已转为 active 且引擎空闲时，注入 continuation 引导并
-    /// 开启新一轮（与回合边界的自动续跑语义一致），无需用户再发消息。
+    /// 恢复目标后拉起续跑：目标已转为 active 且引擎空闲时，拉起 goal 续跑轮
+    /// （idle 收尾后的独立请求序列，对齐 dsh `startsRequestSeries`），无需用户
+    /// 再发消息。
     ///
-    /// 守卫链收拢循环侧（`continuation::resume_continuation_prompt`，与
-    /// follow-up poll 同一口径）：goal 存在且 active → 轮次上限判定 →
-    /// 注入前计数 → prompt 构造；宿主只留 busy 守卫与 enqueue。
+    /// 守卫链收拢循环侧（[`GoalFollowUp::decide_pull`]，与 run 收尾 pull-up /
+    /// 常驻 claim 共用守卫链口径）：goal 存在且 active → 轮次耗尽熔断（持久
+    /// `block(round-limit)`）→ 预留 round → `<goal_round>` 提示构造。HTTP
+    /// resume 为显式拉起，不读上一 run 终态（`last_status = None`，不触发
+    /// 中断 / 错误让行）。
     ///
     /// 以下情况静默跳过（返回 `Ok(false)`，不视为错误）：
-    /// - 回合进行中（现有 send 循环会在回合边界按 goal 状态自动续跑）；
+    /// - 回合进行中（busy 守卫；run 收尾 pull-up 会按 goal 状态自动续跑）；
     /// - 目标非 active（暂停后查看状态等场景，无续跑必要）；
-    /// - 轮次已达上限（迁移 max_turns 后停止）。
+    /// - 轮次耗尽（持久 block(round-limit) 后停止）；
+    /// - 自动续跑开关关闭（butler 常驻会话，T7b）。
     ///
     /// 返回 `Err` 仅表示会话不可用（未知会话 / 无事件通道）。
     pub(super) async fn resume_goal_continuation(
         &self,
         svc: &SessionService,
-        partition: &ava_harness::transcript::UserPartition,
+        partition: &UserPartition,
         id: &str,
     ) -> Result<bool, String> {
-        // 回合进行中：现有循环会在回合边界继续，重复拉起会导致并发回合。
+        // 回合进行中：run 收尾 pull-up 会在 idle 边界继续，重复拉起会导致并发 run。
         if self
             .busy_sessions
             .lock()
@@ -498,34 +509,18 @@ impl SessionRuntime {
         {
             return Ok(false);
         }
-        let handle = svc.get_or_load_handle(id).await?;
-        let goal_store = ava_harness::transcript::goal::GoalStore::new_in(
-            partition,
-            &handle.workspace_path,
-            Some(id),
-        );
-        // 续跑判定（循环侧权威口径）：active 守卫 → 轮次上限 → 注入前计数 → prompt。
-        // A3-1 T7b：butler 常驻会话与 follow-up 共用同一开关（关闭自动续跑）。
-        let continuation_allowed = svc
-            .load_meta(partition)
-            .get(id)
-            .is_none_or(|m| m.session_type != crate::butler::BUTLER_SESSION_TYPE);
-        let Some(prompt) =
-            super::continuation::resume_continuation_prompt(&goal_store, continuation_allowed)
+        let handle = svc.get_or_load_handle(partition, id).await?;
+        // 续跑判定（循环侧权威口径，共用 decide_pull 守卫链；开关在构造期已
+        // 绑定——butler 常驻会话 continuation_allowed=false）。
+        let Some(goal) = &handle.goal else {
+            return Ok(false);
+        };
+        let Some(input) =
+            super::continuation::goal_round_run_input(&goal.decide_pull(None))
         else {
             return Ok(false);
         };
-        tracing::info!(session = %id, "resume_goal_continuation: 恢复后空闲，经 run 宿主注入 continuation 拉起续跑");
-        // prompt 并入 meta 注入段（`meta_contexts`）拉起 meta run（对齐
-        // claude-code enqueue(isMeta)）：`build_run_scope` 对 meta run 不注入
-        // 主输入 `content`（prompts 仅由 `meta_contexts` 构造），文本放
-        // `content` 会被静默丢弃；经装配落盘为 meta user item（前端不渲染
-        // 为用户气泡）。
-        let input = RunInput {
-            meta_contexts: vec![prompt],
-            source: RunSource::Meta,
-            ..Default::default()
-        };
+        tracing::info!(session = %id, "resume_goal_continuation: 恢复后空闲，拉起 goal 续跑轮（独立请求序列）");
         let host = self
             .run_host
             .get()
@@ -590,8 +585,13 @@ impl SessionRuntime {
     /// `cancel_run` 保留未注入队列（keepInbox，随下一次 run 继续调度）并清宿主
     /// 未决审批表；路由侧恢复表先逐条广播 `cancelled` 终态（前端立即收卡，
     /// 对齐 dsh abort 即 cancelled 语义）再清空，避免重载后出现幻影审批卡。
-    pub(super) async fn interrupt(&self, svc: &SessionService, id: &str) -> Result<(), String> {
-        svc.get_or_load_handle(id).await?;
+    pub(super) async fn interrupt(
+        &self,
+        svc: &SessionService,
+        partition: &UserPartition,
+        id: &str,
+    ) -> Result<(), String> {
+        svc.get_or_load_handle(partition, id).await?;
         let host = self
             .run_host
             .get()
@@ -634,7 +634,12 @@ impl SessionRuntime {
     /// 压缩过程事件（`Compacting` → `CompactionStarted/Finished/Failed` →
     /// `Compacted`）经会话广播通道推送，前端据此渲染压缩态并刷新上下文占比。
     /// 回合进行中 / 正在压缩时拒绝（`busy_sessions` 互斥）。
-    pub(super) async fn compact(&self, svc: &SessionService, id: &str) -> Result<(), String> {
+    pub(super) async fn compact(
+        &self,
+        svc: &SessionService,
+        partition: &UserPartition,
+        id: &str,
+    ) -> Result<(), String> {
         {
             let busy = self
                 .busy_sessions
@@ -644,7 +649,7 @@ impl SessionRuntime {
                 return Err("会话正忙，请等待当前回合结束后再压缩".to_string());
             }
         }
-        let handle = svc.get_or_load_handle(id).await?;
+        let handle = svc.get_or_load_handle(partition, id).await?;
         let Some(compaction) = &handle.compaction else {
             return Err("当前会话未配置压缩器，无法压缩".to_string());
         };
@@ -690,6 +695,7 @@ impl SessionRuntime {
     pub(super) async fn retry(
         &self,
         svc: &SessionService,
+        partition: &UserPartition,
         id: &str,
         model: Option<String>,
         reasoning_effort: Option<ava_providers::ReasoningEffort>,
@@ -703,7 +709,7 @@ impl SessionRuntime {
                 return Err("会话正忙，无法重试".to_string());
             }
         }
-        let handle = svc.get_or_load_handle(id).await?;
+        let handle = svc.get_or_load_handle(partition, id).await?;
         // 尾部校验 + 回拨锚点（同一锁内完成）。
         let anchor = {
             let session = handle
@@ -748,10 +754,11 @@ impl SessionRuntime {
     pub(super) async fn cancel_steering(
         &self,
         svc: &SessionService,
+        partition: &UserPartition,
         id: &str,
         item_id: &str,
     ) -> Result<bool, String> {
-        let handle = svc.get_or_load_handle(id).await?;
+        let handle = svc.get_or_load_handle(partition, id).await?;
         let Some(queue) = &handle.steering else {
             return Ok(false);
         };
@@ -780,11 +787,12 @@ impl SessionRuntime {
     pub(super) async fn edit_steering(
         &self,
         svc: &SessionService,
+        partition: &UserPartition,
         id: &str,
         item_id: &str,
         text: String,
     ) -> Result<bool, String> {
-        let handle = svc.get_or_load_handle(id).await?;
+        let handle = svc.get_or_load_handle(partition, id).await?;
         let Some(queue) = &handle.steering else {
             return Ok(false);
         };
@@ -815,10 +823,11 @@ impl SessionRuntime {
     pub(super) async fn promote_steering(
         &self,
         svc: &SessionService,
+        partition: &UserPartition,
         id: &str,
         item_id: &str,
     ) -> Result<bool, String> {
-        let handle = svc.get_or_load_handle(id).await?;
+        let handle = svc.get_or_load_handle(partition, id).await?;
         let Some(queue) = &handle.steering else {
             return Ok(false);
         };
@@ -848,11 +857,12 @@ impl SessionRuntime {
     pub(super) async fn run_and_wait(
         &self,
         svc: &SessionService,
+        partition: &UserPartition,
         id: &str,
         text: String,
     ) -> Result<String, String> {
         // 订阅先于启动：broadcast 缓冲保证启动与消费之间的事件不丢。
-        let mut rx = self.subscribe(svc, id).await?;
+        let mut rx = self.subscribe(svc, partition, id).await?;
         let input = RunInput {
             content: vec![InputContentBlock::Text { text }],
             meta_contexts: Vec::new(),
@@ -896,10 +906,11 @@ impl SessionRuntime {
     pub(super) async fn subscribe(
         &self,
         svc: &SessionService,
+        partition: &UserPartition,
         id: &str,
     ) -> Result<broadcast::Receiver<SessionEvent>, String> {
         // 确保会话句柄已装配（含恢复），否则广播通道不存在。
-        svc.get_or_load_handle(id).await?;
+        svc.get_or_load_handle(partition, id).await?;
         let map = self
             .broadcast
             .read()
@@ -913,9 +924,10 @@ impl SessionRuntime {
     pub(super) async fn subscribe_browser(
         &self,
         svc: &SessionService,
+        partition: &UserPartition,
         id: &str,
     ) -> Result<broadcast::Receiver<crate::browser_cmd::BrowserDispatch>, String> {
-        svc.get_or_load_handle(id).await?;
+        svc.get_or_load_handle(partition, id).await?;
         let map = self.browser_broadcast.read().await;
         let tx: Option<&broadcast::Sender<crate::browser_cmd::BrowserDispatch>> = map.get(id);
         tx.map(tokio::sync::broadcast::Sender::subscribe)

@@ -1,6 +1,6 @@
-import React, { useEffect, useRef, useState } from "react";
-import { motion } from "framer-motion";
-import { SPRING_DRAG } from "../../constants/motion";
+import React, { useEffect, useId, useRef, useState } from "react";
+import { AnimatePresence, motion, useAnimation } from "framer-motion";
+import { SPRING_DRAG, TRANSITION_CROSSFADE } from "../../constants/motion";
 import { X, Plus, FolderTree, Layout, Code, FileText, Image as ImageIcon, Folder, Terminal, Globe, MessageSquare, Video, AudioLines, Table, Presentation, Users, ListChecks, AlertTriangle } from "lucide-react";
 import { Artifact } from "../../types/canvas";
 import { ErrorBoundary } from "../common/ErrorBoundary";
@@ -31,7 +31,7 @@ interface CanvasViewProps {
 }
 
 export function CanvasView({ width, setWidth, maxWidth, workspacePath: workspacePathProp, showHomeTools = true, className = "" }: CanvasViewProps) {
-  const { isOpen, setIsOpen, activeArtifact, activeArtifactId, artifacts, setArtifact, switchArtifact, closeArtifact } = useCanvasStore();
+  const { setIsOpen, activeArtifact, activeArtifactId, artifacts, setArtifact, switchArtifact, closeArtifact } = useCanvasStore();
   const browserTabs = useBrowserStore((state) => state.tabs);
   const browserActiveTabId = useBrowserStore((state) => state.activeTabId);
   const addBrowserTab = useBrowserStore((state) => state.addTab);
@@ -56,6 +56,23 @@ export function CanvasView({ width, setWidth, maxWidth, workspacePath: workspace
   const [isAddTabMenuOpen, setIsAddTabMenuOpen] = useState(false);
   // 工作区文件树开关（canvas 级唯一侧板，状态跨 tab 保留）。
   const [isTreeOpen, setIsTreeOpen] = useState(false);
+  // 文件产出型轮次完成后的自动展开信号（C-2）：自增即展开文件树，
+  // 用户手动收起不会被重复弹开（只在 seq 变化时响应）。
+  const treeRevealSeq = useCanvasStore((s) => s.treeRevealSeq);
+  useEffect(() => {
+    if (treeRevealSeq > 0) setIsTreeOpen(true);
+  }, [treeRevealSeq]);
+  // tab 切换的内容交叉淡入（ADR-015 D5）：120ms、不做位移。
+  // 用动画 commands 驱动容器 opacity，而不给内容区加 key —— key 变化会整树重挂载，
+  // 直接销毁浏览器 tab 的原生 webview 与 Monaco 实例；此处 DOM 与内部状态全部保留。
+  const contentControls = useAnimation();
+  useEffect(() => {
+    if (!activeArtifactId) return;
+    void contentControls.start({ opacity: [0.4, 1], transition: TRANSITION_CROSSFADE });
+  }, [activeArtifactId, contentControls]);
+  // layoutId 必须按实例唯一：管家悬浮窗与对话页的 Canvas 可能同时挂载，
+  // 复用同一 layoutId 会让两个实例的激活下划线互相「飞过去」。
+  const tabIndicatorLayoutId = `canvas-active-tab-${useId()}`;
   const nativeOverlayCount = useNativeOverlayStore((s) => s.count);
   const addTabMenuRef = useRef<HTMLDivElement>(null);
   /** 上一轮浏览器 tab id 集合：识别 BrowserView 未挂载期间被关闭的 tab，兜底销毁其 webview。 */
@@ -200,8 +217,6 @@ export function CanvasView({ width, setWidth, maxWidth, workspacePath: workspace
     }
   };
 
-  if (!isOpen) return null;
-
   return (
     <motion.div
       initial={{ opacity: 0, x: 50 }}
@@ -220,7 +235,7 @@ export function CanvasView({ width, setWidth, maxWidth, workspacePath: workspace
         className={`group/sp absolute left-0 top-0 w-1.5 h-full cursor-col-resize z-10 transition-colors ${isResizing ? "bg-[var(--color-accent-subtle)]" : "bg-[var(--color-border-subtle)]"}`}
       >
         <span
-          className={`absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-0.5 rounded-full transition-all duration-150 ${
+          className={`absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-0.5 rounded-full transition-[height,background-color] duration-[var(--duration-fast)] ease-[var(--ease-out)] ${
             isResizing
               ? "h-10 bg-[var(--color-accent)]"
               : "h-6 bg-[var(--color-border-default)] group-hover/sp:h-10 group-hover/sp:bg-[var(--color-accent)]"
@@ -246,12 +261,22 @@ export function CanvasView({ width, setWidth, maxWidth, workspacePath: workspace
                   <button
                     type="button"
                     onClick={() => switchArtifact(artifact.id)}
-                    className={`group flex h-full w-full items-center gap-2 rounded-t-sm px-3 text-left text-12 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--color-accent)]/40 ${
+                    className={`group relative flex h-full w-full items-center gap-2 rounded-t-sm px-3 text-left text-12 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--color-accent)]/40 ${
                       isActive
-                        ? "bg-[var(--color-bg-panel)] text-[var(--color-text-primary)] border-b-2 border-b-[var(--color-accent)]"
+                        ? "bg-[var(--color-bg-panel)] text-[var(--color-text-primary)]"
                         : "text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)] hover:text-[var(--color-text-primary)]"
                     }`}
                   >
+                    {/* 激活下划线用 layoutId 共享元素滑动（对齐设置页/会话列表的胶囊），
+                        替代原先 border-b-2 的瞬时跳变（ADR-015 D5）。 */}
+                    {isActive && (
+                      <motion.span
+                        layoutId={tabIndicatorLayoutId}
+                        transition={SPRING_DRAG}
+                        aria-hidden="true"
+                        className="absolute inset-x-0 bottom-0 h-0.5 bg-[var(--color-accent)]"
+                      />
+                    )}
                     <span className={isActive ? "text-[var(--color-accent)]" : "text-[var(--color-text-tertiary)]"}>
                       {getArtifactIcon(artifact)}
                     </span>
@@ -271,7 +296,7 @@ export function CanvasView({ width, setWidth, maxWidth, workspacePath: workspace
                           handleCloseArtifact(artifact.id);
                         }
                       }}
-                      className={`grid h-5 w-5 shrink-0 place-items-center rounded-xs text-[var(--text-muted)] transition-colors hover:bg-[var(--color-error-subtle)] hover:text-[var(--color-error)] ${
+                      className={`grid h-5 w-5 shrink-0 place-items-center rounded-xs text-[var(--text-muted)] transition-[background-color,color,opacity] duration-[var(--duration-fast)] ease-[var(--ease-out)] hover:bg-[var(--color-error-subtle)] hover:text-[var(--color-error)] ${
                         isActive ? "opacity-100" : "opacity-0 group-hover:opacity-100"
                       }`}
                     >
@@ -301,7 +326,7 @@ export function CanvasView({ width, setWidth, maxWidth, workspacePath: workspace
                       setIsOpen(false);
                     }
                   }}
-                  className="grid h-5 w-5 shrink-0 place-items-center rounded-xs text-[var(--text-muted)] transition-colors hover:bg-[var(--color-error-subtle)] hover:text-[var(--color-error)]"
+                  className="grid h-5 w-5 shrink-0 place-items-center rounded-xs text-[var(--text-muted)] transition-[background-color,color,opacity] duration-[var(--duration-fast)] ease-[var(--ease-out)] hover:bg-[var(--color-error-subtle)] hover:text-[var(--color-error)]"
                 >
                   <X size={13} />
                 </span>
@@ -346,35 +371,45 @@ export function CanvasView({ width, setWidth, maxWidth, workspacePath: workspace
         </div>
       </div>
 
-      {/* 新增功能标签：横向内联展开，占据文档流位置下推内容区，避免遮挡原生 webview */}
-      {isAddTabMenuOpen && (
-        <div ref={addTabMenuRef} className="hairline-b flex shrink-0 flex-wrap items-center gap-1 bg-[var(--color-bg-app)] px-3 py-1.5 theme-transition">
-          <span className="mr-1 text-11 text-[var(--color-text-tertiary)]">新增</span>
-          {([
-            { type: "file", label: "文件", Icon: Folder },
-            { type: "chat", label: "新会话", Icon: MessageSquare },
-            { type: "review", label: "审查", Icon: FileText },
-            { type: "terminal", label: "终端", Icon: Terminal },
-            { type: "browser", label: "浏览器", Icon: Globe },
-          ] as const).map(({ type, label, Icon }) => (
-            <button
-              key={type}
-              type="button"
-              onClick={() => openToolTab(type)}
-              className="flex h-7 items-center gap-1.5 rounded-sm px-2.5 text-12 text-[var(--color-text-secondary)] transition-colors hover:bg-[var(--color-bg-hover)] hover:text-[var(--color-text-primary)]"
-            >
-              <Icon size={13} className="text-[var(--color-text-tertiary)]" />
-              <span>{label}</span>
-            </button>
-          ))}
-        </div>
-      )}
+      {/* 新增功能标签：横向内联展开，占据文档流位置下推内容区，避免遮挡原生 webview。
+          高度从 0 展开，避免面板瞬间插入把内容区「顶一下」（ADR-015 D5）。 */}
+      <AnimatePresence initial={false}>
+        {isAddTabMenuOpen && (
+          <motion.div
+            ref={addTabMenuRef}
+            initial={{ height: 0, opacity: 0 }}
+            animate={{ height: "auto", opacity: 1 }}
+            exit={{ height: 0, opacity: 0 }}
+            transition={TRANSITION_CROSSFADE}
+            className="hairline-b flex shrink-0 flex-wrap items-center gap-1 overflow-hidden bg-[var(--color-bg-app)] px-3 py-1.5 theme-transition"
+          >
+            <span className="mr-1 text-11 text-[var(--color-text-tertiary)]">新增</span>
+            {([
+              { type: "file", label: "文件", Icon: Folder },
+              { type: "chat", label: "新会话", Icon: MessageSquare },
+              { type: "review", label: "审查", Icon: FileText },
+              { type: "terminal", label: "终端", Icon: Terminal },
+              { type: "browser", label: "浏览器", Icon: Globe },
+            ] as const).map(({ type, label, Icon }) => (
+              <button
+                key={type}
+                type="button"
+                onClick={() => openToolTab(type)}
+                className="flex h-7 items-center gap-1.5 rounded-sm px-2.5 text-12 text-[var(--color-text-secondary)] transition-colors hover:bg-[var(--color-bg-hover)] hover:text-[var(--color-text-primary)]"
+              >
+                <Icon size={13} className="text-[var(--color-text-tertiary)]" />
+                <span>{label}</span>
+              </button>
+            ))}
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* pl-1.5 让出左侧 6px 拖拽分隔条宽度：内容区（如 HTML 预览 iframe / 图片等
           自带不透明背景的面板）若从 x=0 起铺满，会垫在半透明分隔带之下，令 splitter
           在深浅色页面上均不可见。与上方标签栏的 pl-1.5 同一约定。 */}
       <div className="flex-1 min-h-0 flex overflow-hidden pl-1.5">
-        <div className="min-w-0 flex-1 overflow-hidden">
+        <motion.div animate={contentControls} className="min-w-0 flex-1 overflow-hidden">
           {artifacts.length === 0 ? (
             <FileEditorView onOpenTool={openToolTab} showTools={showHomeTools} />
           ) : (
@@ -395,7 +430,7 @@ export function CanvasView({ width, setWidth, maxWidth, workspacePath: workspace
               />
             </ErrorBoundary>
           )}
-        </div>
+        </motion.div>
 
         {/* 工作区文件树：canvas 级常驻侧板（唯一实例，展开状态跨 tab 保留）。 */}
         <WorkspaceTreePanel workspacePath={workspacePath} open={isTreeOpen} />

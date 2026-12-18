@@ -20,8 +20,11 @@ mod pricing;
 pub use pricing::{
     approx_message_tokens, approx_messages_tokens, estimate_json_text_tokens, estimate_overhead,
     estimate_text_classified, estimate_text_tokens, estimate_tool_result_tokens,
-    image_estimate_tokens, IMAGE_TOKEN_ESTIMATE,
+    image_estimate_tokens,
 };
+// 图片 token 估算封顶常量唯一权威在 image_budget（ADR-016 D5），此处 re-export
+// 维持既有导入路径兼容。
+pub use crate::tools::IMAGE_TOKEN_ESTIMATE;
 
 use serde::{Deserialize, Serialize};
 

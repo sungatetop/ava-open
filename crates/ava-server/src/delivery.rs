@@ -137,7 +137,9 @@ impl DeliveryRouter {
             return;
         };
         // 先订阅（同步 await，调用方上下文）后 spawn：见模块文档时序契约。
-        let rx = match sessions.subscribe(session_id).await {
+        // 程序化路径（渠道出站分发无请求身份上下文）：座位分区解析（显式化）。
+        let partition = sessions.partition_for_current();
+        let rx = match sessions.subscribe(&partition, session_id).await {
             Ok(rx) => rx,
             Err(e) => {
                 tracing::debug!(%e, session = %session_id, "delivery: subscribe failed");

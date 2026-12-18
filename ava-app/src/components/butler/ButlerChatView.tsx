@@ -12,7 +12,7 @@
  */
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { motion } from "framer-motion";
+import { AnimatePresence, motion } from "framer-motion";
 import { PanelTop, Settings } from "lucide-react";
 
 import { CanvasView } from "../canvas/CanvasView";
@@ -178,14 +178,17 @@ export function ButlerChatView() {
 
       {/* Canvas：工作台、worker 会话、产物预览共用同一个标签容器；
           对话浮出时本页让位，Canvas 占满整个内容区（宽度过渡，不闪现） */}
-      {isCanvasOpen ? (
-        <CanvasView
-          width={floating ? (shellWidth || viewportWidth - 300) : canvasEffectiveWidth}
-          setWidth={setCanvasWidth}
-          maxWidth={floating ? Math.max(CANVAS_AREA_MIN, shellWidth || viewportWidth - 300) : canvasMaxWidth}
-          className="transition-[width] duration-300 ease-out"
-        />
-      ) : null}
+      {/* AnimatePresence 包住 Canvas，使关闭时 exit 生效（ADR-015 D4） */}
+      <AnimatePresence>
+        {isCanvasOpen ? (
+          <CanvasView
+            width={floating ? (shellWidth || viewportWidth - 300) : canvasEffectiveWidth}
+            setWidth={setCanvasWidth}
+            maxWidth={floating ? Math.max(CANVAS_AREA_MIN, shellWidth || viewportWidth - 300) : canvasMaxWidth}
+            className="transition-[width] duration-[var(--duration-slow)] ease-[var(--ease-out)]"
+          />
+        ) : null}
+      </AnimatePresence>
 
       {/* 管家设置模态窗（与悬浮窗共用同一组件） */}
       <ButlerSettingsModal isOpen={settingsOpen} onClose={() => setSettingsOpen(false)} />

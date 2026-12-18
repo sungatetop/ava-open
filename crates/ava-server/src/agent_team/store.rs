@@ -1,7 +1,8 @@
 //! 智能体团队存储层。
 //!
 //! 负责团队元数据（JSON）与消息流（JSONL）的落盘与读取：
-//! - 团队元数据存放于数据目录 `teams/<teamId>/`（**全局唯一**，不随工作区/项目目录划分）。
+//! - 团队元数据存放于**用户分区** `<partition>/teams/<teamId>/`（ADR-008：按登录
+//!   用户隔离，公共根分区即 `<data>/teams/`）。
 //! - 团队**权威会话**用独立的 `TeamSession` 模型（`team_sessions.jsonl`），与常规会话
 //!   隔离；**成员独立会话**复用 `ava_harness::transcript::Session`（`members/<memberId>.jsonl`）。
 //! - 团队**公共工作空间**（文件产物）落在团队归属工作区 `.teams/<teamId>/`，
@@ -19,10 +20,10 @@ use ava_harness::transcript::Session;
 use super::team_session::TeamSession;
 
 use super::model::{
-    TeamConsensus, TeamDef, TeamIndex, TeamState, TeamStatus, TeamSummary, TeamTasks,
+    TeamConsensus, TeamDef, TeamIndex, TeamState, TeamStatus, TeamSummary, TeamTasks, WorkdirMode,
 };
 
-/// 团队元数据根目录名（数据目录下）。
+/// 团队元数据根目录名（分区根下）。
 pub(crate) const TEAMS_DIR: &str = "teams";
 /// 团队工作空间根目录名（工作区下）。
 pub(crate) const TEAMS_WORKSPACE_DIR: &str = ".teams";
@@ -53,8 +54,8 @@ fn path_write_lock(path: &Path) -> Arc<Mutex<()>> {
 /// `Clone` 用于把同一 store 共享给多个团队工具（`team_task_*` / `consensus_*`）。
 #[derive(Clone)]
 pub struct AgentTeamStore {
-    /// 数据目录（`AVA_HOME` 或 `~/.ava-ai`）。
-    data_dir: PathBuf,
+    /// 分区根（`<data>/users/<uid>/` 或公共根 `<data>/`，见 [`UserPartition::root`]）。
+    partition_root: PathBuf,
     /// 主工作区（团队创建时绑定的 workspace_root，用于派生 project-dir）。
     workspace_root: PathBuf,
     /// 当前激活工作区（团队公共工作空间根）。
@@ -62,9 +63,11 @@ pub struct AgentTeamStore {
 }
 
 impl AgentTeamStore {
-    pub fn new(data_dir: PathBuf, workspace_root: PathBuf, active_workspace: PathBuf) -> Self {
+    /// `partition_root` 为 [`UserPartition::root`]（团队元数据按用户分区派生，
+    /// 见 ADR-008）；公共根分区即 `<data>/`，团队落 `<data>/teams/`。
+    pub fn new(partition_root: PathBuf, workspace_root: PathBuf, active_workspace: PathBuf) -> Self {
         Self {
-            data_dir,
+            partition_root,
             workspace_root,
             active_workspace,
         }
@@ -72,23 +75,22 @@ impl AgentTeamStore {
 
     // ---- 路径解析 ----
 
-    /// 团队元数据根目录：`<data>/teams/<teamId>/`。
+    /// 团队元数据根目录：`<partition>/teams/<teamId>/`。
     pub fn team_dir(&self, team_id: &str) -> PathBuf {
         self.teams_root().join(team_id)
     }
 
-    /// 团队列表索引路径：`<data>/teams/teams.json`。
+    /// 团队列表索引路径：`<partition>/teams/teams.json`。
     fn teams_index_path(&self) -> PathBuf {
         self.teams_root().join("teams.json")
     }
 
-    /// 团队元数据根：`<data>/teams/`（全局共享，与工作区/项目目录解耦）。
+    /// 团队元数据根：`<partition>/teams/`（按用户分区派生，ADR-008）。
     ///
-    /// 团队元数据不按工作区隔离：团队归属工作区记在 `TeamDef::workspace_path`，
-    /// 仅决定其公共工作空间（`<workspace>/.teams/<teamId>/`）位置。
+    /// 团队归属工作区记在 `TeamDef::workspace_path`，仅决定其公共工作空间
+    /// （`<workspace>/.teams/<teamId>/`）位置；元数据本身随登录用户隔离。
     fn teams_root(&self) -> PathBuf {
-        // teams/ 为全局共享元数据（跨用户可见），P3.5 结论：保持全局，不入用户分区。
-        self.data_dir.join(TEAMS_DIR)
+        self.partition_root.join(TEAMS_DIR)
     }
 
     /// 项目数据目录：`<分区>/projects/<project-dir>/`（成员会话 sidechain 反查与
@@ -133,6 +135,22 @@ impl AgentTeamStore {
     /// 团队归属工作区随 `TeamDef::workspace_path` 记录，调用方按团队记录传入。
     pub fn team_workspace_dir_in(&self, workspace: &Path, team_id: &str) -> PathBuf {
         workspace.join(TEAMS_WORKSPACE_DIR).join(team_id)
+    }
+
+    /// 按工作目录模式解析团队工作空间根（ADR-013 D3）。
+    ///
+    /// - `TeamsSubdir`：`<workspace>/.teams/<teamId>/`（隔离，缺省）；
+    /// - `WorkspaceRoot`：`<workspace>` 本身（团队直接作用于项目根，不建子目录）。
+    pub fn team_workspace_dir_for(
+        &self,
+        workspace: &Path,
+        team_id: &str,
+        mode: WorkdirMode,
+    ) -> PathBuf {
+        match mode {
+            WorkdirMode::TeamsSubdir => self.team_workspace_dir_in(workspace, team_id),
+            WorkdirMode::WorkspaceRoot => workspace.to_path_buf(),
+        }
     }
 
     // ---- 团队定义 / 状态 / 任务 / 共识 ----
@@ -373,12 +391,20 @@ impl AgentTeamStore {
 
     /// 创建团队公共工作空间（标准子目录 `logs/` `artifacts/` `data/`，幂等）。
     ///
-    /// 全体成员共享同一工作空间根，通过共享文件协作。
-    pub fn ensure_team_workspace(&self, team_id: &str) -> Result<PathBuf, String> {
-        let dir = self.team_workspace_dir(team_id);
+    /// 全体成员共享同一工作空间根，通过共享文件协作。`workspace_root` 模式下
+    /// 工作空间根即项目工作区本身：不建 `.teams/<teamId>/` 子目录，也不在项目
+    /// 根下强建 `logs/artifacts/data`（避免污染用户项目结构），仅确保根存在。
+    pub fn ensure_team_workspace(
+        &self,
+        team_id: &str,
+        mode: WorkdirMode,
+    ) -> Result<PathBuf, String> {
+        let dir = self.team_workspace_dir_for(&self.active_workspace, team_id, mode);
         fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-        for subdir in ["logs", "artifacts", "data"] {
-            fs::create_dir_all(dir.join(subdir)).map_err(|e| e.to_string())?;
+        if mode == WorkdirMode::TeamsSubdir {
+            for subdir in ["logs", "artifacts", "data"] {
+                fs::create_dir_all(dir.join(subdir)).map_err(|e| e.to_string())?;
+            }
         }
         Ok(dir)
     }

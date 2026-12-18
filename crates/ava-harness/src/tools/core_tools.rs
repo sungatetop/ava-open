@@ -75,6 +75,7 @@ pub fn core_tool_names() -> &'static [&'static str] {
         "computer",
         // 语义化桌面操作（ava-computer，Windows 注册；macOS Phase 2 接入，其余
         // 平台 ui_tools 返回空列表，名单多出的名字无副作用）
+        "ListApps",
         "UiSnapshot",
         "UiAction",
         // 服务端搜索（ava-server web_search_tool.rs）

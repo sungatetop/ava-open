@@ -1,5 +1,5 @@
 /**
- * 预设供应商与模型列表（默认 LLM 供应商）。
+ * 预设供应商与模型列表。
  * 用户可在「模型引擎」设置中一键恢复这些预设，再补充 API Key 即可使用。
  */
 export interface PresetProvider {

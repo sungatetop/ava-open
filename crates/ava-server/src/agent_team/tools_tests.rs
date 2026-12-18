@@ -1,7 +1,9 @@
 //! `tools` 模块单元测试（经 `#[path]` 挂载为兄弟测试模块）。
 
 use super::*;
-use crate::agent_team::model::{CoordMode, MemberPhase, MemberRole, TeamDef, TeamMember, TeamMode};
+use crate::agent_team::model::{
+    CoordMode, MemberPhase, MemberRole, TeamDef, TeamMember, TeamMode, WorkdirMode,
+};
 use serial_test::serial;
 
 /// 临时目录（按进程 id 隔离，测试结束清理）。
@@ -63,6 +65,8 @@ fn store_with_team(name: &str) -> (AgentTeamStore, String) {
         max_turns: 5,
         created_at: "t".into(),
         workspace_path: None,
+        workdir_mode: WorkdirMode::TeamsSubdir,
+        owner_uid: None,
     };
     store.save_team(&team).unwrap();
     (store, team_id)

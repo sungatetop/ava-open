@@ -41,6 +41,31 @@ impl SessionService {
             .unwrap_or_default()
     }
 
+    /// 会话未消费队列条目快照（供 `GET /v1/sessions/{id}/queue` 恢复，B-3）。
+    ///
+    /// 句柄已装载时直接读常驻队列（内存权威）；未装载时按 journal 重放重建
+    /// （与 `handle_assembly` 的恢复口径同源），不为此拉起句柄——刷新页面不应
+    /// 触发会话装配。meta 通知类条目不返回（非用户可见排队消息）。
+    pub async fn queue_snapshot(
+        &self,
+        partition: &ava_harness::transcript::UserPartition,
+        id: &str,
+    ) -> Vec<crate::steering::QueueSnapshotEntry> {
+        if let Some(handle) = self.runtime.run_host.get().and_then(|h| h.handle(id)) {
+            if let Some(queue) = &handle.steering {
+                return queue.snapshot();
+            }
+        }
+        // 未装载：从 transcript 重放 journal（只读，不建句柄）。
+        let Some(path) = find_session_path(partition, id) else {
+            return Vec::new();
+        };
+        let Ok(items) = Self::read_deduped_items(&path) else {
+            return Vec::new();
+        };
+        crate::session_run::queue_journal::rebuild_queue(&items).snapshot()
+    }
+
     /// 登记未决审批/提问事件（M10c-3 起统一经 emitter 桥维护）。
     pub(crate) fn track_pending_approval(
         table: &std::sync::Mutex<HashMap<String, Vec<SessionEvent>>>,

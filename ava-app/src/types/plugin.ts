@@ -1,4 +1,4 @@
-// 插件领域类型定义（对齐 ava-server plugins/model.rs）。
+// 插件领域类型定义。
 
 export interface PluginAuthor {
   name?: string;

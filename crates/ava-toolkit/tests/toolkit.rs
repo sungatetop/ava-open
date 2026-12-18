@@ -66,13 +66,15 @@ async fn read_write_roundtrip_within_workspace() {
 async fn write_escapes_workspace_is_rejected() {
     // 读取类工具经 resolve_any 无边界化（工作区外附件可达），写类工具
     // 保留工作区边界：逃逸路径必须拒绝。
+    // 拒绝必须走 Err（而非 Ok({error})）：只有 Err 才会在 harness 标记 is_error，
+    // 否则 UI 把失败步骤渲染成成功、模型也拿不到错误标记（C-5）。
     let ws = Arc::new(Workspace::new(tmpdir("esc")));
     let tools = ava_toolkit::native_core_tools(ws, None);
     let write = tools.iter().find(|t| t.definition().name == "WriteFile").unwrap();
-    let res = run_native(write.as_ref(), json!({ "path": "../secret.txt", "content": "x" }))
+    let err = run_native(write.as_ref(), json!({ "path": "../secret.txt", "content": "x" }))
         .await
-        .unwrap();
-    assert!(res.details["error"].as_str().unwrap().contains("escapes"));
+        .unwrap_err();
+    assert!(err.message.contains("escapes"));
 }
 
 #[tokio::test]

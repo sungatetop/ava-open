@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { ChevronDown, ChevronUp, Eye, FileDiff, FileText, Folder, Search } from "lucide-react";
+import { AlertTriangle, ChevronDown, ChevronUp, Eye, FileDiff, FileText, Folder, Search } from "lucide-react";
 import type { Message } from "../../../types/chat";
 import { CREATIVE_TOOLS, SCREENSHOT_TOOLS, SHELL_TOOLS } from "../../../constants/toolNames";
 import { detectMedia } from "../../../utils/mediaDetect";
@@ -461,8 +461,11 @@ export function ToolDetail({ message }: { message: Message }) {
   return (
     <div className="mt-1 space-y-2">
       {isError && (
-        <div className="rounded-sm border border-[var(--color-border-default)] bg-[var(--color-bg-hover)] px-3 py-2 text-[length:var(--wl-sub-size)] text-[var(--color-text-secondary)]">
-          <div className="font-semibold text-[var(--color-text-primary)]">工具执行失败</div>
+        <div className="rounded-sm border border-[var(--color-error)] bg-[var(--color-error-subtle)] px-3 py-2 text-[length:var(--wl-sub-size)] text-[var(--color-text-secondary)]">
+          <div className="flex items-center gap-1 font-semibold text-[var(--color-error)]">
+            <AlertTriangle size={12} />
+            工具执行失败
+          </div>
           <div className="mt-0.5 whitespace-pre-wrap break-words">{message.toolReason || message.content}</div>
         </div>
       )}

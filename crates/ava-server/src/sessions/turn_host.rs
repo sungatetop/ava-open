@@ -37,7 +37,10 @@ impl SessionService {
     ) -> Result<(String, UsageSnapshot, Option<Value>), String> {
         // 订阅先于启动：broadcast 缓冲保证启动与消费之间的事件不丢
         // （subscribe 内部经 get_or_load_handle 确保节点会话已装配）。
-        let mut rx = self.subscribe(id).await?;
+        // 程序化路径（编排节点无请求身份上下文）：座位分区解析（显式化）。
+        let mut rx = self
+            .subscribe(&self.partition_for_current(), id)
+            .await?;
         let host = self
             .runtime
             .run_host

@@ -36,6 +36,11 @@ pub struct TranscriptBridge {
     /// run 主输入的血缘 uuid（host 生成，`turn_start` 事件与 user item 同源——
     /// RFC 事件↔transcript 同源化 §3/R2）。
     turn_uuid: Arc<Mutex<Option<String>>>,
+    /// goal 续跑轮落盘槽（预留/准入栅栏）：goal 拉起的 run 在 `begin_run` 后由
+    /// 宿主经 [`TranscriptBridge::begin_goal_round`] 置位（goal_id + 预留 round），
+    /// 主输入 user item 落盘时消费——落盘即准入（rounds_started 由 fold 据此
+    /// 派生精确 +1）。预留作废（run 未开跑/装配失败）不置槽不落盘，不跳号。
+    goal_round: Arc<Mutex<Option<(String, u32)>>>,
 }
 
 impl TranscriptBridge {
@@ -46,6 +51,7 @@ impl TranscriptBridge {
             tool_owners: Arc::new(Mutex::new(HashMap::new())),
             user_sequence_left: Arc::new(AtomicUsize::new(0)),
             turn_uuid: Arc::new(Mutex::new(None)),
+            goal_round: Arc::new(Mutex::new(None)),
         }
     }
 
@@ -58,6 +64,7 @@ impl TranscriptBridge {
             tool_owners: Arc::new(Mutex::new(HashMap::new())),
             user_sequence_left: Arc::new(AtomicUsize::new(0)),
             turn_uuid: Arc::new(Mutex::new(None)),
+            goal_round: Arc::new(Mutex::new(None)),
         }
     }
 
@@ -67,6 +74,13 @@ impl TranscriptBridge {
         self.user_sequence_left
             .store(meta_count + 1, Ordering::SeqCst);
         *self.lock_turn_uuid() = Some(turn_uuid);
+    }
+
+    /// 登记 goal 续跑轮的预留（goal run 装配时置位）：主输入 user item 落盘时
+    /// 消费，落盘带 [`ava_harness::transcript::TranscriptSource::Goal`]。
+    pub fn begin_goal_round(&self, goal_id: String, round: u32) {
+        *self.goal_round.lock().unwrap_or_else(PoisonError::into_inner) =
+            Some((goal_id, round));
     }
 
     /// 会话 id（集成测试重载会话与 M10 装配调用方使用）。
@@ -184,6 +198,19 @@ impl TranscriptBridge {
                 } else {
                     next_uuid()
                 };
+                // goal 续跑轮主输入：消费预留槽（落盘即准入，round 由 fold 派生
+                // 精确 +1）；普通主输入无来源标记。
+                let source = if !u.meta && seq == 1 {
+                    self.goal_round
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .take()
+                        .map(|(goal_id, round)| {
+                            ava_harness::transcript::TranscriptSource::Goal { goal_id, round }
+                        })
+                } else {
+                    None
+                };
                 let result = if is_meta {
                     self.lock_session().append_user_meta(&uuid, &text)
                 } else {
@@ -192,6 +219,7 @@ impl TranscriptBridge {
                         &text,
                         &attachments,
                         self.agent_name.as_deref(),
+                        source,
                     )
                 };
                 let _ = result;

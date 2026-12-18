@@ -156,7 +156,7 @@ impl AgentTool for SendMessageTool {
             }
 
             let outcome = svc
-                .send_delegated(&sid, task, mode.force())
+                .send_delegated(&self.partition, &sid, task, mode.force())
                 .await
                 .map_err(ToolFailure::message)?;
 
@@ -167,7 +167,7 @@ impl AgentTool for SendMessageTool {
             if let (DeliveryMode::Steer, crate::sessions::SendOutcome::Queued { item_id }) =
                 (mode, &outcome)
             {
-                match svc.promote_steering(&sid, item_id).await {
+                match svc.promote_steering(&self.partition, &sid, item_id).await {
                     Ok(true) => promoted = true,
                     Ok(false) => {
                         queued_note = " (run already wrapping up; will be consumed as the main input of the next round)".to_string();

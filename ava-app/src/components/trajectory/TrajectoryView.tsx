@@ -10,7 +10,6 @@
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, GitBranch, PanelLeftClose, PanelLeftOpen, Wrench } from "lucide-react";
-import { motion } from "framer-motion";
 import { useChatStore } from "../../store/chatStore";
 import { useAppViewStore } from "../../store/appViewStore";
 import { groupTurns } from "../chat/worklog/util";
@@ -199,9 +198,8 @@ export function TrajectoryView({ isSidebarCollapsed, onToggleSidebar }: Trajecto
   };
 
   return (
-    <motion.div
-      initial={{ opacity: 0 }}
-      animate={{ opacity: 1 }}
+    <div
+      /* 视图进场统一由 app/routes.tsx 的路由层包裹（VIEW_MOTION）。 */
       className="flex h-full flex-col overflow-hidden bg-[var(--color-bg-app)] theme-transition"
     >
       {/* 头部 */}
@@ -335,6 +333,6 @@ export function TrajectoryView({ isSidebarCollapsed, onToggleSidebar }: Trajecto
           </div>
         )}
       </div>
-    </motion.div>
+    </div>
   );
 }

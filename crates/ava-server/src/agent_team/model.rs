@@ -1,4 +1,4 @@
-﻿//! 智能体团队数据模型。
+//! 智能体团队数据模型。
 //!
 //! 团队模块是面向用户的「多智能体仿真」舞台：用户自由组建团队（选择/生成成员、
 //! 配置协作模式），由团队调度器驱动多个**对等的主智能体**围绕主题协作，最终产出
@@ -164,6 +164,37 @@ pub struct TeamMember {
     pub phase: MemberPhase,
 }
 
+/// 团队工作目录模式（ADR-013 D3）：决定团队公共工作空间落在哪里。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WorkdirMode {
+    /// 团队子目录（缺省）：产物落 `<workspace>/.teams/<teamId>/`，与项目文件隔离。
+    #[default]
+    TeamsSubdir,
+    /// 工作空间根：不建子目录，团队直接读写项目工作空间根。
+    ///
+    /// 并发约束见 ADR-007：同一工作空间同一时刻至多一个 running 的
+    /// `workspace_root` 团队。
+    WorkspaceRoot,
+}
+
+impl WorkdirMode {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            WorkdirMode::TeamsSubdir => "teams_subdir",
+            WorkdirMode::WorkspaceRoot => "workspace_root",
+        }
+    }
+
+    /// 中文展示名（错误提示与前端文案对齐）。
+    pub fn label(&self) -> &'static str {
+        match self {
+            WorkdirMode::TeamsSubdir => "团队子目录",
+            WorkdirMode::WorkspaceRoot => "工作空间根",
+        }
+    }
+}
+
 /// 团队定义（`team.json`）。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TeamDef {
@@ -180,10 +211,27 @@ pub struct TeamDef {
     /// 团队公共工作空间（`<workspace>/.teams/<teamId>/`）所属工作区路径。
     ///
     /// 创建时确定（缺省 = 当前激活工作区，用户可指定其他工作区）；团队元数据
-    /// 存于全局数据目录，故必须随团队记录归属，避免切换激活工作区后产物失联。
+    /// 存于用户分区，故必须随团队记录归属，避免切换激活工作区后产物失联。
     /// 旧数据缺省 `None`（运行时回退当前激活工作区）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workspace_path: Option<String>,
+    /// 工作目录模式（ADR-013 D3）。旧数据缺省 `teams_subdir`（既有行为不变）。
+    #[serde(default, skip_serializing_if = "is_default_workdir_mode")]
+    pub workdir_mode: WorkdirMode,
+    /// 团队归属用户 uid（ADR-008）。
+    ///
+    /// 归属事实记录，不参与路径派生（路径已由用户分区表达）；用于存量迁移判定
+    /// 与审计。旧数据缺省 `None`，由迁移回填。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner_uid: Option<String>,
+}
+
+/// `workdir_mode` 为缺省值时省略字段（旧 `team.json` 不因新字段产生 diff）。
+///
+/// 签名须为 `&WorkdirMode`：serde 的 `skip_serializing_if` 以引用调用。
+#[allow(clippy::trivially_copy_pass_by_ref)]
+fn is_default_workdir_mode(mode: &WorkdirMode) -> bool {
+    *mode == WorkdirMode::TeamsSubdir
 }
 
 /// 团队运行状态（`state.json`）。

@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import type { CSSProperties, ReactNode } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { EASE_OUT, EASE_SPRING_SOFT } from "../../constants/motion";
 
@@ -19,11 +19,14 @@ export function PopoverPanel({
   open,
   dir = "up",
   className,
+  style,
   children,
 }: {
   open: boolean;
   dir?: PopDirection;
   className?: string;
+  /** 定位类内联样式（如右键菜单的 left/top）；与 className 一样只做透传。 */
+  style?: CSSProperties;
   children: ReactNode;
 }) {
   const dy = dir === "up" ? 4 : -4;
@@ -40,7 +43,7 @@ export function PopoverPanel({
             transition: { duration: 0.12, ease: EASE_OUT },
           }}
           transition={{ duration: 0.16, ease: EASE_SPRING_SOFT }}
-          style={{ transformOrigin: dir === "up" ? "bottom center" : "top center" }}
+          style={{ transformOrigin: dir === "up" ? "bottom center" : "top center", ...style }}
           className={className}
         >
           {children}

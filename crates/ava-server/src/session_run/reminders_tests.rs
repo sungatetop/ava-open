@@ -60,13 +60,12 @@ fn bodies(messages: &[ava_harness::AgentMessage]) -> Vec<String> {
 #[serial]
 async fn goal_source_emits_active_goal_block() {
     let tmp = TempDir::new("goal");
-    let store = ava_harness::transcript::goal::GoalStore::new(&tmp.0, &tmp.0, Some("s1"));
-    store
-        .save(&ava_harness::transcript::goal::GoalState::new(
-            "ship the feature".into(),
-            None,
-        ))
-        .unwrap();
+    let store = ava_harness::transcript::goal::GoalStore::new_in(
+        &UserPartition::public(&tmp.0),
+        &tmp.0,
+        Some("s1"),
+    );
+    ava_harness::transcript::goal_service::create_goal(&store, "ship the feature", 4, None).unwrap();
 
     let source = goal_source(UserPartition::public(&tmp.0), tmp.0.clone(), "s1".into());
     let body = source().await.expect("有 goal 应产出快照");
@@ -504,13 +503,12 @@ async fn context_source_digest_rearms_on_generation_bump() {
 #[serial]
 async fn slots_assembly_projects_goal_snapshot() {
     let tmp = TempDir::new("slots");
-    let store = ava_harness::transcript::goal::GoalStore::new(&tmp.0, &tmp.0, Some("s1"));
-    store
-        .save(&ava_harness::transcript::goal::GoalState::new(
-            "ship it".into(),
-            None,
-        ))
-        .unwrap();
+    let store = ava_harness::transcript::goal::GoalStore::new_in(
+        &UserPartition::public(&tmp.0),
+        &tmp.0,
+        Some("s1"),
+    );
+    ava_harness::transcript::goal_service::create_goal(&store, "ship it", 4, None).unwrap();
     let projector = runtime_context_slots(RuntimeContextInputs {
         partition: UserPartition::public(&tmp.0),
         workspace: tmp.0.clone(),

@@ -1,4 +1,4 @@
-﻿[package]
+[package]
 name = "ava-computer"
 version.workspace = true
 edition.workspace = true
@@ -23,8 +23,17 @@ screenshots = "0.8"
 
 # Windows UIA 语义化桌面操作（非 Windows 不编译，工具也不注册）。
 # sync：UiAction/UiSnapshot 专用线程回传结果的 oneshot 通道。
+# windows-sys：ListApps 的 EnumWindows / QueryFullProcessImageNameW 枚举。
 [target.'cfg(windows)'.dependencies]
 uiautomation = { workspace = true }
+windows-sys = { workspace = true }
+tokio = { version = "1", features = ["sync"] }
+
+# macOS AX 后端（ADR-008）：CoreFoundation 类型支持（CFString/CFArray/CFDictionary），
+# AX/CGWindowList/CGEvent 的 C API 由 crate 内 ax_api.rs 自行 extern 声明。
+# sync：blocking.rs 一次性专用线程回传结果的 oneshot 通道（与 Windows 段一致）。
+[target.'cfg(target_os = "macos")'.dependencies]
+core-foundation = { workspace = true }
 tokio = { version = "1", features = ["sync"] }
 
 # 单测：#[tokio::test] 需要 macros + rt（特性合并进常规 time/sync）。

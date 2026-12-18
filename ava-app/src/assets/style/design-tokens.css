@@ -1846,7 +1846,7 @@
   overflow: hidden;
   background: var(--color-bg-panel);
 }
-.cap-list .cap-item { transition: background 120ms; }
+.cap-list .cap-item { transition: background var(--duration-fast) var(--ease-out); }
 .cap-list .cap-item:hover { background: var(--color-bg-hover); }
 
 /* 键值对清单 */

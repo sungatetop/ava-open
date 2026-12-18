@@ -1,5 +1,6 @@
 import { memo, useState } from "react";
 import type { Message } from "../../../types/chat";
+import { AlertTriangle } from "lucide-react";
 import {
   humanizeTool,
   FILE_TOOL_GROUPS,
@@ -128,11 +129,14 @@ export const StepRow = memo(function StepRow({ message }: { message: Message }) 
   const fileStepDone = isFileTool && message.toolStatus === "success";
 
   // running 状态强制可展开，便于提前查看实时输出；content 为空时显示占位。
+  // 失败步骤一律可展开（C-5）：错误信息可能只落在 toolReason（如「not a file」），
+  // content 为空时旧口径会连详情入口都不给，失败原因彻底不可见。
   const showDetail =
     !fileStepDone &&
     (isQuestion ||
       isSubagent ||
       message.toolStatus === "running" ||
+      message.toolStatus === "error" ||
       Boolean(message.content));
 
   // 耗时徽标：仅工具成功结束且结果 JSON 带时长时展示（灰阶、行尾）。
@@ -143,7 +147,17 @@ export const StepRow = memo(function StepRow({ message }: { message: Message }) 
     <div className="group/step">
       <div
         onClick={() => showDetail && setRaw((v) => !v)}
-        className={`flex w-full items-center gap-2 rounded-sm px-2 py-1 text-left transition-colors hover:bg-[var(--color-bg-hover)] ${
+        // 可展开行补键盘语义：纯 div + onClick 既无法 Tab 聚焦，也无 Enter/Space
+        // 响应（失败步骤的错误原因只能靠鼠标点开，C-5）。
+        role={showDetail ? "button" : undefined}
+        tabIndex={showDetail ? 0 : undefined}
+        aria-expanded={showDetail ? raw : undefined}
+        onKeyDown={(e) => {
+          if (!showDetail || (e.key !== "Enter" && e.key !== " ")) return;
+          e.preventDefault();
+          setRaw((v) => !v);
+        }}
+        className={`flex w-full items-center gap-2 rounded-sm px-2 py-1 text-left transition-colors hover:bg-[var(--color-bg-hover)] focus-visible:bg-[var(--color-bg-hover)] focus-visible:outline-none ${
           showDetail ? "cursor-pointer" : "cursor-default"
         }`}
       >
@@ -200,7 +214,12 @@ export const StepRow = memo(function StepRow({ message }: { message: Message }) 
         )}
 
         {message.toolStatus === "error" && (
-          <span className="shrink-0 text-[length:var(--wl-meta-size)] text-[var(--color-text-tertiary)]">失败</span>
+          // 失败徽标（C-5）：错误红底 + 警示图标，与成功步骤的中性灰明确区分；
+          // 失败原因需点开「详情」查看（ToolDetail 的错误面板已就绪）。
+          <span className="flex shrink-0 items-center gap-0.5 rounded-sm bg-[var(--color-error-subtle)] px-1 text-[length:var(--wl-meta-size)] leading-[1.6] text-[var(--color-error)]">
+            <AlertTriangle size={10} />
+            失败
+          </span>
         )}
 
         {durationMs !== null && (

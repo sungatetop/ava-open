@@ -25,6 +25,17 @@
     "core:webview:allow-webview-size",
     "core:webview:allow-get-all-webviews",
     "opener:default",
+    {
+      "identifier": "opener:allow-open-url",
+      "allow": [
+        {
+          "url": "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
+        },
+        {
+          "url": "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"
+        }
+      ]
+    },
     "opener:allow-open-path",
     "dialog:default",
     "notification:default",

@@ -2,7 +2,7 @@
 //!
 //! 底层解析引擎为 Firecrawl `pdf-inspector`
 //! （MIT，纯 Rust）：一个库同时覆盖 PDF 类型检测、文本提取、版面/阅读顺序、
-//! 表格检测与 Markdown 转换
+//! 表格检测与 Markdown 转换。
 //!
 //! 本模块是**通用工具，不绑定工作空间**：路径一律使用绝对路径，不做工作空间
 //! 逃逸校验（由调用方/权限层负责授权）。
@@ -29,7 +29,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::native::finalize;
 
-/// 单次文本提取的字符上限（200k 截断，避免超长输出撑爆上下文）。
+/// 单次文本提取的字符上限。
 const MAX_EXTRACT_CHARS: usize = 200_000;
 
 /// 供附件输入组装复用：提取 PDF 纯文本（200k 字符截断）。

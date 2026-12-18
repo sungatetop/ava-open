@@ -25,6 +25,10 @@ pub struct LlmRequestContext {
     pub stream_usage: bool,
     /// 采样温度覆盖；`None` 用 provider/模型默认。
     pub temperature: Option<f32>,
+    /// 核采样阈值覆盖；`None` 不下发（用模型默认）。
+    pub top_p: Option<f32>,
+    /// Top-K 采样覆盖；`None` 不下发（用模型默认）。
+    pub top_k: Option<u32>,
     /// 思考模式开关覆盖；`None` 不干预（跟随模型默认）。
     pub thinking: Option<ThinkingConfig>,
     /// 思考强度档位覆盖；`None` 不干预（`Off` 为显式关闭，语义不同）。

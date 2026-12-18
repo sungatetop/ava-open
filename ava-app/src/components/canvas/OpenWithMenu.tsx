@@ -7,6 +7,7 @@ import { openPath } from "@tauri-apps/plugin-opener";
 import { AppWindow, ChevronDown, FolderOpen, SquareArrowOutUpRight } from "lucide-react";
 import { filesApi, type FileApplication } from "../../api/files";
 import { Tooltip } from "../common/Tooltip";
+import { PopoverPanel } from "../common/PopoverPanel";
 import { apiErrorMessage } from "../../api/client";
 import { useToastStore } from "../../store/toastStore";
 
@@ -178,15 +179,14 @@ export function OpenWithButton({ filePath, workspacePath, variant = "toolbar" }:
     <>
       {isToolbar ? trigger : <Tooltip content="在外部打开" side="bottom">{trigger}</Tooltip>}
 
-      {menuOpen && (
-        <div
-          className="fixed z-[var(--z-context-menu)] w-56 rounded-md bg-[var(--color-bg-panel)] p-1 shadow-[var(--shadow-xl)] theme-transition"
-          style={{
-            right: Math.max(8, window.innerWidth - (menuPos?.x ?? 0)),
-            top: menuPos?.y ?? 0,
-          }}
-          onClick={(e) => e.stopPropagation()}
-        >
+      {/* 「在外部打开」下拉：显隐走 PopoverPanel（dir="down"），与其它下拉同款 spring 进场。 */}
+      <PopoverPanel
+        open={menuOpen}
+        dir="down"
+        className="fixed z-[var(--z-context-menu)] w-56 rounded-md bg-[var(--color-bg-panel)] p-1 shadow-[var(--shadow-xl)] theme-transition"
+        style={{ right: Math.max(8, window.innerWidth - (menuPos?.x ?? 0)), top: menuPos?.y ?? 0 }}
+      >
+        <div onClick={(e) => e.stopPropagation()}>
           {appsLoading || apps === null ? (
             <div className="px-2 py-2 text-13 text-[var(--color-text-tertiary)]">正在获取关联应用…</div>
           ) : (
@@ -244,7 +244,7 @@ export function OpenWithButton({ filePath, workspacePath, variant = "toolbar" }:
             </>
           )}
         </div>
-      )}
+      </PopoverPanel>
     </>
   );
 }

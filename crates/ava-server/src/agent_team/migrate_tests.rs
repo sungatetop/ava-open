@@ -1,7 +1,9 @@
 //! `migrate` 模块单元测试（经 `#[path]` 挂载为兄弟测试模块）。
 
 use super::*;
-use crate::agent_team::model::{CoordMode, TeamDef, TeamIndex, TeamMode, TeamStatus, TeamSummary};
+use crate::agent_team::model::{
+    CoordMode, TeamDef, TeamIndex, TeamMode, TeamStatus, TeamSummary, WorkdirMode,
+};
 use serial_test::serial;
 
 /// 临时数据根（按进程 id 隔离，测试结束清理）。
@@ -37,6 +39,8 @@ fn team_def(team_id: &str) -> TeamDef {
         max_turns: 3,
         created_at: "t".into(),
         workspace_path: None,
+        workdir_mode: WorkdirMode::TeamsSubdir,
+        owner_uid: None,
     }
 }
 
@@ -170,5 +174,112 @@ fn no_legacy_data_is_noop() {
     fs::create_dir_all(&data_dir).unwrap();
     assert_eq!(migrate_legacy_teams(&data_dir, &[]).unwrap(), 0);
     assert!(!data_dir.join("teams").exists());
+    let _ = fs::remove_dir_all(&root);
+}
+
+// ---- 第二段：全局 teams/ → 用户分区（ADR-008） ----
+
+/// 在全局 `teams/` 下构造一个团队（含索引条目）。
+fn seed_global_team(data_dir: &Path, team_id: &str, def: TeamDef) {
+    let dir = data_dir.join("teams").join(team_id);
+    fs::create_dir_all(&dir).unwrap();
+    write_json(&dir.join("team.json"), &def).unwrap();
+    let index_path = data_dir.join("teams").join("teams.json");
+    let mut index: TeamIndex = read_json(&index_path).unwrap_or_default();
+    index.teams.push(summary(team_id));
+    write_json(&index_path, &index).unwrap();
+}
+
+#[test]
+#[serial]
+fn partitions_teams_by_owner_uid_workspace_and_fallback() {
+    let root = temp_root("partition-owners");
+    let data_dir = root.join("data");
+    let ws_a = root.join("ws-a");
+    fs::create_dir_all(&data_dir).unwrap();
+
+    // 1) 已有 owner_uid。
+    let mut def_owner = team_def("team-owner");
+    def_owner.owner_uid = Some("uid-owner".into());
+    seed_global_team(&data_dir, "team-owner", def_owner);
+    // 2) workspace_path 命中 uid-ws 的注册工作区。
+    let mut def_ws = team_def("team-ws");
+    def_ws.workspace_path = Some(ws_a.to_string_lossy().to_string());
+    seed_global_team(&data_dir, "team-ws", def_ws);
+    // 3) 均不命中 → fallback。
+    seed_global_team(&data_dir, "team-fallback", team_def("team-fallback"));
+
+    let owners = vec![("uid-ws".to_string(), vec![ws_a])];
+    let report =
+        migrate_teams_to_partitions(&data_dir, &owners, Some("uid-fallback")).unwrap();
+
+    assert_eq!(report.migrated, 3);
+    assert!(report.skipped.is_empty());
+    assert!(report.backup_dir.as_ref().is_some_and(|p| p.is_dir()));
+    // 全局目录已删除（不保留只读回退）。
+    assert!(!data_dir.join("teams").exists());
+
+    // 三个团队分别落到预期分区，且 owner_uid 已回填。
+    for (team_id, uid) in [
+        ("team-owner", "uid-owner"),
+        ("team-ws", "uid-ws"),
+        ("team-fallback", "uid-fallback"),
+    ] {
+        let path = data_dir
+            .join("users")
+            .join(uid)
+            .join("teams")
+            .join(team_id)
+            .join("team.json");
+        let def: TeamDef = read_json(&path).unwrap();
+        assert_eq!(def.owner_uid.as_deref(), Some(uid), "团队 {team_id} 归属错误");
+        // 索引按 owner 拆分写入。
+        let index: TeamIndex = read_json(
+            &data_dir
+                .join("users")
+                .join(uid)
+                .join("teams")
+                .join("teams.json"),
+        )
+        .unwrap();
+        assert!(index.teams.iter().any(|t| t.team_id == team_id));
+    }
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+#[serial]
+fn partition_migration_is_idempotent() {
+    let root = temp_root("partition-idem");
+    let data_dir = root.join("data");
+    fs::create_dir_all(&data_dir).unwrap();
+    seed_global_team(&data_dir, "team-a", team_def("team-a"));
+
+    let first = migrate_teams_to_partitions(&data_dir, &[], Some("uid-a")).unwrap();
+    assert_eq!(first.migrated, 1);
+    // 二次执行：全局目录已删除，直接返回空报告。
+    let second = migrate_teams_to_partitions(&data_dir, &[], Some("uid-a")).unwrap();
+    assert_eq!(second, PartitionMigrateReport::default());
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+#[serial]
+fn partition_migration_keeps_unowned_teams_without_fallback() {
+    let root = temp_root("partition-skip");
+    let data_dir = root.join("data");
+    fs::create_dir_all(&data_dir).unwrap();
+    seed_global_team(&data_dir, "team-a", team_def("team-a"));
+
+    // 无 fallback owner：团队保留在全局目录并记入 skipped（不静默丢弃）。
+    let report = migrate_teams_to_partitions(&data_dir, &[], None).unwrap();
+    assert_eq!(report.migrated, 0);
+    assert_eq!(report.skipped, vec!["team-a".to_string()]);
+    assert!(data_dir.join("teams").join("team-a").join("team.json").exists());
+    // 落标记文件，避免每次启动重复备份。
+    assert!(data_dir.join("teams").join(".migrated-to-partitions").exists());
+
     let _ = fs::remove_dir_all(&root);
 }

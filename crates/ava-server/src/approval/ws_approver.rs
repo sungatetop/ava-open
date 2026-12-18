@@ -31,12 +31,15 @@ pub struct ReplyMatch {
     pub tool_name: String,
     /// shell 命令（`AlwaysCommand` 决策落命令级授权 / 规则时使用）。
     pub command: Option<String>,
+    /// 目标应用 `app_id`（`always_app` 决策落每应用授权时使用，ADR-003 D8）。
+    pub app_id: Option<String>,
 }
 
 /// 待审批项：携带 tool_name 与命令，供「始终允许」决策写入会话级授权。
 struct PendingEntry {
     tool_name: String,
     command: Option<String>,
+    app_id: Option<String>,
     sender: oneshot::Sender<ApprovalOutcome>,
 }
 
@@ -47,6 +50,8 @@ pub struct WsApprover {
     pending: Arc<Mutex<HashMap<String, PendingEntry>>>,
     /// 会话级常驻授权（AlwaysTool 落盘于此）。
     grants: Arc<RwLock<SessionGrants>>,
+    /// 每应用授权查询（ADR-003 D7）：命中 allow 且调用带 `app_id` 时免批。
+    app_consent: Option<ava_computer::AppConsentGate>,
 }
 
 impl WsApprover {
@@ -54,7 +59,17 @@ impl WsApprover {
         Self {
             pending: Arc::new(Mutex::new(HashMap::new())),
             grants: Arc::new(RwLock::new(SessionGrants::new())),
+            app_consent: None,
         }
+    }
+
+    /// 注入每应用授权查询（ADR-003 D7）：已授权应用在审批前直接放行。
+    ///
+    /// 仅对携带 `arguments.app_id` 的请求生效；只有窗口标题的请求无法确定
+    /// 单一归属应用，仍需逐次审批。
+    pub fn with_app_consent(mut self, gate: ava_computer::AppConsentGate) -> Self {
+        self.app_consent = Some(gate);
+        self
     }
 
     /// 会话级常驻授权（供设置页读取 / 写入）。
@@ -77,6 +92,7 @@ impl WsApprover {
             .map(|entry| ReplyMatch {
                 tool_name: entry.tool_name.clone(),
                 command: entry.command.clone(),
+                app_id: entry.app_id.clone(),
             })
     }
 
@@ -107,6 +123,7 @@ impl WsApprover {
                 Some(ReplyMatch {
                     tool_name: entry.tool_name,
                     command: entry.command,
+                    app_id: entry.app_id,
                 })
             }
             None => None,
@@ -123,16 +140,31 @@ impl Default for WsApprover {
 #[async_trait]
 impl Approver for WsApprover {
     /// 常驻授权前置检查：命中会话级授权（工具 / 命令）直接放行，引擎跳过审批事件下发。
+    ///
+    /// 每应用授权（ADR-003 D7）：请求携带 `arguments.app_id` 且该应用已授权
+    /// `allow` 时同样免批；仅带 `window_title` 的请求无单一归属应用，仍需审批。
     async fn pre_approved(&self, request: &PermissionRequest) -> bool {
-        let grants = self.grants.read().await;
-        if grants.is_tool_allowed(&request.tool_name) {
-            return true;
+        {
+            let grants = self.grants.read().await;
+            if grants.is_tool_allowed(&request.tool_name) {
+                return true;
+            }
+            if request
+                .arguments
+                .get("command")
+                .and_then(|v| v.as_str())
+                .is_some_and(|c| grants.is_command_allowed(c))
+            {
+                return true;
+            }
         }
-        request
-            .arguments
-            .get("command")
-            .and_then(|v| v.as_str())
-            .is_some_and(|c| grants.is_command_allowed(c))
+        self.app_consent
+            .as_ref()
+            .zip(request.arguments.get("app_id").and_then(|v| v.as_str()))
+            .and_then(|(gate, app_id)| {
+                ava_computer::resolve_app_identity(app_id).map(|identity| gate(&identity.app_key))
+            })
+            .is_some_and(|consent| consent == ava_computer::AppConsent::Allow)
     }
 
     async fn approve(&self, request: &PermissionRequest) -> ApprovalOutcome {
@@ -153,6 +185,11 @@ impl Approver for WsApprover {
                 command: request
                     .arguments
                     .get("command")
+                    .and_then(|v| v.as_str())
+                    .map(String::from),
+                app_id: request
+                    .arguments
+                    .get("app_id")
                     .and_then(|v| v.as_str())
                     .map(String::from),
                 sender: tx,
@@ -176,3 +213,7 @@ impl Approver for WsApprover {
         self.pending.lock().await.remove(tool_call_id);
     }
 }
+
+#[cfg(test)]
+#[path = "ws_approver_tests.rs"]
+mod tests;

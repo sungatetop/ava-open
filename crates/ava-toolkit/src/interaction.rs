@@ -1,4 +1,4 @@
-﻿//! `AskUserQuestion` 工具 — 向用户提问以澄清意图 / 收集结构化信息 / 确认复杂操作。
+//! `AskUserQuestion` 工具 — 向用户提问以澄清意图 / 收集结构化信息 / 确认复杂操作。
 //!
 //! 真实交互由引擎/业务层
 //! 在 `handle_tool_calls` 中对 `AskUserQuestion` 走专用分支（绕过 `_authorize`），
@@ -118,7 +118,7 @@ async fn run_ask(asker: Option<Arc<dyn QuestionAsk>>, arguments: Value) -> Resul
 
 /// 校验 `AskUserQuestion` 参数，返回 `(message, schema)`。
 ///
-/// 校验规则：`message` 必须为非空字符串、`schema`
+/// 校验：`message` 必须为非空字符串、`schema`
 /// 必须为对象，并对表单字段做逐项约束（name 唯一、type 白名单、select/radio 需
 /// options、required 为 bool 等）。校验失败返回带编号列表与示例的错误字符串。
 pub fn validate_ask_user_question_args(args: &Value) -> Result<(String, Value), String> {

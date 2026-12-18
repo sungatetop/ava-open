@@ -317,13 +317,25 @@ async fn collect_production_tools(
             &input.workspace_path,
             input.session_id.as_deref(),
         );
+        // turn 级输入来源探针：单次 run 内由 `SessionRunHandle` 持有并随 turn /
+        // steering 插话刷新；缺省（子代理 / 测试直构）fail-closed 为 NonHuman，
+        // 使 create / edit / pause / resume 在无人类在场时不可用（方案 §4.4）。
+        let turn_probe = input.turn_probe.clone().unwrap_or_else(|| {
+            Arc::new(std::sync::atomic::AtomicU8::new(
+                crate::session_run::TurnSource::NonHuman as u8,
+            ))
+        });
         native.push(Arc::new(crate::goal_tool::GetGoalTool::new(
             goal_store.clone(),
         )));
         native.push(Arc::new(crate::goal_tool::CreateGoalTool::new(
             goal_store.clone(),
+            Arc::clone(&turn_probe),
         )));
-        native.push(Arc::new(crate::goal_tool::UpdateGoalTool::new(goal_store)));
+        native.push(Arc::new(crate::goal_tool::UpdateGoalTool::new(
+            goal_store,
+            turn_probe,
+        )));
 
         // workflow 工具：「创建 → 执行」闭环；服务未装配（测试环境）则不注册。
         if let Some(service) = deps.workflow {

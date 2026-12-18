@@ -103,6 +103,8 @@ fn store_with_task() -> (AgentTeamStore, String, String) {
             max_turns: 3,
             created_at: "t".into(),
             workspace_path: None,
+            workdir_mode: crate::agent_team::model::WorkdirMode::TeamsSubdir,
+            owner_uid: None,
         })
         .unwrap();
     let task_id = "task-1".to_string();
@@ -152,4 +154,97 @@ fn link_task_to_todo_sets_reference() {
         .parent()
         .unwrap();
     let _ = std::fs::remove_dir_all(dir);
+}
+
+// —— ADR-007 D1：workspace_root 同工作空间启动互斥（纯函数判定） ——
+
+/// 构造互斥判定用的团队定义（只关心 id / 名称 / 归属工作区 / 工作目录模式）。
+fn conflict_team(id: &str, name: &str, ws: &str, mode: WorkdirMode) -> TeamDef {
+    TeamDef {
+        team_id: id.to_string(),
+        name: name.to_string(),
+        topic: "t".into(),
+        mode: TeamMode::Collaboration,
+        coord_mode: CoordMode::Flat,
+        members: vec![member("A", MemberRole::Planner)],
+        max_turns: 3,
+        created_at: "t".into(),
+        workspace_path: Some(ws.to_string()),
+        workdir_mode: mode,
+        owner_uid: None,
+    }
+}
+
+#[test]
+#[serial]
+fn workspace_root_conflict_blocks_second_live_team_in_same_workspace() {
+    let ws = "C:/ws/project";
+    let me = conflict_team("team-b", "新团队", ws, WorkdirMode::WorkspaceRoot);
+    let other = conflict_team("team-a", "在跑的团队", ws, WorkdirMode::WorkspaceRoot);
+    let err = AgentTeamService::workspace_root_conflict(
+        std::path::Path::new(ws),
+        &me,
+        &[other],
+        &["team-a"],
+    )
+    .unwrap_err();
+    // 错误可行动：含对方团队名 + 两条出路。
+    assert!(err.contains("在跑的团队"), "错误应含对方团队名: {err}");
+    assert!(err.contains("团队子目录"), "错误应给出改模式出路: {err}");
+}
+
+#[test]
+#[serial]
+fn workspace_root_conflict_ignores_stale_state_without_live_runtime() {
+    let ws = "C:/ws/project";
+    let me = conflict_team("team-b", "新团队", ws, WorkdirMode::WorkspaceRoot);
+    let other = conflict_team("team-a", "残留团队", ws, WorkdirMode::WorkspaceRoot);
+    // 无存活 runtime（state.json 残留 running 不算）→ 不拦截。
+    assert!(
+        AgentTeamService::workspace_root_conflict(std::path::Path::new(ws), &me, &[other], &[])
+            .is_ok()
+    );
+}
+
+#[test]
+#[serial]
+fn workspace_root_conflict_ignores_other_workspace_and_subdir_teams() {
+    let ws = "C:/ws/project";
+    let me = conflict_team("team-b", "新团队", ws, WorkdirMode::WorkspaceRoot);
+
+    // 不同工作空间的 workspace_root 团队：不拦截。
+    let other_ws = conflict_team("team-a", "别的项目", "C:/ws/other", WorkdirMode::WorkspaceRoot);
+    assert!(AgentTeamService::workspace_root_conflict(
+        std::path::Path::new(ws),
+        &me,
+        &[other_ws],
+        &["team-a"]
+    )
+    .is_ok());
+
+    // 同工作空间的 teams_subdir 团队：各自隔离，不拦截。
+    let subdir = conflict_team("team-c", "子目录团队", ws, WorkdirMode::TeamsSubdir);
+    assert!(AgentTeamService::workspace_root_conflict(
+        std::path::Path::new(ws),
+        &me,
+        &[subdir],
+        &["team-c"]
+    )
+    .is_ok());
+}
+
+#[test]
+#[serial]
+fn teams_subdir_team_never_blocked() {
+    let ws = "C:/ws/project";
+    let me = conflict_team("team-b", "子目录团队", ws, WorkdirMode::TeamsSubdir);
+    let other = conflict_team("team-a", "在跑的工作空间根团队", ws, WorkdirMode::WorkspaceRoot);
+    // 本团队为 teams_subdir → 无论对方如何都不拦截。
+    assert!(AgentTeamService::workspace_root_conflict(
+        std::path::Path::new(ws),
+        &me,
+        &[other],
+        &["team-a"]
+    )
+    .is_ok());
 }

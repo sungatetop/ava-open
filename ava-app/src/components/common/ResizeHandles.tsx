@@ -1,5 +1,6 @@
 /**
- * 管家面板 8 向缩放热区（仅面板形态渲染，Tauri 环境守卫由父级负责）。
+ * 无边框悬浮窗的 8 向缩放热区（管家面板 / CUA 预览窗共用；Tauri 环境守卫由
+ * 父级负责）。
  *
  * pointerdown 只调一次 startResizeDragging(direction) 进入系统原生 resize
  * 循环——零逐帧 IPC、手感原生，尺寸上下界由窗口 min/max 约束兜底。热区
@@ -34,7 +35,7 @@ export function ResizeHandles() {
     e.stopPropagation();
     getCurrentWebviewWindow()
       .startResizeDragging(dir)
-      .catch((err) => console.debug("[butler] resize 拖拽失败:", err));
+      .catch((err) => console.debug("[resize] 缩放拖拽失败:", err));
   };
   return (
     <div aria-hidden className="pointer-events-none absolute inset-0 z-50">

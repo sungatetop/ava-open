@@ -485,8 +485,17 @@ async fn test_model_inner(state: &SharedState, partition: &UserPartition, id: &s
     let start = std::time::Instant::now();
     let (ok, error): (bool, Option<String>) = match effective_protocol.as_str() {
         "openai" => {
-            let r = ava_server::providers::verify_openai_key(&effective_base, &key, &rec.model_id)
-                .await;
+            // 采样参数取该模型记录里保存的配置：部分模型对取值有硬约束
+            // （Kimi 3.1 要求 temperature=1、火山引擎同类不接受 0 温度），
+            // 用硬编码值测会把「配置正确」的模型误判为不可用。
+            let sampling = rec.entry.capabilities.as_ref().and_then(|c| c.sampling);
+            let r = ava_server::providers::verify_openai_key(
+                &effective_base,
+                &key,
+                &rec.model_id,
+                sampling.as_ref(),
+            )
+            .await;
             if r.ok {
                 // 测试通过后顺带探测 tools/vision（P2-④）：仅 2xx 正例落库，结果透出到响应。
                 let probed =
@@ -543,8 +552,14 @@ async fn probe_capabilities_persist(
     if patched.tools && patched.vision {
         return Vec::new();
     }
-    let (tools_ok, vision_ok) =
-        ava_providers::openai_compat::probe_capabilities(base_url, api_key, &rec.model_id).await;
+    let sampling = patched.sampling;
+    let (tools_ok, vision_ok) = ava_providers::openai_compat::probe_capabilities(
+        base_url,
+        api_key,
+        &rec.model_id,
+        sampling.as_ref(),
+    )
+    .await;
     let mut probed = Vec::new();
     if !patched.tools && tools_ok == Some(true) {
         patched.tools = true;

@@ -76,21 +76,30 @@ unnecessary_to_owned = "deny"
 unwrap_used = "deny"
 
 [workspace.dependencies]
-crossterm = { version = "0.28", default-features = false, features = ["events", "windows", "libc", "bracketed-paste"] }
 serde = { version = "1", features = ["derive"] }
 # 行级 diff（session_run::changes 本轮改动文件对比）。
 similar = "2"
 portable-pty = "0.9"
 windows-sys = { version = "0.59", features = [
     "Win32_Foundation",
+    "Win32_Graphics_Gdi",
     "Win32_Security",
+    "Win32_Storage_Xps",
     "Win32_System_Console",
     "Win32_System_Pipes",
+    "Win32_System_SystemInformation",
     "Win32_System_Threading",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Input",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_WindowsAndMessaging",
 ] }
 # Windows UI Automation 客户端封装（仅 ava-computer 的 cfg(windows) 依赖使用）。
 # input：core.rs 无条件引用 inputs::MouseButton，须与 control 成对启用（crate 默认即此组合）。
 uiautomation = { version = "0.25", default-features = false, features = ["control", "input"] }
+# macOS AX/CGWindowList 声明层的 CoreFoundation 类型支持（仅 ava-computer 的
+# cfg(target_os = "macos") 依赖使用；screenshots 经 core-graphics 已引入同代版本）。
+core-foundation = "0.9"
 serde_json = "1"
 serde_yaml = "0.9"
 # a2a-rs 0.8 的 protobuf Struct 类型（Message.metadata），版本须与 a2a-rs 一致以保证类型同一。
@@ -112,28 +121,22 @@ urlencoding = "2.1"
 uuid = { version = "1", features = ["v4", "v7"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
-tracing-appender = "0.2"
 tracing-opentelemetry = "0.33"
 opentelemetry = { version = "0.32", features = ["trace", "metrics", "logs"] }
 opentelemetry_sdk = { version = "0.32", features = ["trace", "metrics", "logs", "rt-tokio"] }
 opentelemetry-otlp = { version = "0.32", default-features = false, features = ["trace", "metrics", "logs", "http-proto", "reqwest-blocking-client"] }
-opentelemetry-appender-tracing = "0.32"
 opentelemetry-semantic-conventions = "0.32"
 serial_test = "3"
 regex = "1"
 sha1 = "0.10"
 sha2 = "0.10"
 tokio-util = "0.7"
-# 运行期可切换引用（dsh ModelSelectionRef current/assembled 快照；onion model_target）。
-arc-swap = "1"
 base64 = "0.22"
-dirs = "6"
 argon2 = "0.5"
 rand = "0.8"
 # A2A 卡签名（阶段 6 P1）：Ed25519 纯 Rust 实现（JWS EdDSA）。
 ed25519-dalek = { version = "2.2", default-features = false, features = ["fast", "std", "zeroize", "rand_core"] }
 chrono = { version = "0.4", features = ["serde"] }
-chrono-tz = "0.10"
 cron = "0.12"
 prost = "0.13"
 # TLS 必开：飞书长连接为 wss://，缺省无 TLS 会报 "TLS support not compiled in"；
@@ -164,7 +167,7 @@ pdf-inspector = { version = "1", default-features = false }
 # 图像上下文预算（ava-tools image_budget）：进模型上下文的图片解码/降采样/重编码，
 # 仅启五类格式解码 + PNG/JPEG 编码所需特性，避免引入 avif/dds 等重编解码器。
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp"] }
-# zip 归档解压（内嵌 Node.js / Python 运行时安装）。
+# zip 归档解压（内嵌 Node.js / Python 运行时安装\uFF09。
 zip = { version = "2.2", features = ["aes-crypto"] }
 # sherpa-onnx 绑定（SenseVoiceSmall 本地转写，ava-audio）。静态链接（默认 feature
 # static）：Windows 预编译静态库为 /MT，配合 .cargo/config.toml 的

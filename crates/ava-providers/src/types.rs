@@ -267,8 +267,14 @@ pub struct MessageRequest {
     /// 缺省 true（serde / `Default` 同步）——现行为全量发送。
     #[serde(default = "default_stream_usage")]
     pub stream_usage: bool,
-    /// 采样参数（可选，按 provider 能力决定是否下发）。
+    /// 采样温度（可选，按 provider 能力决定是否下发）。
     pub temperature: Option<f32>,
+    /// 核采样（nucleus sampling）阈值；`None` 不下发，由网关取模型默认。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub top_p: Option<f32>,
+    /// Top-K 采样；`None` 不下发（OpenAI 官方不支持，DashScope/Gemini 等支持）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub top_k: Option<u32>,
     /// 思考模式开关（对齐 DeepSeek 的 `{"thinking":{"type":"enabled/disabled"}}`）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thinking: Option<ThinkingConfig>,
@@ -368,6 +374,8 @@ impl Default for MessageRequest {
             stream: false,
             stream_usage: true,
             temperature: None,
+            top_p: None,
+            top_k: None,
             thinking: None,
             reasoning_effort: None,
             reasoning_efforts: None,

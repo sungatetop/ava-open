@@ -26,6 +26,8 @@ fn ctx(cancel: CancellationToken) -> LlmRequestContext {
         max_tokens: 1024,
         stream_usage: true,
         temperature: None,
+        top_p: None,
+        top_k: None,
         thinking: None,
         reasoning_effort: None,
         reasoning_efforts: None,

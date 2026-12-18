@@ -21,7 +21,7 @@ tauri-build = { version = "=2.5.6", features = [] }
 # 固定 2.10.3：2.11.x 远程页面（内置浏览器 webview 加载的
 # 搜索引擎等外部站点）`__TAURI_INTERNALS__.invoke` 被权限系统静默拦截，导致
 # browser_eval 结果无法回传；2.10.3 权限配置下可正常工作。
-# tauri-runtime/-wry/-utils 一并锁定到固定版本，避免浮动解析到
+# tauri-runtime/-wry/-utils 一并锁定，避免浮动解析到
 # trait 签名不兼容的新版本（Send vs Send+Sync）。
 tauri = { version = "=2.10.3", features = ["protocol-asset", "unstable", "tray-icon"] }
 tauri-runtime = "=2.10.1"

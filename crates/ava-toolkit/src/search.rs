@@ -1,4 +1,4 @@
-﻿//! 搜索工具：grep / glob。
+//! 搜索工具：grep / glob。
 //!
 //! grep 跳过构建/依赖目录（node_modules/target/dist 等），
 //! 返回 file:line:text。全部路径经 `Workspace` 校验。只读、低风险。
@@ -85,7 +85,7 @@ impl AgentTool for Grep {
             let rx =
                 Regex::new(pattern).map_err(|e| ToolFailure::message(format!("invalid regex: {e}")))?;
             let Resolved::Within { abs, .. } = workspace.resolve(sub) else {
-                return Ok(finalize(json!({ "error": "path escapes the workspace" })));
+                return Err(ToolFailure::message("path escapes the workspace"));
             };
             let mut matches: Vec<Value> = Vec::new();
             let cancelled = walk_grep(&abs, &rx, glob, max_results, &mut matches, &cancel)
@@ -204,7 +204,7 @@ impl AgentTool for Glob {
             let pattern = arg_str(&arguments, "pattern", "Glob")?;
             let sub = arguments.get("path").and_then(Value::as_str).unwrap_or(".");
             let Resolved::Within { abs, rel } = workspace.resolve(sub) else {
-                return Ok(finalize(json!({ "error": "path escapes the workspace" })));
+                return Err(ToolFailure::message("path escapes the workspace"));
             };
             let mut results: Vec<String> = Vec::new();
             let cancelled =

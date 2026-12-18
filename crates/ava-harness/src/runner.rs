@@ -808,6 +808,17 @@ async fn request_assistant(
     // 未覆写字段保留装配值。
     let draft = route.draft;
     let llm_messages = (config.hooks.convert_to_llm)(agent_messages);
+    // 图像预算管线（ADR-016，provider 调用前的最终防线，顺序固定）：
+    // ① 引用还原：本地路径引用读盘还原为 data URL（截图「图片块顶层直出」
+    //    结果经 convert_to_llm 压平后以 local_path 引用进入 images）；
+    // ② 单图限幅（1568 长边 / ≤1.15MP / ≤1MB，CPU 密集经 spawn_blocking）；
+    // ③ 老图淘汰（请求视图仅保留最近 MAX_CONTEXT_IMAGES 张）；
+    // ④ 请求体总量护栏（超 MAX_REQUEST_BODY_BYTES 渐进降载）。
+    // 仅作用于本请求视图，state/transcript 原件不动。
+    let llm_messages = crate::tools::resolve_file_image_refs_async(llm_messages).await;
+    let llm_messages = crate::tools::budget_messages_async(llm_messages).await;
+    let llm_messages = crate::tools::evict_old_images(llm_messages);
+    let llm_messages = crate::tools::enforce_request_body_budget(llm_messages);
     let request = LlmRequestContext {
         model: draft.model,
         system_prompt: draft.system_prompt,
@@ -816,6 +827,8 @@ async fn request_assistant(
         max_tokens: ov_max_tokens.unwrap_or(config.max_tokens),
         stream_usage: config.stream_usage,
         temperature: ov_temperature.or(config.temperature),
+        top_p: config.top_p,
+        top_k: config.top_k,
         thinking: config.thinking.clone(),
         reasoning_effort: ov_reasoning_effort.or(config.reasoning_effort),
         reasoning_efforts: config.reasoning_efforts.clone(),

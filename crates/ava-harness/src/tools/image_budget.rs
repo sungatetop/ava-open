@@ -120,11 +120,26 @@ pub fn budget_blocks(blocks: Vec<InputContentBlock>) -> Vec<InputContentBlock> {
                 }
             }
             InputContentBlock::ToolResult(mut tr) if !tr.images.is_empty() => {
+                // 小窗截图 2x 视觉放大后源图 = 2 × 物理（ADR-016 勘误）：注记的
+                // physical 优先取块元数据 original_*，缺省（未放大路径）回落源图。
+                let physical = tool_result_original_dims(&tr.content);
                 let mut kept = Vec::with_capacity(tr.images.len());
                 let mut omitted = 0usize;
                 for url in std::mem::take(&mut tr.images) {
-                    match budget_data_url_checked(&url) {
-                        Ok(budgeted) => kept.push(budgeted),
+                    match budget_data_url_detailed(&url) {
+                        Ok(budgeted) => {
+                            // 坐标契约（ADR-016 D4）：工具结果图片被缩放时向
+                            // 模型声明原始物理像素 → 请求视图像素的投影关系，
+                            // 消除「在缩略图上指坐标」的系统性偏差。
+                            if let Some(p) = &budgeted.projection {
+                                let (ow, oh) = physical.unwrap_or(p.original);
+                                tr.content.push_str(&format!(
+                                    "\n[image scaled to fit context: physical {ow}x{oh} px -> request view {}x{} px; tool coordinates are physical pixels - scale proportionally when pointing on this image]",
+                                    p.view.0, p.view.1
+                                ));
+                            }
+                            kept.push(budgeted.url);
+                        }
                         Err(_) => omitted += 1,
                     }
                 }
@@ -138,6 +153,26 @@ pub fn budget_blocks(blocks: Vec<InputContentBlock>) -> Vec<InputContentBlock> {
             other => other,
         })
         .collect()
+}
+
+/// 从工具结果正文解析块元数据 `original_width`/`original_height`（小窗 2x 放大
+/// 截图的物理像素声明，ADR-016 勘误）。
+///
+/// 正文可能是 JSON，也可能已被追加占位/淘汰注记成为混合文本，故按字段定位
+/// 宽松提取而非整体 JSON 解析；两字段齐全且非零才视为有效声明。
+fn tool_result_original_dims(content: &str) -> Option<(u32, u32)> {
+    let w = extract_u32_field(content, "original_width")?;
+    let h = extract_u32_field(content, "original_height")?;
+    (w > 0 && h > 0).then_some((w, h))
+}
+
+/// 在文本中定位 `"field"` 并提取其后冒号紧跟的无符号整数值（`"field": 900`）。
+fn extract_u32_field(content: &str, field: &str) -> Option<u32> {
+    let needle = format!("\"{field}\"");
+    let rest = content.split_once(&needle)?.1.trim_start();
+    let rest = rest.strip_prefix(':')?.trim_start();
+    let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
+    digits.parse().ok()
 }
 
 /// 对消息列表逐条执行 [`budget_blocks`]（请求视图最终防线入口）。
@@ -250,6 +285,82 @@ pub fn strip_all_media(messages: Vec<InputMessage>) -> Vec<InputMessage> {
         .collect()
 }
 
+/// 引用还原（ADR-016 D2）：请求视图把工具结果 images 中的本地路径引用读盘
+/// 还原为 data URL，随后进入单图预算投影（[`budget_messages_async`]）。
+///
+/// 引用来源：截图等「图片块顶层直出」工具结果，经 `default_convert_to_llm`
+/// 的 `flatten_media_json` 抽取 `local_path`。文件缺失/读取失败 → 引用剔除并
+/// 在正文追加占位（失败降级而非请求失败）。公网 URL / data URL 原样放行。
+pub fn resolve_file_image_refs(messages: Vec<InputMessage>) -> Vec<InputMessage> {
+    messages
+        .into_iter()
+        .map(|mut m| {
+            m.content = m
+                .content
+                .into_iter()
+                .map(|b| match b {
+                    InputContentBlock::ToolResult(mut tr) if !tr.images.is_empty() => {
+                        let mut kept = Vec::with_capacity(tr.images.len());
+                        let mut missing = 0usize;
+                        for url in std::mem::take(&mut tr.images) {
+                            if as_local_file(&url) {
+                                match std::fs::read(&url) {
+                                    Ok(bytes) => kept.push(format!(
+                                        "data:{};base64,{}",
+                                        sniff_image_mime(&bytes),
+                                        base64::engine::general_purpose::STANDARD.encode(bytes)
+                                    )),
+                                    Err(_) => missing += 1,
+                                }
+                            } else {
+                                kept.push(url);
+                            }
+                        }
+                        if missing > 0 {
+                            tr.content
+                                .push_str(&format!("\n[{missing} screenshot file(s) no longer readable]"));
+                        }
+                        tr.images = kept;
+                        InputContentBlock::ToolResult(tr)
+                    }
+                    other => other,
+                })
+                .collect();
+            m
+        })
+        .collect()
+}
+
+/// [`resolve_file_image_refs`] 的异步版：读盘与 base64 编码为 IO/CPU 操作，
+/// 经 `spawn_blocking` 移出异步热路径。无本地引用时直接同步执行。
+pub async fn resolve_file_image_refs_async(messages: Vec<InputMessage>) -> Vec<InputMessage> {
+    let has_refs = messages.iter().any(|m| {
+        m.content.iter().any(|b| {
+            matches!(b, InputContentBlock::ToolResult(tr) if tr.images.iter().any(|u| as_local_file(u)))
+        })
+    });
+    if !has_refs {
+        return resolve_file_image_refs(messages);
+    }
+    join_budget_task(move || resolve_file_image_refs(messages)).await
+}
+
+/// 判断请求视图图片 URL 是否为本地路径引用（非 data URL 且非公网 http(s) URL）。
+fn as_local_file(url: &str) -> bool {
+    !url.starts_with("data:") && !url.starts_with("http://") && !url.starts_with("https://")
+}
+
+/// 按魔数嗅探图片 MIME（引用还原用；截图均为 JPEG/PNG，WebP 兜底识别）。
+fn sniff_image_mime(bytes: &[u8]) -> &'static str {
+    if bytes.starts_with(b"\x89PNG") {
+        "image/png"
+    } else if bytes.starts_with(b"RIFF") {
+        "image/webp"
+    } else {
+        "image/jpeg"
+    }
+}
+
 /// 判断是否为 data URL（`data:` 前缀；公网 URL / 路径引用为廉价载荷不参与淘汰）。
 fn is_data_url(s: &str) -> bool {
     s.starts_with("data:")
@@ -270,34 +381,91 @@ fn count_heavy_blocks(blocks: &[InputContentBlock]) -> usize {
         .sum()
 }
 
-/// 对 data URL 图片执行上下文预算：超预算则降采样重编码；解码失败/损坏返回
-/// `Err(占位文案)`（失败降级而非请求失败，由调用方把块替换为
-/// 文本占位）；非 data URL（公网 URL / 路径引用）原样放行。
+/// 单图投影元信息（ADR-016 D4）：原始物理像素 → 请求视图像素。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImageProjection {
+    pub original: (u32, u32),
+    pub view: (u32, u32),
+}
+
+/// 单图预算结果：请求视图 URL + 投影元信息（仅缩放发生时非 `None`）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BudgetedImage {
+    pub url: String,
+    pub projection: Option<ImageProjection>,
+}
+
+/// 对 data URL 图片执行上下文预算（含投影元信息，ADR-016 D3/D4）：超预算则
+/// 降采样重编码（投影缓存命中直接复用上次重编码结果），并返回原始→视图
+/// 尺寸投影；解码失败/损坏返回 `Err(占位文案)`（失败降级而非请求失败，由
+/// 调用方把块替换为文本占位）；非 data URL（公网 URL）原样放行。
 ///
 /// 同步 CPU 操作（解码/缩放/编码）。引擎热路径经 [`budget_blocks_async`] /
 /// [`budget_media_urls_async`] 包裹到 `spawn_blocking`，避免阻塞异步运行时；
 /// 单测与一次性入口可直接同步调用。
-pub fn budget_data_url_checked(url: &str) -> Result<String, &'static str> {
+pub fn budget_data_url_detailed(url: &str) -> Result<BudgetedImage, &'static str> {
     let bytes = match parse_data_url_kind(url) {
-        DataUrlParse::NotDataUrl => return Ok(url.to_string()),
+        DataUrlParse::NotDataUrl => {
+            return Ok(BudgetedImage {
+                url: url.to_string(),
+                projection: None,
+            });
+        }
         DataUrlParse::Invalid => return Err(IMAGE_UNPROCESSABLE_PLACEHOLDER),
-        DataUrlParse::Valid { bytes, .. } => bytes,
+        DataUrlParse::Valid { bytes } => bytes,
     };
     // 快路径：字节与像素（头部嗅探）均在预算内 → 原样通过，不解码。
-    let within_pixels =
-        header_pixel_count(&bytes).is_none_or(|px| px <= MAX_IMAGE_PIXELS);
+    let within_pixels = header_pixel_count(&bytes).is_none_or(|px| px <= MAX_IMAGE_PIXELS);
     if bytes.len() <= MAX_IMAGE_BYTES && within_pixels {
-        return Ok(url.to_string());
+        return Ok(BudgetedImage {
+            url: url.to_string(),
+            projection: None,
+        });
     }
     // 超预算：解码 → 缩放/重编码；无法缩小时保留原图（总量护栏兜底）。
     let Some(decoded) = decode_with_metadata(&bytes) else {
         return Err(IMAGE_UNPROCESSABLE_PLACEHOLDER);
     };
     let scaled = scale_to_budget(&decoded.img);
-    match encode_shrunk(&scaled, &decoded, bytes.len()) {
-        Some(out) => Ok(out),
-        None => Ok(url.to_string()),
+    let (ow, oh) = decoded.img.dimensions();
+    let (vw, vh) = scaled.dimensions();
+    let projection = (vw != ow || vh != oh).then_some(ImageProjection {
+        original: (ow, oh),
+        view: (vw, vh),
+    });
+    // 投影缓存（ADR-016 D3）：同源字节 + 同目标参数 → 复用上次重编码结果。
+    let cache_key = variant_cache_key(&bytes);
+    if let Some(dir) = variant_cache_dir() {
+        if let Some(hit) = read_variant_cache(&dir, &cache_key) {
+            return Ok(BudgetedImage {
+                url: hit,
+                projection,
+            });
+        }
     }
+    match encode_shrunk(&scaled, &decoded, bytes.len()) {
+        Some((media_type, encoded)) => {
+            if let Some(dir) = variant_cache_dir() {
+                write_variant_cache(&dir, &cache_key, media_type, &encoded);
+            }
+            Ok(BudgetedImage {
+                url: to_data_url(media_type, &encoded),
+                projection,
+            })
+        }
+        None => Ok(BudgetedImage {
+            url: url.to_string(),
+            projection: None,
+        }),
+    }
+}
+
+/// 对 data URL 图片执行上下文预算：超预算则降采样重编码；解码失败/损坏返回
+/// `Err(占位文案)`（失败降级而非请求失败，由调用方把块替换为文本占位）；
+/// 非 data URL（公网 URL / 路径引用）原样放行。需要投影元信息（坐标契约，
+/// ADR-016 D4）时用 [`budget_data_url_detailed`]。
+pub fn budget_data_url_checked(url: &str) -> Result<String, &'static str> {
+    budget_data_url_detailed(url).map(|budgeted| budgeted.url)
 }
 
 /// 请求视图内老图淘汰：仅保留最近 [`MAX_CONTEXT_IMAGES`] 个重量媒体（按消息
@@ -433,7 +601,12 @@ fn decode_with_metadata(bytes: &[u8]) -> Option<DecodedImage> {
 /// 重编码并尽量小于原字节（JPEG q85 输出约定）：
 /// 含透明通道先走 PNG（保 ICC/EXIF），未缩小则拍平转 JPEG q85；
 /// 两轮均未缩小时返回 `None`（调用方原样保留原图，交由反应式压缩兜底）。
-fn encode_shrunk(img: &DynamicImage, meta: &DecodedImage, original_len: usize) -> Option<String> {
+/// 返回 `(media_type, 字节)`——字节供投影缓存落盘（ADR-016 D3）。
+fn encode_shrunk(
+    img: &DynamicImage,
+    meta: &DecodedImage,
+    original_len: usize,
+) -> Option<(&'static str, Vec<u8>)> {
     if img.color().has_alpha() {
         let rgba = img.to_rgba8();
         let mut buf = Vec::new();
@@ -445,7 +618,7 @@ fn encode_shrunk(img: &DynamicImage, meta: &DecodedImage, original_len: usize) -
                 .is_ok();
         }
         if encoded_ok && buf.len() < original_len {
-            return Some(to_data_url("image/png", &buf));
+            return Some(("image/png", buf));
         }
     }
     // JPEG q85（`encode_image` 自行处理 alpha 拍平）。
@@ -453,7 +626,7 @@ fn encode_shrunk(img: &DynamicImage, meta: &DecodedImage, original_len: usize) -
     let mut encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut buf, 85);
     apply_metadata(&mut encoder, meta).ok()?;
     encoder.encode_image(img).ok()?;
-    (buf.len() < original_len).then(|| to_data_url("image/jpeg", &buf))
+    (buf.len() < original_len).then_some(("image/jpeg", buf))
 }
 
 /// 把 ICC / EXIF 元数据写入编码器（编码器不支持时按错误上抛，由调用方降级）。
@@ -476,6 +649,55 @@ fn to_data_url(mime: &str, bytes: &[u8]) -> String {
         "data:{mime};base64,{}",
         base64::engine::general_purpose::STANDARD.encode(bytes)
     )
+}
+
+/// 投影缓存目录（ADR-016 D3）：`<data_dir>/request-images/`，与 transcript /
+/// memory 等落盘数据同根。目录解析失败时返回 `None`（缓存尽力而为，缺失
+/// 不影响请求正确性，只是每次重编码）。
+fn variant_cache_dir() -> Option<std::path::PathBuf> {
+    Some(crate::transcript::data_dir().join("request-images"))
+}
+
+/// 投影缓存键：sha256(源字节 + 目标参数版本)。目标参数（长边/像素/字节
+/// 上限/质量约定）任一变更时键自动失效，旧文件成孤儿（无害，可由 GC 清理），
+/// 无需手工清缓存。
+fn variant_cache_key(source_bytes: &[u8]) -> String {
+    use sha2::Digest;
+    let params = format!(
+        "ava-harness/request-image-v1:side={MAX_IMAGE_SIDE};px={MAX_IMAGE_PIXELS};bytes={MAX_IMAGE_BYTES};q=85"
+    );
+    let mut hasher = sha2::Sha256::new();
+    hasher.update(params.as_bytes());
+    hasher.update(source_bytes);
+    format!("{:x}", hasher.finalize())
+}
+
+/// 读投影缓存：`<key>.jpg` / `<key>.png` 命中则封装为 data URL。
+fn read_variant_cache(dir: &std::path::Path, key: &str) -> Option<String> {
+    let hit = [("image/jpeg", format!("{key}.jpg")), ("image/png", format!("{key}.png"))]
+        .into_iter()
+        .map(|(mime, name)| (mime, dir.join(name)))
+        .find(|(_, path)| path.exists())?;
+    let bytes = std::fs::read(hit.1).ok()?;
+    Some(to_data_url(hit.0, &bytes))
+}
+
+/// 写投影缓存（tmp + rename 原子写；失败静默——缓存尽力而为，不阻塞请求）。
+fn write_variant_cache(dir: &std::path::Path, key: &str, mime: &str, bytes: &[u8]) {
+    let ext = if mime == "image/png" { "png" } else { "jpg" };
+    let target = dir.join(format!("{key}.{ext}"));
+    if target.exists() {
+        return;
+    }
+    if std::fs::create_dir_all(dir).is_err() {
+        return;
+    }
+    let tmp = dir.join(format!("{key}.{ext}.{}.tmp", std::process::id()));
+    if std::fs::write(&tmp, bytes).is_ok() {
+        let _ = std::fs::rename(&tmp, &target);
+    } else {
+        let _ = std::fs::remove_file(&tmp);
+    }
 }
 
 /// data URL 解析分类。

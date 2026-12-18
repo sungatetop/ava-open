@@ -1,6 +1,6 @@
-﻿//! 图片分析工具：`AnalyzeImage`。
+//! 图片分析工具：`AnalyzeImage`。
 //!
-//! 设计要点：接收 `image_path` + `prompt`，
+//! 接收 `image_path` + `prompt`，
 //! 读取本地图片为 base64 data URL，构造一条含图片附件的多模态用户消息，调用会话
 //! Provider 发起**单轮**多模态请求，返回 `{ analysis }`。
 //!

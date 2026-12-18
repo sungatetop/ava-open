@@ -102,6 +102,38 @@ export interface ButlerAttachmentInput {
   type: string;
 }
 
+/** 组队卡片操作载荷（镜像 Rust `CardActionBody`；可选字段缺省 = 不变）。
+ *  update_member/remove_member 操作成员卡，update_team/cancel_team/confirm_start
+ *  操作团队卡；服务端按 entry 的 kind 校验操作与卡片类型匹配。 */
+export interface ButlerCardActionInput {
+  entry_id: string;
+  action: "update_member" | "remove_member" | "update_team" | "cancel_team" | "confirm_start";
+  name?: string;
+  role?: string;
+  /** 空串 = 清除背景说明。 */
+  background?: string;
+  /** 空串 = 清除指定模型（回到跟随默认）。 */
+  model?: string;
+  topic?: string;
+  mode?: string;
+  coord_mode?: string;
+  workdir_mode?: string;
+  max_turns?: number;
+}
+
+/** 卡片操作端点返回（HTTP 200；confirm_start 建团失败为 ok:false + error）。 */
+export interface ButlerCardActionResult {
+  ok: boolean;
+  /** 操作后的最新条目（服务端权威；同 id 广播也会推送）。 */
+  entry?: ButlerConversationEntry;
+  /** confirm_start 成功时回填的团队 id。 */
+  team_id?: string;
+  /** confirm_start 建团失败原因。 */
+  error?: string;
+  /** confirm_start 建团成功但启动失败时携带启动错误（团队保留可手动启动）。 */
+  start_error?: string | null;
+}
+
 export const butlerApi = {
   settings: () => api.get<ButlerSettingsDto>("/v1/butler/settings"),
 
@@ -144,4 +176,9 @@ export const butlerApi = {
       content,
       attachments,
     }),
+
+  /** 组队卡片操作（编辑/移除成员卡、编辑/取消团队卡、确认建队）：更新落盘
+   *  条目并广播；操作与卡片类型不匹配返回 HTTP 400（客户端抛异常）。 */
+  cardAction: (input: ButlerCardActionInput) =>
+    api.put<ButlerCardActionResult>("/v1/butler/conversation/card", input),
 };

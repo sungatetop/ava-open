@@ -7,36 +7,36 @@
 //!
 //! `active_workspace` 为动态状态，由路由层从 `state.active_workspace()` 读取后传入，
 //! 本服务不持有（避免缓存过期）。
+//!
+//! 团队元数据按**用户分区**隔离（ADR-008）：全部公开方法首参为请求归属的
+//! [`UserPartition`]，由路由层从 `Identity` 取得后显式下传。
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
+use ava_harness::transcript::UserPartition;
 use chrono::Utc;
 use tokio::sync::{Mutex, RwLock};
 
 use super::formation;
 use crate::agent_team::model::{
     CoordMode, MemberRole, TeamConsensus, TeamDef, TeamMember, TeamMode, TeamState, TeamStatus,
-    TeamSummary, TeamTasks,
+    TeamSummary, TeamTasks, WorkdirMode,
 };
 use crate::agent_team::scheduler::{parse_mentions, TeamRuntime};
 use crate::agent_team::store::AgentTeamStore;
 use crate::agents::AgentManager;
-use crate::seat::SeatSlot;
 use crate::sessions::{MessageDto, SessionService};
 use crate::tasks::{SessionMode, TaskInput, TaskManager, TaskSource};
 
 /// 团队服务：CRUD + 角色校验 + 目录/会话创建 + 运行调度 + 任务关联。
 pub struct AgentTeamService {
-    data_dir: PathBuf,
     workspace_root: PathBuf,
     agents: Arc<AgentManager>,
     /// 主智能体会话服务（供成员引擎装配与事件广播）。
     sessions: Arc<SessionService>,
-    /// 当前座位槽（P5）：下传给团队运行时，成员句柄按座位分区装配。
-    seat: Arc<SeatSlot>,
     /// 自动化任务管理（供团队任务导出到 `user.db.tasks`，阶段 E）。
     tasks: Arc<TaskManager>,
     /// 团队事件广播（team_id → sender），前端 WS 订阅。
@@ -54,19 +54,15 @@ pub struct AgentTeamService {
 
 impl AgentTeamService {
     pub fn new(
-        data_dir: PathBuf,
         workspace_root: PathBuf,
         agents: Arc<AgentManager>,
         sessions: Arc<SessionService>,
-        seat: Arc<SeatSlot>,
         tasks: Arc<TaskManager>,
     ) -> Self {
         Self {
-            data_dir,
             workspace_root,
             agents,
             sessions,
-            seat,
             tasks,
             team_broadcast: RwLock::new(HashMap::new()),
             runtimes: Arc::new(RwLock::new(HashMap::new())),
@@ -74,10 +70,10 @@ impl AgentTeamService {
         }
     }
 
-    /// 构造存储（active_workspace 为当前激活工作区，动态读取）。
-    fn store(&self, active_workspace: &Path) -> AgentTeamStore {
+    /// 构造存储（`partition` 为请求归属用户分区，`active_workspace` 为当前激活工作区）。
+    fn store(&self, partition: &UserPartition, active_workspace: &Path) -> AgentTeamStore {
         AgentTeamStore::new(
-            self.data_dir.clone(),
+            partition.root().to_path_buf(),
             self.workspace_root.clone(),
             active_workspace.to_path_buf(),
         )
@@ -121,12 +117,15 @@ impl AgentTeamService {
 
     /// 创建团队。
     ///
+    /// `partition` 为请求归属用户分区（团队元数据落 `<partition>/teams/`）；
     /// `workspace` 为团队归属工作区：路由层缺省传当前激活工作区，用户也可显式指定。
     /// 该值随团队记录（`TeamDef::workspace_path`），决定其公共工作空间
-    /// `<workspace>/.teams/<teamId>/` 的位置；团队元数据统一落全局数据目录。
+    /// `<workspace>/.teams/<teamId>/` 的位置。
+    /// `workdir_mode` 决定公共工作空间是子目录还是工作区根（ADR-013 D3）。
     #[allow(clippy::too_many_arguments)]
     pub fn create(
         &self,
+        partition: &UserPartition,
         workspace: &Path,
         name: String,
         topic: String,
@@ -134,6 +133,7 @@ impl AgentTeamService {
         coord_mode: CoordMode,
         members: Vec<TeamMember>,
         max_turns: usize,
+        workdir_mode: WorkdirMode,
     ) -> Result<TeamDef, String> {
         if name.trim().is_empty() {
             return Err("团队名称不能为空".into());
@@ -151,7 +151,7 @@ impl AgentTeamService {
             return Err(err);
         }
 
-        let store = self.store(workspace);
+        let store = self.store(partition, workspace);
         let team_id = generate_team_id();
         let created_at = now_string();
 
@@ -168,11 +168,13 @@ impl AgentTeamService {
             workspace_path: Some(ava_harness::transcript::strip_verbatim_prefix(
                 &workspace.to_string_lossy(),
             )),
+            owner_uid: partition.uid().map(str::to_string),
+            workdir_mode,
         };
 
-        // 创建目录结构（幂等）；团队公共工作空间含 logs/artifacts/data 子目录。
+        // 创建目录结构（幂等）；团队公共工作空间按模式分流（workspace_root 不建子目录）。
         store.ensure_team_dirs(&team_id)?;
-        store.ensure_team_workspace(&team_id)?;
+        store.ensure_team_workspace(&team_id, workdir_mode)?;
 
         // 团队级权威会话（team_sessions.jsonl）。
         let _team_session = store.team_session(&team_id)?;
@@ -220,8 +222,12 @@ impl AgentTeamService {
     }
 
     /// 列出团队摘要（状态合并自 `state.json`，与详情接口保持一致）。
-    pub fn list(&self, active_workspace: &Path) -> Result<Vec<TeamSummary>, String> {
-        let store = self.store(active_workspace);
+    pub fn list(
+        &self,
+        partition: &UserPartition,
+        active_workspace: &Path,
+    ) -> Result<Vec<TeamSummary>, String> {
+        let store = self.store(partition, active_workspace);
         let mut teams = store.list_teams()?;
         for summary in &mut teams {
             if let Ok(mut state) = store.load_state(&summary.team_id) {
@@ -237,12 +243,13 @@ impl AgentTeamService {
     /// 仅对当页合并 `state.json` 运行状态）。
     pub fn list_paged(
         &self,
+        partition: &UserPartition,
         active_workspace: &Path,
         offset: usize,
         limit: Option<usize>,
         search: Option<&str>,
     ) -> Result<(Vec<TeamSummary>, usize), String> {
-        let store = self.store(active_workspace);
+        let store = self.store(partition, active_workspace);
         let (mut teams, total) = store.list_teams_paged(offset, limit, search)?;
         for summary in &mut teams {
             if let Ok(mut state) = store.load_state(&summary.team_id) {
@@ -256,10 +263,11 @@ impl AgentTeamService {
     /// 团队详情（定义 + 状态）。
     pub fn get(
         &self,
+        partition: &UserPartition,
         active_workspace: &Path,
         team_id: &str,
     ) -> Result<(TeamDef, TeamState), String> {
-        let store = self.store(active_workspace);
+        let store = self.store(partition, active_workspace);
         let def = store.load_team(team_id)?;
         let mut state = store.load_state(team_id).unwrap_or_else(|_| TeamState {
             team_id: team_id.to_string(),
@@ -273,28 +281,46 @@ impl AgentTeamService {
         Ok((def, state))
     }
 
-    /// 团队工作空间绝对路径（`<团队归属工作区>/.teams/<teamId>/`），供前端 Canvas
-    /// 打开团队产物。归属工作区取自团队记录，旧数据回退当前激活工作区。
-    pub fn workspace_path(&self, active_workspace: &Path, team_id: &str) -> PathBuf {
-        let store = self.store(active_workspace);
+    /// 团队工作空间绝对路径（按 `workdir_mode` 分流），供前端 Canvas 打开团队产物。
+    /// 归属工作区取自团队记录，旧数据回退当前激活工作区。
+    pub fn workspace_path(
+        &self,
+        partition: &UserPartition,
+        active_workspace: &Path,
+        team_id: &str,
+    ) -> PathBuf {
+        let store = self.store(partition, active_workspace);
         match store.load_team(team_id) {
-            Ok(team) => {
-                store.team_workspace_dir_in(Self::workspace_of(active_workspace, &team), team_id)
-            }
+            Ok(team) => store.team_workspace_dir_for(
+                Self::workspace_of(active_workspace, &team),
+                team_id,
+                team.workdir_mode,
+            ),
             Err(_) => store.team_workspace_dir(team_id),
         }
     }
 
     /// 判断给定路径是否为某团队的工作空间（团队根或其子目录），供文件 API 白名单校验。
-    pub fn is_team_workspace(&self, active_workspace: &Path, path: &Path) -> bool {
-        let store = self.store(active_workspace);
+    ///
+    /// `workspace_root` 模式下团队空间即整个工作区，白名单随之放宽为「整个工作区」
+    /// （ADR-007 已显式接受该安全面，并以启动互斥收敛运行实例）。
+    pub fn is_team_workspace(
+        &self,
+        partition: &UserPartition,
+        active_workspace: &Path,
+        path: &Path,
+    ) -> bool {
+        let store = self.store(partition, active_workspace);
         let Ok(teams) = store.list_teams() else {
             return false;
         };
         teams.iter().any(|t| {
             let dir = match store.load_team(&t.team_id) {
-                Ok(team) => store
-                    .team_workspace_dir_in(Self::workspace_of(active_workspace, &team), &t.team_id),
+                Ok(team) => store.team_workspace_dir_for(
+                    Self::workspace_of(active_workspace, &team),
+                    &t.team_id,
+                    team.workdir_mode,
+                ),
                 Err(_) => store.team_workspace_dir(&t.team_id),
             };
             path.starts_with(dir)
@@ -302,8 +328,13 @@ impl AgentTeamService {
     }
 
     /// 团队任务看板（`tasks.json`）。文件不存在时返回空看板（新团队）。
-    pub fn tasks(&self, active_workspace: &Path, team_id: &str) -> Result<TeamTasks, String> {
-        let store = self.store(active_workspace);
+    pub fn tasks(
+        &self,
+        partition: &UserPartition,
+        active_workspace: &Path,
+        team_id: &str,
+    ) -> Result<TeamTasks, String> {
+        let store = self.store(partition, active_workspace);
         if !store.tasks_path(team_id).exists() {
             return Ok(TeamTasks::empty(team_id));
         }
@@ -313,10 +344,11 @@ impl AgentTeamService {
     /// 团队共识（`consensus.json`）。文件不存在时返回空共识（无草案）。
     pub fn consensus(
         &self,
+        partition: &UserPartition,
         active_workspace: &Path,
         team_id: &str,
     ) -> Result<TeamConsensus, String> {
-        let store = self.store(active_workspace);
+        let store = self.store(partition, active_workspace);
         if !store.consensus_path(team_id).exists() {
             return Ok(TeamConsensus::empty(team_id));
         }
@@ -326,17 +358,18 @@ impl AgentTeamService {
     /// 团队消息流（单一事实源投影：成员 transcript + 协调日志 → 主会话消息 DTO）。
     pub fn messages(
         &self,
+        partition: &UserPartition,
         active_workspace: &Path,
         team_id: &str,
     ) -> Result<Vec<MessageDto>, String> {
-        let store = self.store(active_workspace);
+        let store = self.store(partition, active_workspace);
         let team = store.load_team(team_id)?;
         let coordinator = store.team_session(team_id)?;
         Ok(super::projection::project_team_messages(
             &team,
             &store.members_dir(team_id),
             &coordinator,
-            &store.project_dir(&self.seat.partition_or_public(&self.data_dir)),
+            &store.project_dir(partition),
         ))
     }
 
@@ -344,7 +377,12 @@ impl AgentTeamService {
     ///
     /// 必须先 stop：运行中的 drive 任务会持续写 `state.json` / 成员 transcript，
     /// 直接删目录会留下孤儿任务向已删除路径写入。
-    pub async fn delete(&self, active_workspace: &Path, team_id: &str) -> Result<(), String> {
+    pub async fn delete(
+        &self,
+        partition: &UserPartition,
+        active_workspace: &Path,
+        team_id: &str,
+    ) -> Result<(), String> {
         // 停止并移除运行时（drop 后成员句柄释放，drive 任务因 running=false 退出）。
         if let Some(rt) = self.runtimes.write().await.remove(team_id) {
             rt.stop();
@@ -353,7 +391,7 @@ impl AgentTeamService {
         self.start_locks.lock().await.remove(team_id);
         // 移除广播通道（订阅端收到 Closed 后自然结束 WS 循环）。
         self.team_broadcast.write().await.remove(team_id);
-        let store = self.store(active_workspace);
+        let store = self.store(partition, active_workspace);
         store.remove_team_dir(team_id)?;
         store.remove_summary(team_id)
     }
@@ -361,15 +399,121 @@ impl AgentTeamService {
     /// 校验团队是否可启动（供阶段 C 使用）。
     pub fn ensure_startable(
         &self,
+        partition: &UserPartition,
         active_workspace: &Path,
         team_id: &str,
     ) -> Result<TeamDef, String> {
-        let store = self.store(active_workspace);
+        let store = self.store(partition, active_workspace);
         let def = store.load_team(team_id)?;
         if def.members.is_empty() {
             return Err("团队没有成员，无法启动".into());
         }
+        self.check_workspace_root_conflict_sync(partition, active_workspace, &def)?;
         Ok(def)
+    }
+
+    /// `workspace_root` 模式启动互斥校验（ADR-007 D1）。
+    ///
+    /// 同一工作空间同一时刻至多一个 running 且 `workdir_mode=workspace_root` 的团队：
+    /// 多团队并发写同一项目根会静默互相覆盖。`teams_subdir` 团队各自隔离，不受限。
+    /// 存活判定以进程内运行时表为准（`state.json` 残留 running 不拦截，ADR-007 D3）。
+    ///
+    /// 返回 `Err` 时错误信息可行动（含对方团队名与两条出路）。
+    /// 本方法为权威门（`start` 全程持锁快照）；同步预检见
+    /// [`Self::check_workspace_root_conflict_sync`]。
+    async fn check_workspace_root_conflict(
+        &self,
+        partition: &UserPartition,
+        active_workspace: &Path,
+        team: &TeamDef,
+    ) -> Result<(), String> {
+        if team.workdir_mode != WorkdirMode::WorkspaceRoot {
+            return Ok(());
+        }
+        let store = self.store(partition, active_workspace);
+        let runtimes = self.runtimes.read().await;
+        Self::conflict_with_snapshot(&store, active_workspace, team, &runtimes)
+    }
+
+    /// 同步预检版（ADR-007 D4）：与权威门共用同一判定实现；运行表读锁被占用
+    /// （已有启动在进行）时跳过预检，由 `start` 兜底。
+    fn check_workspace_root_conflict_sync(
+        &self,
+        partition: &UserPartition,
+        active_workspace: &Path,
+        team: &TeamDef,
+    ) -> Result<(), String> {
+        if team.workdir_mode != WorkdirMode::WorkspaceRoot {
+            return Ok(());
+        }
+        let Ok(runtimes) = self.runtimes.try_read() else {
+            return Ok(());
+        };
+        let store = self.store(partition, active_workspace);
+        Self::conflict_with_snapshot(&store, active_workspace, team, &runtimes)
+    }
+
+    /// 按给定运行时快照判定冲突（`start` 与 `ensure_startable` 的唯一实现）。
+    fn conflict_with_snapshot(
+        store: &AgentTeamStore,
+        active_workspace: &Path,
+        team: &TeamDef,
+        runtimes: &HashMap<String, Arc<TeamRuntime>>,
+    ) -> Result<(), String> {
+        let Ok(teams) = store.list_teams() else {
+            return Ok(());
+        };
+        // 收集候选（同分区其它团队），存活判定基于传入快照。
+        let candidates: Vec<TeamDef> = teams
+            .iter()
+            .filter(|s| s.team_id != team.team_id)
+            .filter_map(|s| store.load_team(&s.team_id).ok())
+            .collect();
+        let live_ids: Vec<&str> = candidates
+            .iter()
+            .filter(|other| runtimes.get(&other.team_id).is_some_and(|rt| rt.is_running()))
+            .map(|other| other.team_id.as_str())
+            .collect();
+        Self::workspace_root_conflict(active_workspace, team, &candidates, &live_ids)
+    }
+
+    /// 互斥判定纯函数（供 `check_workspace_root_conflict` 与单测共用）。
+    ///
+    /// `candidates` 为同分区其它团队定义，`live_ids` 为其中**存活运行中**的 team_id。
+    /// 仅当本团队为 `workspace_root`、且存在同工作空间、同为 `workspace_root`、
+    /// 且存活运行的其它团队时返回可行动错误。
+    fn workspace_root_conflict(
+        active_workspace: &Path,
+        team: &TeamDef,
+        candidates: &[TeamDef],
+        live_ids: &[&str],
+    ) -> Result<(), String> {
+        if team.workdir_mode != WorkdirMode::WorkspaceRoot {
+            return Ok(());
+        }
+        let target_ws = Self::workspace_of(active_workspace, team);
+        for other in candidates {
+            if other.team_id == team.team_id {
+                continue;
+            }
+            if other.workdir_mode != WorkdirMode::WorkspaceRoot {
+                continue;
+            }
+            if Self::workspace_of(active_workspace, other) != target_ws {
+                continue;
+            }
+            if !live_ids.contains(&other.team_id.as_str()) {
+                continue;
+            }
+            return Err(format!(
+                "工作空间 {} 已有运行中的「工作空间根」团队《{}》。\
+                 同一工作空间同时只允许一个直连项目根的团队运行——\
+                 请先停止该团队，或把本团队改为「团队子目录」模式。",
+                target_ws.display(),
+                other.name
+            ));
+        }
+        Ok(())
     }
 
     /// 智能体广场列表（供前端选择已有智能体作为成员）。
@@ -446,6 +590,7 @@ impl AgentTeamService {
     /// （全员）；停止态任务消息按 mention 定向时传被提及成员列表。
     pub async fn start(
         &self,
+        partition: &UserPartition,
         active_workspace: &Path,
         team_id: &str,
         only: Option<&[String]>,
@@ -470,11 +615,14 @@ impl AgentTeamService {
         }
         // 团队归属工作区随团队记录解析（旧数据回退当前激活工作区）：运行时据此
         // 落盘公共工作空间与成员会话，避免切换激活工作区后产物写到别处。
-        let team = self.store(active_workspace).load_team(team_id)?;
+        let team = self.store(partition, active_workspace).load_team(team_id)?;
         if team.members.is_empty() {
             return Err("团队没有成员，无法启动".into());
         }
-        let store = self.store(Self::workspace_of(active_workspace, &team));
+        // ADR-007 D1：workspace_root 团队同工作空间互斥（权威门，拿锁后判定）。
+        self.check_workspace_root_conflict(partition, active_workspace, &team)
+            .await?;
+        let store = self.store(partition, Self::workspace_of(active_workspace, &team));
         // 团队事件通道。
         let tx = {
             let mut map = self.team_broadcast.write().await;
@@ -492,7 +640,7 @@ impl AgentTeamService {
             &team,
             store,
             Arc::clone(&self.sessions),
-            Arc::clone(&self.seat),
+            partition.clone(),
             tx,
             running,
             only,
@@ -539,6 +687,7 @@ impl AgentTeamService {
     ///   落盘（消息留待下次手动启动进黑板），仅记告警。
     pub async fn send_intervention(
         &self,
+        partition: &UserPartition,
         active_workspace: &Path,
         team_id: &str,
         text: &str,
@@ -554,7 +703,7 @@ impl AgentTeamService {
             }
         }
         // 停止态：落流 → WS 广播 → 按 mention 定向自动启动。
-        let store = self.store(active_workspace);
+        let store = self.store(partition, active_workspace);
         let team = store.load_team(team_id)?;
         let mentions = parse_mentions(text, &team.members);
         // 停止态消息发生在下次运行首轮之前，故轮次为 None。
@@ -579,7 +728,10 @@ impl AgentTeamService {
         }
         let only: Option<Vec<String>> =
             (!mentions.is_empty()).then(|| mentions.into_iter().map(|(id, _)| id).collect());
-        if let Err(e) = self.start(active_workspace, team_id, only.as_deref()).await {
+        if let Err(e) = self
+            .start(partition, active_workspace, team_id, only.as_deref())
+            .await
+        {
             tracing::warn!(team = %team_id, error = %e, "团队停止态用户消息自动启动失败");
         }
         Ok(())
@@ -602,12 +754,13 @@ impl AgentTeamService {
     /// 已导出（`exported_task_id`），则自动回填 `linked_todo`。
     pub fn link_task_to_todo(
         &self,
+        partition: &UserPartition,
         active_workspace: &Path,
         team_id: &str,
         task_id: &str,
         todo_id: &str,
     ) -> Result<(), String> {
-        let store = self.store(active_workspace);
+        let store = self.store(partition, active_workspace);
         // 读改写事务化：与成员工具的并发变更互不覆盖。
         store.mutate_tasks(team_id, |tasks| {
             let task = tasks
@@ -628,11 +781,12 @@ impl AgentTeamService {
     /// `user.db.tasks` 中的新任务 id。若已导出则返回既有 id（幂等）。
     pub async fn export_task(
         &self,
+        partition: &UserPartition,
         active_workspace: &Path,
         team_id: &str,
         task_id: &str,
     ) -> Result<String, String> {
-        let store = self.store(active_workspace);
+        let store = self.store(partition, active_workspace);
         let tasks = store.load_tasks(team_id)?;
         let task = tasks
             .tasks

@@ -31,6 +31,10 @@ use self::projection::ProjectionObserver;
 /// 复用（`ava-cli` / `ava-server`）。
 pub mod goal;
 
+/// `/goal` 命令服务层（CAS → 门禁 → append 单入口）：宿主（HTTP 路由 /
+/// 模型工具 / CLI 斜杠命令）共用同一权威实现，不得绕过直写事件流。
+pub mod goal_service;
+
 /// 会话投影契约（`SessionProjection` trait + 投影键 + 会话头）：transcript
 /// 事件流之上派生视图的折叠单元定义（消费方与驱动器契约，对齐 dsh
 /// session-projection 三方拆分）。
@@ -101,11 +105,26 @@ pub enum TranscriptBlock {
     Attachment { name: String, path: String, mime: String },
 }
 
+/// transcript 消息来源结构化标记（对齐 dsh message.source）。
+///
+/// 模型可见的注入内容无法通过伪造正文表达来源（完整性），结构化字段是
+/// 唯一可信载体：fold 侧据此派生 goal 轮次计数，展示侧据此区分续跑轮。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum TranscriptSource {
+    /// goal 轮次消息（goal 续跑驱动发起的 user 轮输入）。
+    Goal { goal_id: String, round: u32 },
+}
+
 /// 一条持久化消息。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TranscriptMessage {
     pub role: TranscriptRole,
     pub content: Vec<TranscriptBlock>,
+    /// 来源结构化标记（`None` = 用户 / 引擎普通消息；goal 续跑轮 user 消息
+    /// 携带 [`TranscriptSource::Goal`]，供 goal fold 派生轮次计数）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<TranscriptSource>,
 }
 
 /// 上下文占用快照（`result` item 携带的 usage 信息）：
@@ -235,19 +254,22 @@ impl Session {
 
     /// 追加一条用户消息。`uuid` 由调用方供给（生成点契约见 [`next_uuid`]）。
     pub fn append_user(&mut self, uuid: &str, text: &str) -> Result<String, TranscriptError> {
-        self.append_user_with_attachments(uuid, text, &[], None)
+        self.append_user_with_attachments(uuid, text, &[], None, /* source */ None)
     }
 
-    /// 追加一条用户消息（可携带附件元信息，供历史回读展示）。
+    /// 追加一条用户消息（可携带附件元信息与来源标记，供历史回读展示）。
     ///
     /// `agent_name` 为本回合应答智能体的显示名（回合开始时定格，不随后续切换回写；
-    /// 主智能体传 `Some("Ava")`，未知传 `None`）。
+    /// 主智能体传 `Some("Ava")`，未知传 `None`）。`source` 为来源结构化标记（goal
+    /// 续跑轮传 `Some(TranscriptSource::Goal { .. })`，普通用户轮传 `None`）——
+    /// fold 侧据此派生 goal 轮次计数（轮次推进的唯一持久载体）。
     pub fn append_user_with_attachments(
         &mut self,
         uuid: &str,
         text: &str,
         attachments: &[(String, String, String)],
         agent_name: Option<&str>,
+        source: Option<TranscriptSource>,
     ) -> Result<String, TranscriptError> {
         let uuid = uuid.to_string();
         let mut content = vec![TranscriptBlock::Text { text: text.to_string() }];
@@ -265,6 +287,7 @@ impl Session {
             message: Some(TranscriptMessage {
                 role: TranscriptRole::User,
                 content,
+                source,
             }),
             result: None,
             subtype: None,
@@ -293,6 +316,7 @@ impl Session {
             message: Some(TranscriptMessage {
                 role: TranscriptRole::User,
                 content: vec![TranscriptBlock::Text { text: text.to_string() }],
+                source: None,
             }),
             result: None,
             subtype: None,
@@ -334,7 +358,7 @@ impl Session {
             item_type: "assistant".into(),
             uuid: Some(uuid.clone()),
             parent_uuid: self.last_uuid.clone(),
-            message: Some(TranscriptMessage { role: TranscriptRole::Assistant, content }),
+            message: Some(TranscriptMessage { role: TranscriptRole::Assistant, content, source: None }),
             result: None,
             subtype: None,
             is_meta: Some(false),
@@ -413,7 +437,7 @@ impl Session {
             item_type: "assistant".into(),
             uuid: Some(uuid.clone()),
             parent_uuid: parent,
-            message: Some(TranscriptMessage { role: TranscriptRole::Tool, content }),
+            message: Some(TranscriptMessage { role: TranscriptRole::Tool, content, source: None }),
             result: None,
             subtype: None,
             is_meta: Some(false),
@@ -457,6 +481,7 @@ impl Session {
             message: Some(TranscriptMessage {
                 role: TranscriptRole::Notice,
                 content: vec![TranscriptBlock::Text { text: text.to_string() }],
+                source: None,
             }),
             result: None,
             subtype: Some(kind.to_string()),

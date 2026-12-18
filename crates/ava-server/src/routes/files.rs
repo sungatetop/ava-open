@@ -37,9 +37,13 @@ async fn allowed_roots(
         .await
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| state.workspace_root.clone());
-    if let Ok(teams) = state.agent_teams.list(&active_ws) {
+    if let Ok(teams) = state.agent_teams.list(partition, &active_ws) {
         for team in teams {
-            roots.push(state.agent_teams.workspace_path(&active_ws, &team.team_id));
+            roots.push(
+                state
+                    .agent_teams
+                    .workspace_path(partition, &active_ws, &team.team_id),
+            );
         }
     }
     // 群资源镜像目录（数据目录下 group-files/）：Canvas 群资源工作区以此为 workspace_path。

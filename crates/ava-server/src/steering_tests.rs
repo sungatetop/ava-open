@@ -252,6 +252,35 @@ fn notification_entries_carry_meta_flag_through_injection() {
 }
 
 #[test]
+fn snapshot_lists_user_entries_in_consume_order_and_skips_meta() {
+    // B-3 队列恢复：快照只读不消费，meta 通知类条目（非用户可见）不返回，
+    // 顺序 = 消费顺序（steering 在前，follow_up 在后）。
+    let queue = SteeringQueue::new();
+    let steer_id = queue.push_steering(PendingMessage::text("插话内容"));
+    queue.push_steering(PendingMessage::meta_text("系统通知"));
+    let follow_id = queue.push_follow_up(PendingMessage::text("排队内容"));
+
+    let snapshot = queue.snapshot();
+    assert_eq!(
+        snapshot,
+        vec![
+            QueueSnapshotEntry {
+                id: steer_id,
+                channel: "steering",
+                text: "插话内容".to_string(),
+            },
+            QueueSnapshotEntry {
+                id: follow_id,
+                channel: "follow_up",
+                text: "排队内容".to_string(),
+            },
+        ]
+    );
+    // 只读：快照后条目仍在队列中等待消费。
+    assert_eq!(queue.queue_depth(), 3);
+}
+
+#[test]
 fn push_steering_journaled_flags_entry_for_restart_rebuild() {
     // §7 journal 语义：worker 结论 busy 排队走 journaled 条目（重启随 queued
     // journal 重建恢复）；shell 退出等通知走 volatile（无排队溯源）。

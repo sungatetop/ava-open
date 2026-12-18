@@ -87,6 +87,10 @@ fn session_id_of(body: &Value) -> String {
 /// `always_tool` / `always_command` 决策额外持久化到工作空间审批规则
 /// （`<workspace>/.ava/permission-rules.json`），使「始终允许该工具 / 命令」
 /// 跨会话生效（AlwaysCommand 落命令前缀 allow 条目）。
+///
+/// `always_app` 决策（CUA 审批卡「总是允许此应用」，ADR-003 D8 / ADR-005）只
+/// 放行本次调用，并把目标应用写入 `always/allow` 每应用授权；**不**落工具级
+/// 会话授权，否则会在本会话内对所有应用免批。
 pub async fn approval_reply(
     State(state): State<SharedState>,
     identity: Identity,
@@ -112,8 +116,13 @@ pub async fn approval_reply(
         Some("once") => ApprovalOutcome::Once,
         Some("always_tool") => ApprovalOutcome::AlwaysTool,
         Some("always_command") => ApprovalOutcome::AlwaysCommand,
+        // 「总是允许此应用」（ADR-003 D8 / ADR-005）：只放行本次调用；持久化的
+        // 应用级授权由下方副作用写入。不能映射为 AlwaysTool——那会让**所有**
+        // 应用在本会话内免批，与该按钮语义相反。
+        Some("always_app") => ApprovalOutcome::Once,
         _ => ApprovalOutcome::Deny,
     };
+    let always_app = body.get("decision").and_then(|v| v.as_str()) == Some("always_app");
 
     let matched = {
         // 归属校验（阶段 C）：恢复表登记的会话即唯一合法回填方；session_id
@@ -171,6 +180,33 @@ pub async fn approval_reply(
                         ws_state.set_rules(rules);
                     }
                 }
+            }
+        }
+    }
+    // 「总是允许此应用」（ADR-003 D8 / ADR-005 D2）：把目标应用写入 `always/allow`
+    // 每应用授权，后续同应用的语义操作经免批分支（D7）放行，其他应用仍需审批。
+    // 应用身份不可解析或回填未命中的，退化为一次性放行，不落任何持久授权（D4）。
+    if always_app {
+        if let (Some(app_id), true) = (
+            matched.as_ref().and_then(|reply| reply.app_id.clone()),
+            matched.is_some(),
+        ) {
+            match ava_computer::resolve_app_identity(&app_id) {
+                Some(ident) => {
+                    if let Err(err) = state.cua_consents.set_in(
+                        identity.partition(),
+                        &ident.app_key,
+                        ava_server::cua_consent::ConsentDecision::Allow,
+                        ava_server::cua_consent::ConsentScope::Always,
+                        &ident.app_id,
+                        &ident.exe_path,
+                    ) {
+                        eprintln!("[ava-server] per-app consent write failed: {err}");
+                    }
+                }
+                None => eprintln!(
+                    "[ava-server] always_app: cannot resolve app '{app_id}', approved once only"
+                ),
             }
         }
     }

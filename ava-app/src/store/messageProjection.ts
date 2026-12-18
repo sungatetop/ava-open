@@ -115,6 +115,8 @@ export function toMessage(dto: MessageDto): Message {
     // 团队消息归属（群聊/团队场景）：sender 显示名 + 成员轮次；主会话不携带。
     sender: dto.sender,
     teamTurn: dto.team_turn,
+    // goal 续跑轮（后端按 transcript source 派生；live 与历史回读同构）。
+    goalRound: dto.goal_round,
     // 重新生成分支版本元数据（历史回读由后端 messages() 按血缘分叉计算）。
     branch: dto.branch,
     subagent: dto.subagent

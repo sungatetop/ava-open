@@ -69,6 +69,13 @@ impl GeminiClient {
         if let Some(temp) = request.temperature {
             body["generationConfig"] = json!({ "temperature": temp });
         }
+        // 采样面（Gemini 原生 generationConfig 字段名：topP / topK）。
+        if let Some(top_p) = request.top_p {
+            body["generationConfig"]["topP"] = json!(top_p);
+        }
+        if let Some(top_k) = request.top_k {
+            body["generationConfig"]["topK"] = json!(top_k);
+        }
         Ok(body)
     }
 

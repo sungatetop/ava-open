@@ -4,7 +4,7 @@ import { create } from "zustand";
 export const ONBOARDING_VERSION = 1;
 
 /** 引导步骤总数（内容定义见 components/onboarding/OnboardingModal.tsx）。 */
-export const ONBOARDING_TOTAL_STEPS = 4;
+export const ONBOARDING_TOTAL_STEPS = 5;
 
 /** 单条引导记录：按「本设备 + 账号」维度持久化于 localStorage。 */
 export interface OnboardingRecord {

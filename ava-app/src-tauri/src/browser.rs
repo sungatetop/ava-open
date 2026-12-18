@@ -1,9 +1,9 @@
-﻿//! 内置浏览器 Tauri 命令：webview 直接持有于 ava-app（薄壳）。
+//! 内置浏览器 Tauri 命令：webview 直接持有于 ava-app（薄壳）。
 //!
 //! 这些命令在 ava-app 进程内闭环：webview 中的 JS 经 `browser_command_result`
 //! 上报执行结果，前端 `BrowserPage` 监听 `browser-command-finished` 事件按 id 回填。
 //! 元素拾取 / 页面状态 / 新标签桥等事件同样在此 emit，由前端 `useBrowserIntegration`
-//! 消费。本实现去除了对 `ava-server` 的直接依赖。
+//! 消费。去除了对 `ava-server` 的直接依赖。
 
 use std::io::Write;
 

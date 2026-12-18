@@ -123,6 +123,10 @@ struct AppState {
     plugins: Arc<PluginManager>,
     /// Computer Use 开关配置。
     computer_use: ava_server::computer_use::ComputerUseSettings,
+    /// CUA 每应用授权存储（ADR-003）。
+    cua_consents: ava_server::cua_consent::CuaConsentStore,
+    /// CUA 窗口实时预览管理器（ADR-015）：事件契约 + 捕获调度 + 生命周期巡检。
+    cua_preview: Arc<ava_server::cua_preview::CuaPreviewManager>,
     /// STT（语音输入）服务（设置 / 模型管理 / 整段转写）。
     stt: Arc<ava_server::stt::SttService>,
     /// 通用客户端设置（权限与安全 / 开发环境）。
@@ -670,9 +674,50 @@ async fn build_state(
         skills.allow_gate(),
         None,
     ));
+    // Computer Use 开关配置（默认关闭）：须先于工具装配构造——`computer` 原子工具
+    // 的注册跟随 `enabled`，键鼠门控实时读取 `system_input_enabled`（ADR-002）。
+    let computer_use =
+        ava_server::computer_use::ComputerUseSettings::new(&data_dir, Arc::clone(&seat_slot));
+    // 每应用授权存储（ADR-003）：语义通道的 deny 硬拒绝依据它；审批免批接入见 P3b。
+    let cua_consents =
+        ava_server::cua_consent::CuaConsentStore::new(&data_dir, Arc::clone(&seat_slot));
+    // CUA 窗口实时预览管理器（ADR-015）：事件经 `/ws/events` 全局通道广播
+    // （`cua_preview_*`），开关实时读取 `preview_enabled`（D9，默认 true）；
+    // 访问钩子注入 `computer` 工具（窗口定向操作成功后上报）。
+    let cua_preview = Arc::new(ava_server::cua_preview::CuaPreviewManager::new(
+        channels.event_sender(),
+        Arc::new({
+            let computer_use = computer_use.clone();
+            move || computer_use.preview_enabled()
+        }),
+    ));
+    // 生命周期巡检循环（空闲/倒计时到期 + 开关联动停止）。
+    {
+        let cua_preview = Arc::clone(&cua_preview);
+        tokio::spawn(async move {
+            let mut interval = tokio::time::interval(ava_server::cua_preview::TICK_INTERVAL);
+            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            loop {
+                interval.tick().await;
+                cua_preview.tick();
+            }
+        });
+    }
     // Computer Use 原子工具（截屏 + 键鼠控制）+ 语义化桌面操作（Windows UIA，T4c 原生化）。
-    sessions_extra_native.extend(ava_computer::computer_tools());
-    sessions_extra_native.extend(ava_computer::ui_tools());
+    // `enabled=false` 时不注册 `computer`；`ui_tools` 语义通道不受该开关限制（ADR-002 D4/D5）。
+    // 每应用授权门同时接入后台输入路由（键鼠 action 携带窗口目标时 deny 短路，ADR-008 D6）。
+    // 访问钩子驱动实时预览订阅（ADR-008 D7 / ADR-015 D4）。
+    if computer_use.enabled() {
+        let gate_settings = computer_use.clone();
+        sessions_extra_native.extend(ava_computer::computer_tools(
+            Arc::new(move || {
+                gate_settings.system_input_enabled()
+            }),
+            Some(cua_consents.gate()),
+            Some(cua_preview.access_hook()),
+        ));
+    }
+    sessions_extra_native.extend(ava_computer::ui_tools(cua_consents.gate()));
     // 广场（ava_square）协作工具（T4c 原生化）：发现实例 / 论坛 / 资源。
     // 以本实例身份（instance_id）作为 author_id；registry_url 从 app_settings 的
     // square 分节读取（缺省时跳过装配，避免无广场地址时暴露不可用工具）。
@@ -772,7 +817,10 @@ async fn build_state(
         .cloned()
         .collect();
     // 会话级 WS 审批器：引擎审批请求经前端审批卡片回填（`POST /v1/approvals/reply`）。
-    let ws_approver = Arc::new(ava_server::approval::WsApprover::new());
+    // 注入每应用授权查询（ADR-003 D7）：已授权应用的语义操作直接免批。
+    let ws_approver = Arc::new(
+        ava_server::approval::WsApprover::new().with_app_consent(cua_consents.gate()),
+    );
     let approver: Arc<dyn Approver> = Arc::clone(&ws_approver) as Arc<dyn Approver>;
     // 会话级 WS 提问回填器：引擎 `AskUserQuestion` 回答经前端提问卡片回填（`POST /v1/questions/answer`）。
     let question_asker = Arc::new(ava_server::approval::WsQuestionAsker::new());
@@ -790,9 +838,6 @@ async fn build_state(
     // 目录分节与 Skill 工具，受启停门控）。启停/安装/卸载端点同样同步（见
     // routes/tasks.rs）。
     skills.set_plugin_dirs(plugins.enabled_plugin_skill_dirs());
-    // Computer Use 开关配置（默认关闭）。
-    let computer_use =
-        ava_server::computer_use::ComputerUseSettings::new(&data_dir, Arc::clone(&seat_slot));
 
     // skill-learning 自动学习装配：启用且 backend=llm 时注册 LLM 分析后端（heuristic
     // 路径由适配器直接调用，无需注册）。LLM 后端复用默认模型 Provider，失败熔断自动
@@ -921,6 +966,16 @@ async fn build_state(
         .with_model_store(Arc::clone(&models_store))
         .with_auth(Arc::clone(&auth)),
     );
+    // CUA 预览回合结束倒计时（ADR-008 D6 / ADR-015）：挂接 RunEnd 观察者扇出
+    // （与 butler 结算回灌共存），任一会话回合结束全体预览进入 10s 倒计时。
+    {
+        let cua_preview = Arc::clone(&cua_preview);
+        sessions.attach_run_end_observer(Arc::new(move |_session_id, event| {
+            if matches!(event, ava_server::session_run::SessionEvent::RunEnd { .. }) {
+                cua_preview.on_turn_end();
+            }
+        }));
+    }
     let workspaces = Arc::new(WorkspaceService::new(&data_dir));
     // P0-3 历史兜底：早期版本注册工作空间不落盘建目录，启动期幂等补建缺失目录。
     // 启动期沿用已恢复的登录态分区（未登录时即公共根）。
@@ -948,14 +1003,48 @@ async fn build_state(
         }
     }
 
+    // 团队数据分区收编（ADR-008）：全局 `<data>/teams/` → `<data>/users/<uid>/teams/`。
+    // 归属判定：team.json 的 owner_uid → workspace_path 命中某用户注册工作区 →
+    // fallback owner（最早创建的 admin 账号，无 admin 取最早创建账号）。幂等（标记
+    // 文件防重跑），迁移前自动备份全局目录。
+    {
+        let mut owners: Vec<(String, Vec<PathBuf>)> = Vec::new();
+        for partition in ava_harness::transcript::UserPartition::list_partitions(&data_dir) {
+            let Some(uid) = partition.uid() else {
+                continue;
+            };
+            let paths: Vec<PathBuf> = workspaces
+                .list(&partition)
+                .into_iter()
+                .map(|w| PathBuf::from(w.path))
+                .collect();
+            if !paths.is_empty() {
+                owners.push((uid.to_string(), paths));
+            }
+        }
+        let fallback = ava_server::auth::earliest_owner_uid(&data_dir);
+        match ava_server::agent_team::migrate::migrate_teams_to_partitions(
+            &data_dir,
+            &owners,
+            fallback.as_deref(),
+        ) {
+            Ok(report) if report.migrated == 0 && report.skipped.is_empty() => {}
+            Ok(report) => tracing::info!(
+                migrated = report.migrated,
+                skipped = ?report.skipped,
+                backup = ?report.backup_dir,
+                "团队数据分区收编完成"
+            ),
+            Err(e) => tracing::warn!("团队数据分区收编失败: {e}"),
+        }
+    }
+
     let tasks = Arc::new(TaskManager::new(&data_dir).with_seat(Arc::clone(&seat_slot)));
     // 智能体团队服务（面向用户的多智能体仿真）。
     let agent_teams = Arc::new(ava_server::agent_team::AgentTeamService::new(
-        data_dir.clone(),
         workspace_root.clone(),
         Arc::clone(&agents),
         Arc::clone(&sessions),
-        Arc::clone(&seat_slot),
         Arc::clone(&tasks),
     ));
     // 内置技能 / 插件已由 ava-app 在启动时播种到用户数据目录，server 只按约定目录读写。
@@ -1031,6 +1120,7 @@ async fn build_state(
             ava_server::butler::Notifier::new(channels.event_sender())
                 .with_notices(Arc::clone(&seat_slot), data_dir.clone()),
         ),
+        agent_teams: Arc::clone(&agent_teams),
     });
 
     // 装配定时任务管理器：公共任务工具面（`crate::task_tools` 增查改删四件）
@@ -1406,6 +1496,8 @@ async fn build_state(
         tasks,
         plugins,
         computer_use,
+        cua_consents,
+        cua_preview,
         stt,
         app_settings,
         comfy,
@@ -1709,6 +1801,23 @@ fn build_router(state: SharedState) -> Router {
             "/v1/computer-use/settings",
             get(get_settings).put(put_settings),
         )
+        .route("/v1/computer-use/permissions", get(get_permissions))
+        .route(
+            "/v1/computer-use/consents",
+            get(list_consents).delete(clear_consents),
+        )
+        .route(
+            "/v1/computer-use/consents/{app_key}",
+            delete(delete_consent),
+        )
+        .route(
+            "/v1/computer-use/previews/{window_key}/retry",
+            post(preview_retry),
+        )
+        .route(
+            "/v1/computer-use/previews/{window_key}",
+            delete(preview_dismiss),
+        )
         .route(
             "/v1/stt/settings",
             get(get_stt_settings).put(put_stt_settings),
@@ -1796,6 +1905,7 @@ fn build_router(state: SharedState) -> Router {
                     get(get_butler_conversation).post(post_butler_conversation),
                 )
                 .route("/conversation/search", get(search_butler_conversation))
+                .route("/conversation/card", put(put_butler_card_action))
                 .route("/notices", get(get_butler_notices))
                 .route("/roster", get(get_butler_roster))
                 .route_layer(axum::middleware::from_fn_with_state(
@@ -1813,6 +1923,7 @@ fn build_router(state: SharedState) -> Router {
         .route("/v1/sessions/{id}/unarchive", post(unarchive_session))
         .route("/v1/sessions/{id}/messages", get(session_messages))
         .route("/v1/sessions/{id}/approvals", get(session_approvals))
+        .route("/v1/sessions/{id}/queue", get(session_queue))
         .route("/v1/sessions/{id}/todos", get(session_todos))
         .route(
             "/v1/sessions/{id}/context-usage",

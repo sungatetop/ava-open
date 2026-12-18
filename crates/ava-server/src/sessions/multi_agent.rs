@@ -32,10 +32,13 @@ impl MultiAgentHost for SessionService {
                 MemberKind::Default => SubmitLane::Default,
                 MemberKind::GroupChat => SubmitLane::GroupChat,
             };
+            // 程序化路径（群聊唤醒 / 团队调度，无请求身份上下文）：座位分区解析。
+            let partition = self.partition_for_current();
             let outcome = self
                 .runtime
                 .submit(
                     self,
+                    &partition,
                     &session_id,
                     text,
                     model,

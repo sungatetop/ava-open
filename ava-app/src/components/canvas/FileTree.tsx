@@ -8,6 +8,7 @@ import {
 import { filesApi, FileEntry } from "../../api/files";
 import { fileTypeIcon, fileTypeTone, toneClass } from "../../constants/iconTones";
 import { Modal } from "../common/Modal";
+import { PopoverPanel } from "../common/PopoverPanel";
 import { Tooltip } from "../common/Tooltip";
 
 interface FileTreeProps {
@@ -479,15 +480,22 @@ export function FileTree({ rootPath, onOpenFile, onOpenFileInNewTab, refreshToke
         )}
       </div>
 
-      {menu && (
-        <div
-          className="fixed z-[var(--z-context-menu)] w-44 rounded-md bg-[var(--color-bg-panel)] py-1 shadow-[var(--shadow-xl)] theme-transition"
-          style={{
-            left: Math.min(menu.x, window.innerWidth - 180),
-            top: Math.min(menu.y, window.innerHeight - 220),
-          }}
-          onClick={(e) => e.stopPropagation()}
-        >
+      {/* 文件树右键菜单：显隐走 PopoverPanel（dir="down"），与其它下拉同款 spring 进场。 */}
+      <PopoverPanel
+        open={Boolean(menu)}
+        dir="down"
+        className="fixed z-[var(--z-context-menu)] w-44 rounded-md bg-[var(--color-bg-panel)] py-1 shadow-[var(--shadow-xl)] theme-transition"
+        style={
+          menu
+            ? {
+                left: Math.min(menu.x, window.innerWidth - 180),
+                top: Math.min(menu.y, window.innerHeight - 220),
+              }
+            : undefined
+        }
+      >
+        {menu && (
+        <div onClick={(e) => e.stopPropagation()}>
           <button className={MENU_ITEM} onClick={() => startCreate(createParentFor(menu.target), "file")}>
             <FilePlus size={14} className="text-[var(--color-text-tertiary)]" />
             新建文件
@@ -518,7 +526,8 @@ export function FileTree({ rootPath, onOpenFile, onOpenFileInNewTab, refreshToke
             刷新
           </button>
         </div>
-      )}
+        )}
+      </PopoverPanel>
 
       {/* 删除确认：app 统一对话框（warning 红色确认键），确认后才执行删除 */}
       <Modal

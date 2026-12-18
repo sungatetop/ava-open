@@ -151,6 +151,7 @@ fn result_notice(
         branch: None,
         sender: None,
         team_turn: None,
+        goal_round: None,
     }
 }
 
@@ -263,6 +264,9 @@ pub(crate) fn item_to_message(
                 branch: None,
                 sender: None,
                 team_turn: None,
+                goal_round: msg.source.as_ref().map(|source| match source {
+                    ava_harness::transcript::TranscriptSource::Goal { round, .. } => *round,
+                }),
             })
         }
         TranscriptRole::Assistant => {
@@ -309,6 +313,7 @@ pub(crate) fn item_to_message(
                 branch: None,
                 sender: None,
                 team_turn: None,
+                goal_round: None,
             })
         }
         TranscriptRole::Tool => {
@@ -346,6 +351,7 @@ pub(crate) fn item_to_message(
                 branch: None,
                 sender: None,
                 team_turn: None,
+                goal_round: None,
             })
         }
         TranscriptRole::Notice => Some(MessageDto {
@@ -371,6 +377,7 @@ pub(crate) fn item_to_message(
             branch: None,
             sender: None,
             team_turn: None,
+            goal_round: None,
         }),
     }
 }

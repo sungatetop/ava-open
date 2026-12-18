@@ -1,4 +1,4 @@
-import { AnimatePresence } from "framer-motion";
+import { AnimatePresence, motion } from "framer-motion";
 import { ChatView } from "../components/chat/ChatView";
 import { AgentSquareView } from "../components/agent/AgentSquareView";
 import { SettingsView } from "../components/settings/SettingsView";
@@ -10,6 +10,7 @@ import { AgentTeamView } from "../components/agent-team/AgentTeamView";
 import { GroupChatView } from "../components/group/GroupChatView";
 import { TrajectoryView } from "../components/trajectory/TrajectoryView";
 import { ButlerChatView } from "../components/butler/ButlerChatView";
+import { VIEW_ENTER } from "../constants/motion";
 import { View, SettingsTab } from "../types/ui";
 
 interface AppRoutesProps {
@@ -21,42 +22,83 @@ interface AppRoutesProps {
   onToggleSidebar?: () => void;
 }
 
+/** 视图级进场参数（ADR-015 D5：只补覆盖、不改手感）：opacity + 6px 上移，0.2s ease-out。
+ *  统一在路由层包裹，各视图根元素不再各自维护进场，避免新增视图漏配。 */
+const VIEW_MOTION = {
+  initial: { opacity: 0, y: 6 },
+  animate: { opacity: 1, y: 0 },
+  transition: VIEW_ENTER,
+} as const;
+
 export function AppRoutes({ currentView, canvasWidth, setCanvasWidth, settingsActiveTab, isSidebarCollapsed, onToggleSidebar }: AppRoutesProps) {
   return (
     // 不使用 `mode="wait"`：旧视图先播完退出动画才挂新视图，切到设置（尤其首次
     // 点「个人中心」）会出现约 0.8s 空白（UX 报告 P2-2）。默认模式并行切换，
-    // 有退出动画的视图照常淡出，无退出动画的视图即时卸载。
+    // 视图只声明进场不声明退场，旧视图即时卸载、新视图淡入，无空白帧。
     <AnimatePresence>
       {currentView === "chat" && (
-        <ChatView
-          key="chat"
-          canvasWidth={canvasWidth}
-          setCanvasWidth={setCanvasWidth}
-        />
+        <motion.div key="chat" className="h-full w-full" {...VIEW_MOTION}>
+          <ChatView
+            canvasWidth={canvasWidth}
+            setCanvasWidth={setCanvasWidth}
+          />
+        </motion.div>
       )}
-      {currentView === "agent_square" && <AgentSquareView key="agent_square" />}
+      {currentView === "agent_square" && (
+        <motion.div key="agent_square" className="h-full w-full" {...VIEW_MOTION}>
+          <AgentSquareView />
+        </motion.div>
+      )}
       {currentView === "orchestration" && (
-        <OrchestrationView
-          key="orchestration"
-          isSidebarCollapsed={isSidebarCollapsed}
-          onToggleSidebar={onToggleSidebar}
-        />
+        <motion.div key="orchestration" className="h-full w-full" {...VIEW_MOTION}>
+          <OrchestrationView
+            isSidebarCollapsed={isSidebarCollapsed}
+            onToggleSidebar={onToggleSidebar}
+          />
+        </motion.div>
       )}
-      {currentView === "creative_canvas" && <CreativeCanvasView key="creative_canvas" />}
-      {currentView === "tasks" && <TasksView key="tasks" />}
-      {currentView === "plugins" && <PluginCenterView key="plugins" />}
-      {currentView === "agent_team" && <AgentTeamView key="agent_team" />}
-      {currentView === "group_chat" && <GroupChatView key="group_chat" />}
+      {currentView === "creative_canvas" && (
+        <motion.div key="creative_canvas" className="h-full w-full" {...VIEW_MOTION}>
+          <CreativeCanvasView />
+        </motion.div>
+      )}
+      {currentView === "tasks" && (
+        <motion.div key="tasks" className="h-full w-full" {...VIEW_MOTION}>
+          <TasksView />
+        </motion.div>
+      )}
+      {currentView === "plugins" && (
+        <motion.div key="plugins" className="h-full w-full" {...VIEW_MOTION}>
+          <PluginCenterView />
+        </motion.div>
+      )}
+      {currentView === "agent_team" && (
+        <motion.div key="agent_team" className="h-full w-full" {...VIEW_MOTION}>
+          <AgentTeamView />
+        </motion.div>
+      )}
+      {currentView === "group_chat" && (
+        <motion.div key="group_chat" className="h-full w-full" {...VIEW_MOTION}>
+          <GroupChatView />
+        </motion.div>
+      )}
       {currentView === "trajectory" && (
-        <TrajectoryView
-          key="trajectory"
-          isSidebarCollapsed={isSidebarCollapsed}
-          onToggleSidebar={onToggleSidebar}
-        />
+        <motion.div key="trajectory" className="h-full w-full" {...VIEW_MOTION}>
+          <TrajectoryView
+            isSidebarCollapsed={isSidebarCollapsed}
+            onToggleSidebar={onToggleSidebar}
+          />
+        </motion.div>
       )}
-      {currentView === "butler" && <ButlerChatView key="butler" />}
+      {currentView === "butler" && (
+        <motion.div key="butler" className="h-full w-full" {...VIEW_MOTION}>
+          <ButlerChatView />
+        </motion.div>
+      )}
       {currentView === "settings" && (
-        <SettingsView key="settings" activeTab={settingsActiveTab} />
+        <motion.div key="settings" className="h-full w-full" {...VIEW_MOTION}>
+          <SettingsView activeTab={settingsActiveTab} />
+        </motion.div>
       )}
     </AnimatePresence>
   );

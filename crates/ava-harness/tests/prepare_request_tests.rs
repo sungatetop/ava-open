@@ -289,6 +289,36 @@ async fn prepare_request_params_override_applies_to_request() {
     assert_eq!(request.reasoning_effort, Some(ReasoningEffort::High));
 }
 
+// 装配期采样参数（temperature / top_p / top_k）整体进入实际请求：模型管理
+// 配置的采样值必须在对话路径同样生效（Kimi 3.1 要求 temperature=1）。
+#[tokio::test]
+async fn assembled_sampling_params_reach_request() {
+    let stream = MockStream::scripted(vec![text_turn("done")]);
+    let (emit, _events) = collector();
+    let mut context = AgentContext::new();
+    let mut config = LoopConfig::new(MODEL, full_convert());
+    config.temperature = Some(1.0);
+    config.top_p = Some(0.95);
+    config.top_k = Some(40);
+    let cancel = CancellationToken::new();
+
+    run_agent_loop(
+        vec![AgentMessage::user_text("hi")],
+        &mut context,
+        &config,
+        &cancel,
+        stream.clone(),
+        emit,
+    )
+    .await
+    .unwrap();
+
+    let request = stream.last_request().unwrap();
+    assert_eq!(request.temperature, Some(1.0));
+    assert_eq!(request.top_p, Some(0.95));
+    assert_eq!(request.top_k, Some(40));
+}
+
 // 参数面覆写缺席（partial-merge：None 字段不覆盖）时保留装配值。
 #[tokio::test]
 async fn prepare_request_params_absent_keep_assembled_values() {

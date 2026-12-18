@@ -17,18 +17,24 @@ use axum::http::StatusCode;
 use axum::Json;
 use serde_json::{json, Value};
 use std::collections::HashMap;
+use std::path::PathBuf;
 
+use ava_server::agent_team::model::{
+    CoordMode, MemberPhase, MemberRole, TeamMember, TeamMode, WorkdirMode,
+};
 use ava_server::butler::attention::{AttentionStore, AutoProposal, BudgetConfig, QuietHours};
 use ava_server::butler::conversation::{
-    append_in as append_conversation, load_since_in as load_conversation_since,
-    load_window_in_with_corrupted as load_conversation_window_with_corrupted, search_in as search_conversation,
-    ConversationEntry,
+    append_in as append_conversation, load_in as load_conversation,
+    load_since_in as load_conversation_since,
+    load_window_in_with_corrupted as load_conversation_window_with_corrupted,
+    search_in as search_conversation, update_in as update_conversation, ConversationEntry,
+    DEFAULT_TEAM_MAX_TURNS, TeamCardMeta,
 };
 use ava_server::butler::notices::load_window_in as load_notices_window;
 use ava_server::butler::RosterStore;
 use ava_server::sessions::{AttachmentInput, SendOutcome};
 
-use ava_harness::transcript::next_uuid;
+use ava_harness::transcript::{next_uuid, UserPartition};
 
 use crate::SharedState;
 use ava_server::middleware::Identity;
@@ -178,6 +184,7 @@ pub async fn post_butler_conversation(
             level: None,
             session_id: None,
             proposal: None,
+            card: None,
             ts: ava_server::utils::now_str(),
         });
     }
@@ -190,6 +197,7 @@ pub async fn post_butler_conversation(
             level: None,
             session_id: None,
             proposal: None,
+            card: None,
             ts: ava_server::utils::now_str(),
         });
     }
@@ -211,6 +219,7 @@ pub async fn post_butler_conversation(
     let outcome = state
         .sessions
         .send(
+            identity.partition(),
             &butler_id,
             content,
             /*model*/ None,
@@ -224,7 +233,11 @@ pub async fn post_butler_conversation(
         .await
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?;
     if let SendOutcome::Queued { item_id } = outcome {
-        if let Err(err) = state.sessions.promote_steering(&butler_id, &item_id).await {
+        if let Err(err) = state
+            .sessions
+            .promote_steering(identity.partition(), &butler_id, &item_id)
+            .await
+        {
             tracing::warn!(error = %err, item = %item_id, "管家插话提升失败，保留下一轮排队");
         }
     }
@@ -258,6 +271,406 @@ fn broadcast_conversation(state: &SharedState, entry: &ConversationEntry) {
             tracing::debug!(error = %err, "butler_conversation 无订阅者，丢弃");
         }
     }
+}
+
+/// PUT /v1/butler/conversation/card 请求体（ADR-013 D1 阶段 B）：团队卡片操作。
+/// `action`：`update_member` / `remove_member` / `update_team` / `confirm_start`
+/// / `cancel_team`；其余字段按 action 语义部分覆盖（缺省 = 不变；卡片是单一
+/// 事实源，前端编辑直接改写对话日志条目并广播）。
+#[derive(Debug, serde::Deserialize)]
+pub struct CardActionBody {
+    /// 目标卡片条目 id（即卡片 id）。
+    pub entry_id: String,
+    /// 操作类型。
+    pub action: String,
+    /// 成员卡/团队卡名称（update 覆盖）。
+    pub name: Option<String>,
+    /// 成员角色（snake_case）。
+    pub role: Option<String>,
+    /// 成员职责背景。
+    pub background: Option<String>,
+    /// 成员独立模型。
+    pub model: Option<String>,
+    /// 团队协作主题。
+    pub topic: Option<String>,
+    /// 团队协作形态（snake_case）。
+    pub mode: Option<String>,
+    /// 团队协调模式（snake_case）。
+    pub coord_mode: Option<String>,
+    /// 团队最大轮数。
+    pub max_turns: Option<usize>,
+    /// 团队工作空间模式（snake_case）。
+    pub workdir_mode: Option<String>,
+}
+
+/// 枚举字符串 → agent_team 模型枚举（非法值 400；响应错误供用户在卡片上改）。
+fn parse_card_enum<T: serde::de::DeserializeOwned>(
+    raw: &str,
+    field: &str,
+) -> Result<T, (StatusCode, String)> {
+    serde_json::from_value(json!(raw.trim()))
+        .map_err(|_| (StatusCode::BAD_REQUEST, format!("{field} 不合法: {raw}")))
+}
+
+/// PUT /v1/butler/conversation/card：团队卡片操作（ADR-013 D1 阶段 B）。
+///
+/// 卡片是单一事实源：用户在成员卡/团队卡上的编辑、移除直接改写对话日志条目；
+/// `confirm_start` 以团队卡为事实源组装建团 + 启动（复用 agent-team 创建链与
+/// ADR-007 互斥校验），失败落一条管家说明、卡片保持 `pending` 可重试。
+pub async fn put_butler_card_action(
+    State(state): State<SharedState>,
+    identity: Identity,
+    Json(body): Json<CardActionBody>,
+) -> Result<Json<Value>, (StatusCode, String)> {
+    let partition = identity.partition();
+    let entry = load_conversation(partition)
+        .into_iter()
+        .find(|e| e.id == body.entry_id)
+        .ok_or_else(|| (StatusCode::NOT_FOUND, format!("条目 {} 不存在", body.entry_id)))?;
+    match body.action.as_str() {
+        "update_member" | "remove_member" => {
+            let updated = card_member_action(partition, &body, entry)?;
+            broadcast_conversation(&state, &updated);
+            Ok(Json(json!({ "ok": true, "entry": updated })))
+        }
+        "update_team" | "cancel_team" => {
+            let updated = card_team_action(partition, &body, entry)?;
+            broadcast_conversation(&state, &updated);
+            Ok(Json(json!({ "ok": true, "entry": updated })))
+        }
+        "confirm_start" => confirm_team_start(&state, partition, entry).await,
+        other => Err((StatusCode::BAD_REQUEST, format!("未知 action: {other}"))),
+    }
+}
+
+/// 成员卡操作（update_member / remove_member）：provided 字段覆盖（移除只置
+/// `removed` 标记，保留条目维持日志可回看），摘要同步重建。
+fn card_member_action(
+    partition: &UserPartition,
+    body: &CardActionBody,
+    entry: ConversationEntry,
+) -> Result<ConversationEntry, (StatusCode, String)> {
+    if entry.kind != "team_member_card"
+        || !matches!(entry.card, Some(TeamCardMeta::Member { .. }))
+    {
+        return Err((StatusCode::BAD_REQUEST, "该条目不是成员卡".into()));
+    }
+    if let Some(role) = body.role.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        let _: MemberRole = parse_card_enum(role, "role")?;
+    }
+    let removing = body.action == "remove_member";
+    update_conversation(partition, &entry.id, |e| {
+        let Some(TeamCardMeta::Member {
+            name,
+            role,
+            background,
+            model,
+            removed,
+        }) = e.card.as_mut()
+        else {
+            return;
+        };
+        if removing {
+            *removed = true;
+        } else {
+            if let Some(v) = body.name.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                *name = v.to_string();
+            }
+            if let Some(v) = body.role.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                *role = v.to_string();
+            }
+            if let Some(v) = body.background.as_deref().map(str::trim) {
+                *background = (!v.is_empty()).then(|| v.to_string());
+            }
+            if let Some(v) = body.model.as_deref().map(str::trim) {
+                *model = (!v.is_empty()).then(|| v.to_string());
+            }
+        }
+        e.content = e.card.as_ref().map(TeamCardMeta::summary).unwrap_or_default();
+    })
+    .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, format!("卡片更新失败: {e}")))?
+    .ok_or_else(|| (StatusCode::NOT_FOUND, format!("条目 {} 不存在", body.entry_id)))
+}
+
+/// 团队卡操作（update_team / cancel_team）：provided 字段覆盖（合法性先行
+/// 校验；工作空间路径/模式也可改——卡片确认前一切可调），或置 `cancelled`。
+/// 建团生效轮数：`max_turns` 平台语义为正整数、无「无限」（agent_team create
+/// 校验拒 0）——卡片缺省（None）与旧卡片的 0 统一兜底为缺省档 10（与前端
+/// 建团表单一致）。
+fn effective_team_max_turns(max_turns: Option<usize>) -> usize {
+    max_turns.filter(|t| *t > 0).unwrap_or(DEFAULT_TEAM_MAX_TURNS)
+}
+
+fn card_team_action(
+    partition: &UserPartition,
+    body: &CardActionBody,
+    entry: ConversationEntry,
+) -> Result<ConversationEntry, (StatusCode, String)> {
+    if entry.kind != "team_card" || !matches!(entry.card, Some(TeamCardMeta::Team { .. })) {
+        return Err((StatusCode::BAD_REQUEST, "该条目不是团队卡".into()));
+    }
+    if let Some(mode) = body.mode.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        let _: TeamMode = parse_card_enum(mode, "mode")?;
+    }
+    if let Some(coord) = body
+        .coord_mode
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        let _: CoordMode = parse_card_enum(coord, "coord_mode")?;
+    }
+    if let Some(workdir) = body
+        .workdir_mode
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        // 白名单先行校验（`WorkdirMode` 的 serde 反序列化在 confirm_start 时消费
+        // 该卡片值；此处提前拒绝非法值，避免建团阶段才报错）。
+        if !matches!(workdir, "teams_subdir" | "workspace_root") {
+            return Err((
+                StatusCode::BAD_REQUEST,
+                format!("workdir_mode 不合法: {workdir}"),
+            ));
+        }
+    }
+    let cancel = body.action == "cancel_team";
+    update_conversation(partition, &entry.id, |e| {
+        let Some(TeamCardMeta::Team {
+            name,
+            topic,
+            mode,
+            coord_mode,
+            max_turns,
+            workdir_mode,
+            status,
+            ..
+        }) = e.card.as_mut()
+        else {
+            return;
+        };
+        if cancel {
+            *status = "cancelled".to_string();
+        } else {
+            if let Some(v) = body.name.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                *name = v.to_string();
+            }
+            if let Some(v) = body.topic.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                *topic = v.to_string();
+            }
+            if let Some(v) = body.mode.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                *mode = v.to_string();
+            }
+            if let Some(v) = body
+                .coord_mode
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                *coord_mode = Some(v.to_string());
+            }
+            if let Some(v) = body.max_turns {
+                *max_turns = Some(v);
+            }
+            if let Some(v) = body
+                .workdir_mode
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                *workdir_mode = Some(v.to_string());
+            }
+        }
+        e.content = e.card.as_ref().map(TeamCardMeta::summary).unwrap_or_default();
+    })
+    .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, format!("卡片更新失败: {e}")))?
+    .ok_or_else(|| (StatusCode::NOT_FOUND, format!("条目 {} 不存在", body.entry_id)))
+}
+
+/// 落一条管家系统说明条目并广播（确认/失败原因的对话流投影；落盘失败仅告警
+/// ——条目是通知性质，不阻断主流程）。
+fn append_butler_notice(state: &SharedState, partition: &UserPartition, content: String) {
+    let entry = ConversationEntry {
+        id: next_uuid(),
+        role: "butler".to_string(),
+        kind: "text".to_string(),
+        content,
+        level: Some("L2".to_string()),
+        session_id: None,
+        proposal: None,
+        card: None,
+        ts: ava_server::utils::now_str(),
+    };
+    if let Err(err) = append_conversation(partition, &entry) {
+        tracing::warn!(error = %err, "管家说明条目落盘失败");
+    }
+    broadcast_conversation(state, &entry);
+}
+
+/// `confirm_start` 主链路（ADR-013 D1 阶段 B）：以团队卡为事实源组装建团 +
+/// 启动。幂等（已 `confirmed` 且带 team_id 直接返回）；建团失败落管家说明、
+/// 卡片保持 `pending` 可重试；启动失败不回滚建团（团队已存在，可手动启动）。
+async fn confirm_team_start(
+    state: &SharedState,
+    partition: &UserPartition,
+    entry: ConversationEntry,
+) -> Result<Json<Value>, (StatusCode, String)> {
+    let Some(TeamCardMeta::Team {
+        name,
+        topic,
+        mode,
+        coord_mode,
+        max_turns,
+        workdir_mode,
+        member_entry_ids,
+        status,
+        team_id,
+    }) = (entry.kind == "team_card").then_some(entry.card.as_ref()).flatten()
+    else {
+        return Err((StatusCode::BAD_REQUEST, "该条目不是团队卡".into()));
+    };
+    // 幂等：重复确认（双击/重放）不重复建团。
+    if status == "confirmed" {
+        return Ok(Json(json!({ "ok": true, "team_id": team_id, "entry": entry })));
+    }
+    if status != "pending" {
+        return Err((StatusCode::BAD_REQUEST, "该团队卡已取消，无法确认".into()));
+    }
+    let mode: TeamMode = parse_card_enum(mode, "mode")?;
+    let coord_mode: Option<CoordMode> = coord_mode
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|v| parse_card_enum::<CoordMode>(v, "coord_mode"))
+        .transpose()?;
+
+    // 成员卡过滤：removed 卡跳过（用户确认前移除的成员不进团队）；过滤后为空
+    // 则无法建团。
+    let entries = load_conversation(partition);
+    let cards: HashMap<String, &ConversationEntry> = entries
+        .iter()
+        .map(|e| (e.id.clone(), e))
+        .collect();
+    let mut members: Vec<TeamMember> = Vec::new();
+    let mut leader_assigned = false;
+    for id in member_entry_ids {
+        let Some(card_entry) = cards.get(id) else { continue };
+        let Some(TeamCardMeta::Member {
+            name,
+            role,
+            background,
+            model: _,
+            removed,
+        }) = card_entry.card.as_ref()
+        else {
+            continue;
+        };
+        if *removed || card_entry.kind != "team_member_card" {
+            continue;
+        }
+        let role: MemberRole = parse_card_enum(role, "role")?;
+        let is_leader = coord_mode == Some(CoordMode::LeaderDriven)
+            && !leader_assigned
+            && role == MemberRole::Planner;
+        leader_assigned |= is_leader;
+        members.push(TeamMember {
+            member_id: format!("member-{name}"),
+            name: name.clone(),
+            role,
+            background: background.clone().unwrap_or_default(),
+            agent_id: None,
+            is_leader,
+            session_id: None,
+            phase: MemberPhase::Active,
+        });
+    }
+    if members.is_empty() {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "团队卡没有可用成员（全部已移除），无法建团".into(),
+        ));
+    }
+    let name = name.clone();
+    let topic = topic.clone();
+    let total = member_entry_ids.len();
+
+    // 建团 + 启动（工作空间缺省当前激活工作区，与 REST 建团一致；ADR-007
+    // workspace_root 运行互斥由 create/start 内部校验）。
+    let ws = state
+        .active_workspace()
+        .await
+        .map(PathBuf::from)
+        .unwrap_or_else(|| state.workspace_root.clone());
+    // 工作目录模式取自团队卡（ADR-013 D3）：缺省/非法值回退 teams_subdir。
+    // workspace_root 的运行互斥由 create/start 内部校验（ADR-007）。
+    let workdir_mode = workdir_mode
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .and_then(|v| serde_json::from_value::<WorkdirMode>(json!(v)).ok())
+        .unwrap_or_default();
+    let effective_max_turns = effective_team_max_turns(*max_turns);
+    let team = match state.agent_teams.create(
+        partition,
+        &ws,
+        name.clone(),
+        topic,
+        mode,
+        coord_mode.unwrap_or(CoordMode::Flat),
+        members.clone(),
+        effective_max_turns,
+        workdir_mode,
+    ) {
+        Ok(team) => team,
+        Err(err) => {
+            append_butler_notice(
+                state,
+                partition,
+                format!("团队《{name}》创建失败：{err}。团队卡保持待确认，可调整成员或设置后重试。"),
+            );
+            return Ok(Json(json!({ "ok": false, "error": err })));
+        }
+    };
+    let start_result = state
+        .agent_teams
+        .start(partition, &ws, &team.team_id, None)
+        .await;
+    // 建团已成功：卡片确认回填（team_id）+ 广播；启动失败不回滚（团队已在
+    // 列表中，可手动启动）。
+    let confirmed = update_conversation(partition, &entry.id, |e| {
+        if let Some(TeamCardMeta::Team { status, team_id, .. }) = e.card.as_mut() {
+            *status = "confirmed".to_string();
+            *team_id = Some(team.team_id.clone());
+        }
+        e.content = e.card.as_ref().map(TeamCardMeta::summary).unwrap_or_default();
+    })
+    .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, format!("卡片更新失败: {e}")))?;
+    if let Some(confirmed) = &confirmed {
+        broadcast_conversation(state, confirmed);
+    }
+    match &start_result {
+        Ok(()) => {
+            append_butler_notice(
+                state,
+                partition,
+                format!("团队《{name}》已创建并开始运行（{}/{} 位成员）。", members.len(), total),
+            );
+        }
+        Err(err) => {
+            append_butler_notice(
+                state,
+                partition,
+                format!("团队《{name}》已创建，但启动失败：{err}。可在团队列表中手动启动。"),
+            );
+        }
+    }
+    Ok(Json(json!({
+        "ok": true,
+        "team_id": team.team_id,
+        "start_error": start_result.as_ref().err(),
+        "entry": confirmed,
+    })))
 }
 
 /// GET /v1/butler/roster：管家工作台的台账投影（只读）。

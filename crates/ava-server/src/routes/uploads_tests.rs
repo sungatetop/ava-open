@@ -8,7 +8,7 @@ use serial_test::serial;
 #[serial]
 fn sanitize_keeps_basename() {
     assert_eq!(
-        sanitize_name(r"C:\Users\test\Pictures\R-C.jpg").expect("windows path"),
+        sanitize_name(r"C:\Users\PS\Pictures\R-C.jpg").expect("windows path"),
         "R-C.jpg"
     );
     assert_eq!(sanitize_name("/tmp/a/b.png").expect("unix path"), "b.png");

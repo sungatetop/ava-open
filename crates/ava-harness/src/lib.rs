@@ -110,8 +110,9 @@ pub use message::{
 };
 pub use meter::{
     approx_message_tokens, approx_messages_tokens, MeterState, SurfaceEvent, UsageSample,
-    estimate_overhead, image_estimate_tokens, IMAGE_TOKEN_ESTIMATE,
+    estimate_overhead, image_estimate_tokens,
 };
+pub use tools::IMAGE_TOKEN_ESTIMATE;
 pub use provider_adapter::{normalize_events, ProviderLlmStream};
 pub use reminder::{
     Reminder, ReminderBus, ReminderKind, ReminderSource, DEFAULT_REMINDER_MAX_BYTES,

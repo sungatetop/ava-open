@@ -63,6 +63,8 @@ fn build_request(ctx: &LlmRequestContext) -> MessageRequest {
         max_tokens: ctx.max_tokens,
         stream_usage: ctx.stream_usage,
         temperature: ctx.temperature,
+        top_p: ctx.top_p,
+        top_k: ctx.top_k,
         thinking: ctx.thinking.clone(),
         reasoning_effort: ctx.reasoning_effort,
         reasoning_efforts: ctx.reasoning_efforts.clone(),

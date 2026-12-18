@@ -86,7 +86,7 @@ export type BrowserElementSegment =
 /**
  * 把文本按 `#BrowserElement:{JSON}` token 切分为分段。
  * 使用括号配平扫描（容忍 JSON 字符串值内部的 `}`、`} ` 等序列），
- * 相比朴素非贪婪匹配更稳健；JSON 解析失败时按普通文本处理。
+ * 比朴素非贪婪正则更稳健；JSON 解析失败时按普通文本处理。
  */
 export function splitBrowserElementTokens(text: string): BrowserElementSegment[] {
   const out: BrowserElementSegment[] = [];

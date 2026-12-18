@@ -186,6 +186,11 @@ impl UserPartition {
         self.root.join("computer-use-settings.json")
     }
 
+    /// CUA 每应用授权（per-app consent）：`<root>/cua-consents.json`。
+    pub fn cua_consents_file(&self) -> PathBuf {
+        self.root.join("cua-consents.json")
+    }
+
     /// 语音输入（STT）设置：`<root>/stt-settings.json`（本地模型目录仍为
     /// 机器级共享的 `<data_dir>/stt/models`）。
     pub fn stt_settings_file(&self) -> PathBuf {

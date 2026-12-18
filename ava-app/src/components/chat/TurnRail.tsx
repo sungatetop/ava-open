@@ -59,7 +59,7 @@ export const TurnRail = memo(function TurnRail({ items, activeIndex, onNavigate 
               {/* 刻度：右对齐短横线，静止 0.6 → hover 0.9 → active 满长（对标 dsh .mark） */}
               <span
                 className={[
-                  "block h-[2px] w-5 origin-right rounded-full transition-all duration-150",
+                  "block h-[2px] w-5 origin-right rounded-full transition-[scale,background-color] duration-[var(--duration-fast)] ease-[var(--ease-out)]",
                   active
                     ? "scale-x-100 bg-[var(--color-text-primary)]"
                     : hovered

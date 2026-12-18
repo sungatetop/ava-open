@@ -4,191 +4,31 @@
 // 状态同步：session（定义态）重建画布结构；runState（运行态）按 node_id 打补丁，保留布局。
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import {
-  ChevronLeft,
-  Download,
-  History,
-  Loader2,
-  PanelLeftClose,
-  PanelLeftOpen,
-  Play,
-  Redo2,
-  Rocket,
-  Save,
-  Square,
-  Undo2,
-  Variable,
-  Zap,
-} from "lucide-react";
+import { Loader2 } from "lucide-react";
 import { AnimatePresence, motion } from "framer-motion";
 import { MarkerType, useEdgesState, useNodesState, type Edge, type Node } from "reactflow";
 import { orchestrationApi } from "../../api/orchestration";
 import { useHistory } from "../../hooks/useHistory";
 import { AwaitingInputCard } from "./AwaitingInputCard";
 import { FlowCanvas } from "./FlowCanvas";
-import { Tooltip } from "../common/Tooltip";
 import { EnvVarsDialog } from "./EnvVarsDialog";
 import { PropertyPanel } from "./panels/PropertyPanel";
 import { RunHistoryDrawer } from "./RunHistoryDrawer";
 import { RunInputsDialog } from "./RunInputsDialog";
 import { SessionList } from "./SessionList";
 import { VersionHistoryDrawer } from "./VersionHistoryDrawer";
+import { EditorToolbar } from "./EditorToolbar";
+import { containerStyleOf, runDurationMs, runtimeOf, toFlow, toGraph } from "./graphConverters";
 import { useOrchestrationStore } from "../../store/orchestrationStore";
 import { useToastStore } from "../../store/toastStore";
-import { fmtDuration } from "../../utils/duration";
 import { EASE_OUT } from "../../constants/motion";
 import type {
   EnvVar,
   FlowNodeData,
-  OrchestrationGraph,
-  OrchestrationSession,
   RunInputs,
-  RunState,
   SessionSummary,
   StartVariableDef,
 } from "../../types/orchestration";
-
-/** 运行态 → 节点运行字段（定义/运行合并视图；runState 为 null 时全部重置 pending）。 */
-function runtimeOf(runState: RunState | null, nodeId: string): Partial<FlowNodeData> {
-  if (!runState) {
-    return {
-      status: "pending",
-      error: null,
-      result: null,
-      iteration: undefined,
-      duration_ms: undefined,
-      usage: undefined,
-    };
-  }
-  return {
-    status: runState.node_status[nodeId] ?? "pending",
-    error: runState.node_errors[nodeId] ?? null,
-    result: runState.node_outputs[nodeId] ?? null,
-    iteration: runState.iterations[nodeId],
-    duration_ms: runState.node_durations_ms[nodeId],
-    usage: runState.node_usage[nodeId],
-  };
-}
-
-/** 运行墙钟时长（started → finished|now），无法解析返回 null。 */
-function runDurationMs(runState: RunState): number | null {
-  if (!runState.started_at) return null;
-  const start = Date.parse(runState.started_at);
-  if (Number.isNaN(start)) return null;
-  const end = runState.finished_at ? Date.parse(runState.finished_at) : Date.now();
-  return Math.max(0, (Number.isNaN(end) ? Date.now() : end) - start);
-}
-
-/** 迭代容器默认画幅（config 未持久化尺寸时的缺省值，与 FlowCanvas 常量对齐）。 */
-const CONTAINER_DEFAULT_W = 560;
-const CONTAINER_DEFAULT_H = 320;
-
-/** 迭代容器画幅（config.width/height 持久化值 → ReactFlow style）。 */
-function containerStyleOf(config?: Record<string, unknown> | null): React.CSSProperties {
-  const readNum = (v: unknown, fallback: number): number =>
-    typeof v === "number" && Number.isFinite(v) && v > 0 ? v : fallback;
-  return {
-    width: readNum(config?.width, CONTAINER_DEFAULT_W),
-    height: readNum(config?.height, CONTAINER_DEFAULT_H),
-  };
-}
-
-/** 后端图 → ReactFlow 节点/边（定义态 + 运行态合并）。 */
-function toFlow(
-  session: OrchestrationSession,
-  runState: RunState | null,
-): { nodes: Node[]; edges: Edge[] } {
-  return {
-    nodes: session.graph.nodes.map((n) => ({
-      id: n.id,
-      type: n.node_type,
-      position: n.position,
-      parentNode: n.parent_id ?? undefined,
-      extent: n.parent_id ? ("parent" as const) : undefined,
-      style: n.node_type === "iteration" ? containerStyleOf(n.config) : undefined,
-      data: {
-        label: n.label,
-        type: n.node_type,
-        config: n.config,
-        ...runtimeOf(runState, n.id),
-      } satisfies FlowNodeData,
-    })),
-    edges: session.graph.edges.map((e) => ({
-      id: e.id,
-      source: e.source,
-      target: e.target,
-      label: e.label ?? undefined,
-      sourceHandle: e.source_port ?? undefined,
-      targetHandle: e.target_port ?? undefined,
-      isBackEdge: e.is_back_edge ?? undefined,
-      type: "custom",
-      animated: true,
-      markerEnd: {
-        type: MarkerType.ArrowClosed,
-        color:
-          e.source_port === "__on_error__"
-            ? "var(--color-error)"
-            : e.is_back_edge
-              ? "var(--color-warning)"
-              : "var(--color-accent)",
-      },
-      style: {
-        stroke:
-          e.source_port === "__on_error__"
-            ? "var(--color-error)"
-            : e.is_back_edge
-              ? "var(--color-warning)"
-              : "var(--color-accent)",
-        strokeWidth: 1.5,
-        strokeDasharray: e.is_back_edge ? "5 3" : undefined,
-      },
-    })),
-  };
-}
-
-/** ReactFlow 节点/边 → 后端图（保存：**只写定义态**，运行状态不入图）。 */
-function toGraph(
-  nodes: Node[],
-  edges: Edge[],
-  version: number,
-  environmentVariables: EnvVar[],
-): OrchestrationGraph {
-  return {
-    version,
-    nodes: nodes.map((n) => {
-      const d = n.data as FlowNodeData;
-      const config: Record<string, unknown> = { ...((d.config ?? {}) as Record<string, unknown>) };
-      if (d.type === "iteration") {
-        // 容器画幅随保存持久化（ReactFlow style 为权威，自动尺寸写入后回读）。
-        const style = n.style as { width?: unknown; height?: unknown } | undefined;
-        const readNum = (v: unknown, fallback: number): number => {
-          const num = typeof v === "string" ? Number(v) : v;
-          return typeof num === "number" && Number.isFinite(num) && num > 0 ? num : fallback;
-        };
-        config.width = readNum(style?.width, CONTAINER_DEFAULT_W);
-        config.height = readNum(style?.height, CONTAINER_DEFAULT_H);
-      }
-      return {
-        id: n.id,
-        node_type: d.type,
-        label: d.label,
-        config,
-        position: n.position,
-        parent_id: n.parentNode ?? null,
-      };
-    }),
-    edges: edges.map((e) => ({
-      id: e.id,
-      source: e.source,
-      target: e.target,
-      label: typeof e.label === "string" ? e.label : null,
-      source_port: e.sourceHandle ?? null,
-      target_port: e.targetHandle ?? null,
-      is_back_edge: (e as Edge & { isBackEdge?: boolean }).isBackEdge ?? null,
-    })),
-    environment_variables: environmentVariables,
-  };
-}
 
 interface OrchestrationViewProps {
   isSidebarCollapsed?: boolean;
@@ -638,206 +478,33 @@ export function OrchestrationView({ isSidebarCollapsed, onToggleSidebar }: Orche
       </AnimatePresence>
 
       {/* 顶部工具栏 */}
-      <header className="flex h-12 shrink-0 items-center justify-between border-b border-[var(--color-border-subtle)] px-3">
-        <div className="flex items-center gap-2">
-          {onToggleSidebar && (
-            <Tooltip content={isSidebarCollapsed ? "展开侧边栏" : "收起侧边栏"} side="bottom">
-              <button
-                onClick={onToggleSidebar}
-                aria-label={isSidebarCollapsed ? "展开侧边栏" : "收起侧边栏"}
-                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[var(--color-text-secondary)] transition-colors hover:bg-[var(--color-bg-hover)] hover:text-[var(--color-text-primary)]"
-              >
-                {isSidebarCollapsed ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />}
-              </button>
-            </Tooltip>
-          )}
-          <Tooltip content="返回列表" side="bottom">
-            <button
-              onClick={handleBack}
-              aria-label="返回列表"
-              className="inline-flex items-center gap-1 rounded-md px-2 py-1.5 text-13 font-medium text-[var(--color-text-secondary)] transition-colors hover:bg-[var(--color-bg-hover)] hover:text-[var(--color-text-primary)]"
-            >
-              <ChevronLeft size={15} />
-              返回列表
-            </button>
-          </Tooltip>
-          <div className="flex flex-col">
-            <input
-              value={sessionName}
-              onChange={(e) => setSessionName(e.target.value)}
-              className="w-56 rounded border-none bg-transparent px-1 text-13 font-semibold text-[var(--color-text-primary)] outline-none transition-colors focus:bg-[var(--color-bg-hover)]"
-            />
-            <span className="px-1 text-11 text-[var(--color-text-tertiary)]">
-              {currentSession ? `ID: ${currentSession.id.slice(0, 8)}` : "未保存草稿"}
-            </span>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-2">
-          {/* 发布版本徽标（已发布时展示，仅背景色克制表达） */}
-          {currentSession?.publish && (
-            <Tooltip
-              content={`已发布 v${currentSession.publish.version} · ${currentSession.publish.published_at}`}
-              variant="multiline"
-            >
-              <span
-                className="rounded bg-[var(--color-accent-subtle)] px-2 py-0.5 text-11 font-semibold text-[var(--color-accent)]"
-              >
-                已发布 v{currentSession.publish.version}
-              </span>
-            </Tooltip>
-          )}
-          {/* 运行历史抽屉入口 */}
-          <Tooltip content="运行历史与回放">
-            <button
-              onClick={() => setHistoryOpen(true)}
-              disabled={!currentSession}
-              className="flex items-center gap-1.5 rounded-md border border-[var(--color-border-subtle)] bg-[var(--color-bg-settings-card)] px-2.5 py-1.5 text-12 font-semibold text-[var(--color-text-secondary)] transition-colors hover:text-[var(--color-accent)] disabled:opacity-40"
-            >
-              <History size={13} />
-              历史
-            </button>
-          </Tooltip>
-          {/* 图级环境变量入口（{{#env.x#}} 命名空间，对齐 Dify） */}
-          <Tooltip content="图级环境变量（{{#env.名称#}} 引用）">
-            <button
-              onClick={() => setEnvOpen(true)}
-              disabled={!currentSession}
-              className="flex items-center gap-1.5 rounded-md border border-[var(--color-border-subtle)] bg-[var(--color-bg-settings-card)] px-2.5 py-1.5 text-12 font-semibold text-[var(--color-text-secondary)] transition-colors hover:text-[var(--color-accent)] disabled:opacity-40"
-            >
-              <Variable size={13} />
-              环境
-            </button>
-          </Tooltip>
-          {/* 导出 DSL：YAML 文件下载（定义态，可跨实例导入） */}
-          <Tooltip content="导出 DSL 文件（YAML）">
-            <button
-              onClick={() => void handleExport()}
-              disabled={!currentSession}
-              className="flex items-center gap-1.5 rounded-md border border-[var(--color-border-subtle)] bg-[var(--color-bg-settings-card)] px-2.5 py-1.5 text-12 font-semibold text-[var(--color-text-secondary)] transition-colors hover:text-[var(--color-accent)] disabled:opacity-40"
-            >
-              <Download size={13} />
-              导出
-            </button>
-          </Tooltip>
-          {/* run 摘要：墙钟时长 + token 用量 */}
-          {runState && (
-            <Tooltip content={`运行 ${runState.run_id.slice(0, 8)}`}>
-              <div
-                className="flex items-center gap-1.5 rounded-full bg-[var(--color-bg-hover)] px-2 py-0.5 text-11 font-semibold text-[var(--color-text-tertiary)]"
-              >
-                {runDur !== null && <span>{fmtDuration(runDur)}</span>}
-                <span>{runState.usage.total_tokens} tokens</span>
-              </div>
-            </Tooltip>
-          )}
-          {/* 进度条 */}
-          {progress && progress.phase !== "end" && isRunning && (
-            <div className="flex items-center gap-2">
-              <div className="h-1.5 w-32 overflow-hidden rounded-full bg-[var(--color-bg-hover)]">
-                <div
-                  className="h-full rounded-full bg-[var(--color-accent)] transition-all"
-                  style={{ width: `${progressPct}%` }}
-                />
-              </div>
-              <span className="text-11 font-semibold text-[var(--color-text-tertiary)]">
-                {progress.completedNodes + progress.failedNodes}/{progress.totalNodes}
-              </span>
-            </div>
-          )}
-          {progress?.phase === "end" && (
-            <span
-              className={`rounded-full px-2 py-0.5 text-11 font-semibold ${
-                progress.status === "completed"
-                  ? "bg-[var(--color-success-subtle)] text-[var(--color-success)]"
-                  : "bg-[var(--color-error-subtle)] text-[var(--color-error)]"
-              }`}
-            >
-              {progress.status === "completed" ? "执行完成" : "执行失败"}
-            </span>
-          )}
-
-          <Tooltip content="保存编排">
-            <button
-              onClick={handleSave}
-              disabled={isRunning || !currentSession}
-              className="flex items-center gap-1.5 rounded-md border border-[var(--color-border-subtle)] bg-[var(--color-bg-settings-card)] px-3 py-1.5 text-12 font-semibold text-[var(--color-text-secondary)] transition-colors hover:text-[var(--color-accent)] disabled:opacity-40"
-            >
-              <Save size={13} />
-              保存
-            </button>
-          </Tooltip>
-
-          {/* 发布：保存草稿并发布为不可变版本（invoke 一律运行发布快照） */}
-          <Tooltip content={currentSession?.publish ? "发布新版本（覆盖当前发布版本）" : "发布当前草稿"}>
-            <button
-              onClick={handlePublish}
-              disabled={isRunning || !currentSession || publishing}
-              className="flex items-center gap-1.5 rounded-md border border-[var(--color-border-subtle)] bg-[var(--color-bg-settings-card)] px-3 py-1.5 text-12 font-semibold text-[var(--color-text-secondary)] transition-colors hover:text-[var(--color-accent)] disabled:opacity-40"
-            >
-              {publishing ? <Loader2 size={13} className="animate-spin" /> : <Rocket size={13} />}
-              发布
-            </button>
-          </Tooltip>
-
-          {/* 调用：blocking 运行发布快照（未发布时禁用） */}
-          {currentSession?.publish && (
-            <Tooltip content="调用已发布版本（blocking 等待终态）">
-              <button
-                onClick={handleInvoke}
-                disabled={isRunning || invoking}
-                className="flex items-center gap-1.5 rounded-md border border-[var(--color-border-subtle)] bg-[var(--color-bg-settings-card)] px-3 py-1.5 text-12 font-semibold text-[var(--color-text-secondary)] transition-colors hover:text-[var(--color-accent)] disabled:opacity-40"
-              >
-                {invoking ? <Loader2 size={13} className="animate-spin" /> : <Zap size={13} />}
-                调用
-              </button>
-            </Tooltip>
-          )}
-
-          {/* 撤销/重做 */}
-          <div className="flex items-center overflow-hidden rounded-md border border-[var(--color-border-subtle)] bg-[var(--color-bg-settings-card)]">
-            <Tooltip content="撤销 (Ctrl+Z)">
-              <button
-                onClick={handleUndo}
-                disabled={!canUndo || isRunning}
-                aria-label="撤销"
-                className="flex h-7 w-7 items-center justify-center text-[var(--color-text-secondary)] transition-colors hover:bg-[var(--color-bg-hover)] hover:text-[var(--color-text-primary)] disabled:opacity-40"
-              >
-                <Undo2 size={13} />
-              </button>
-            </Tooltip>
-            <div className="h-4 w-px bg-[var(--color-border-subtle)]" />
-            <Tooltip content="重做 (Ctrl+Shift+Z)">
-              <button
-                onClick={handleRedo}
-                disabled={!canRedo || isRunning}
-                aria-label="重做"
-                className="flex h-7 w-7 items-center justify-center text-[var(--color-text-secondary)] transition-colors hover:bg-[var(--color-bg-hover)] hover:text-[var(--color-text-primary)] disabled:opacity-40"
-              >
-                <Redo2 size={13} />
-              </button>
-            </Tooltip>
-          </div>
-
-          {isRunning ? (
-            <button
-              onClick={handleStop}
-              className="flex items-center gap-1.5 rounded-md bg-[var(--color-error)] px-3.5 py-1.5 text-12 font-semibold text-white transition-colors hover:bg-[var(--color-error-hover)]"
-            >
-              <Square size={12} fill="currentColor" />
-              停止
-            </button>
-          ) : (
-            <button
-              onClick={handleRun}
-              className="flex items-center gap-1.5 rounded-md bg-[var(--color-accent)] px-3.5 py-1.5 text-12 font-semibold text-[var(--color-text-on-accent)] transition-colors hover:bg-[var(--color-accent-hover)]"
-            >
-              <Play size={12} fill="currentColor" />
-              执行
-            </button>
-          )}
-        </div>
-      </header>
+      <EditorToolbar
+        isSidebarCollapsed={isSidebarCollapsed}
+        onToggleSidebar={onToggleSidebar}
+        onBack={handleBack}
+        sessionName={sessionName}
+        onSessionNameChange={setSessionName}
+        session={currentSession}
+        onOpenHistory={() => setHistoryOpen(true)}
+        onOpenEnv={() => setEnvOpen(true)}
+        onExport={() => void handleExport()}
+        runState={runState}
+        runDur={runDur}
+        progress={progress}
+        progressPct={progressPct}
+        isRunning={isRunning}
+        onSave={handleSave}
+        publishing={publishing}
+        onPublish={handlePublish}
+        invoking={invoking}
+        onInvoke={handleInvoke}
+        canUndo={canUndo}
+        canRedo={canRedo}
+        onUndo={handleUndo}
+        onRedo={handleRedo}
+        onStop={handleStop}
+        onRun={handleRun}
+      />
 
       {/* 画布 + 属性面板 */}
       <div className="flex min-h-0 flex-1">

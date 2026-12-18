@@ -1,177 +1,168 @@
-//! Goal 目标状态端点（`/v1/goal`）。
+//! Goal 目标端点（`/v1/goal`）：服务层单入口（CAS → 门禁 → append）。
 //!
-//! 复用 `ava_harness::transcript::goal::{GoalState, GoalStore}` 的唯一权威状态机，按
-//! 当前工作区解析 `goal.json`，供前端 `/goal` 指令与状态展示读写目标状态。
+//! 目标状态权威 = 会话绑定 transcript 的 v:2 事件流，所有命令经
+//! `ava_harness::transcript::goal_service` 收敛（对齐 dsh command-goal：CAS 乐观并发 +
+//! 迁移白名单门禁 + 单次 append）。`session_id` 必填（目标按会话隔离），
+//! 未知会话 → 404；`ref` 为 CAS 期望引用（提供时与当前不符 → 409）。
 
 use axum::extract::{Query, State};
 use axum::http::StatusCode;
 use axum::Json;
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::path::PathBuf;
 
-use ava_harness::transcript::goal::{GoalState, GoalStatus, GoalStore};
+use ava_harness::transcript::goal::{GoalOp, GoalPhase, GoalRef, GoalSnapshot, GoalStore, MAX_GOAL_ROUNDS_DEFAULT};
+use ava_harness::transcript::UserPartition;
 
 use crate::SharedState;
+use ava_harness::transcript::goal_service::{self, GoalCommandError, GoalCommandOutcome};
 use ava_server::middleware::Identity;
 
-/// 目标文案长度上限（与 ava-cli 对齐）。
-const MAX_GOAL_LEN: usize = 4000;
-
-/// 可选查询参数：`session_id` 用于按会话隔离 goal。
-#[derive(Deserialize, Default)]
+/// 查询参数：`session_id` 必填（缺失由 axum 反序列化 400）；`ref` 为 CAS 期望
+/// 引用（URL query 不支持嵌套结构，按 JSON 字符串手动解析）。
+#[derive(Deserialize)]
 pub struct GoalQuery {
-    session_id: Option<String>,
+    session_id: String,
+    #[serde(rename = "ref")]
+    expected_ref: Option<String>,
 }
 
-/// 按工作区（+ 可选会话）构造目标存储。
-///
-/// 提供 `session_id` 时**优先按会话绑定工作区解析**（与 goal 续跑
-/// 计账同一来源，`SessionService::session_workspace`），避免用户切换活跃工作区后
-/// goal 读写分叉到另一份 `goal.json`；会话未知回退活跃工作区。缺省（工作区级
-/// goal）使用活跃工作空间（`/v1/workspaces/active`），再回退边车 current_dir。
-async fn store(
-    state: &SharedState,
-    partition: &ava_harness::transcript::UserPartition,
-    session_id: Option<&str>,
-) -> GoalStore {
-    if let Some(sid) = session_id {
-        if let Some(ws) = state.sessions.session_workspace(partition, sid) {
-            return GoalStore::new_in(partition, &ws, Some(sid));
-        }
+/// 解析 query 中的 `ref`（JSON 形式 [`GoalRef`]）。
+fn parse_expected_ref(raw: Option<&str>) -> Result<Option<GoalRef>, (StatusCode, String)> {
+    match raw {
+        None | Some("") => Ok(None),
+        Some(raw) => serde_json::from_str(raw)
+            .map(Some)
+            .map_err(|e| (StatusCode::BAD_REQUEST, format!("invalid goal ref: {e}"))),
     }
-    let ws = state
-        .active_workspace()
-        .await
-        .map(PathBuf::from)
-        .unwrap_or_else(|| state.workspace_root.clone());
-    GoalStore::new_in(partition, &ws, session_id)
+}
+
+/// 按会话绑定构造目标存储（未知会话 → 404；goal 权威流随会话 transcript 落盘）。
+fn session_store(
+    state: &SharedState,
+    partition: &UserPartition,
+    session_id: &str,
+) -> Result<GoalStore, (StatusCode, String)> {
+    match state.sessions.session_workspace(partition, session_id) {
+        Some(ws) => Ok(GoalStore::new_in(partition, &ws, Some(session_id))),
+        None => Err((StatusCode::NOT_FOUND, format!("unknown session `{session_id}`"))),
+    }
 }
 
 /// 目标请求体（POST）。
-#[derive(serde::Deserialize)]
+#[derive(Deserialize)]
 pub struct GoalAction {
-    /// 设置/替换目标文案（提供即新建目标）。
+    /// 设置/替换目标文案（新建目标；对已完成目标覆盖开启新一轮）。
     objective: Option<String>,
-    /// 可选 token 预算。
-    token_budget: Option<u64>,
-    /// 对已有目标执行的状态迁移：pause / resume / complete / continue。
+    /// 对已有目标执行的状态迁移：pause / resume / complete（「继续目标」为
+    /// 独立续跑入口，Phase 3 落地，不再走 command）。
     command: Option<String>,
-    /// 编辑模式：仅替换目标文案/预算，保留现有状态与计账（tokens/turns/耗时）。
+    /// 编辑模式：仅替换目标文案，保留相位与轮次。
     #[serde(default)]
     edit: bool,
+    /// 新建目标的轮次上限（缺省 256）。
+    max_goal_rounds: Option<u32>,
+    /// CAS 期望引用：提供时与当前目标不符 → 409（并发修改拒绝）。
+    #[serde(rename = "ref")]
+    expected_ref: Option<GoalRef>,
 }
 
-/// `GET /v1/goal` — 返回当前目标状态（无目标返回 `goal: null`）。
+/// 快照响应（`{ok, goal, ref}`；ref 为前端下次 CAS 的锚点）。
+fn goal_response(goal: &GoalSnapshot) -> Value {
+    json!({ "ok": true, "goal": json!(goal), "ref": json!(goal.goal_ref()) })
+}
+
+/// 已清除响应（goal 与 ref 均为 null）。
+fn goal_cleared_response() -> Value {
+    json!({ "ok": true, "goal": null, "ref": null })
+}
+
+/// 服务层错误 → HTTP 状态码（NoGoal/StaleRef{None} → 404，业务门禁 → 409，
+/// 参数 → 400，存储 → 500）。
+fn goal_http_error(err: GoalCommandError) -> (StatusCode, String) {
+    match err {
+        GoalCommandError::NoGoal => (StatusCode::NOT_FOUND, "no active goal found".into()),
+        GoalCommandError::StaleRef { current: Some(current) } => (
+            StatusCode::CONFLICT,
+            format!(
+                "goal was modified concurrently (current revision {}); reload and retry",
+                current.revision
+            ),
+        ),
+        GoalCommandError::StaleRef { current: None } => {
+            (StatusCode::NOT_FOUND, "goal no longer exists".into())
+        }
+        GoalCommandError::AlreadyExists { current } => (
+            StatusCode::CONFLICT,
+            format!(
+                "a goal already exists (`{}`); edit it, or complete/clear it first",
+                current.objective
+            ),
+        ),
+        GoalCommandError::InvalidTransition { op, from } => {
+            if op == GoalOp::Edit && from == GoalPhase::Complete {
+                (
+                    StatusCode::CONFLICT,
+                    "cannot edit a completed goal; set a new objective to start a fresh round".into(),
+                )
+            } else {
+                (
+                    StatusCode::CONFLICT,
+                    format!("goal cannot transition via `{}` from {}", op.as_str(), from.label()),
+                )
+            }
+        }
+        GoalCommandError::ResumeExhausted { rounds, max } => (
+            StatusCode::CONFLICT,
+            format!(
+                "goal rounds exhausted ({rounds}/{max}); edit the objective to start a fresh round"
+            ),
+        ),
+        GoalCommandError::BadRequest(msg) => (StatusCode::BAD_REQUEST, msg),
+        GoalCommandError::Store(err) => {
+            (StatusCode::INTERNAL_SERVER_ERROR, format!("goal store: {err}"))
+        }
+    }
+}
+
+/// `GET /v1/goal` — 当前目标快照（无目标返回 `goal: null`）。
 pub async fn get_goal(
     State(state): State<SharedState>,
     identity: Identity,
     Query(q): Query<GoalQuery>,
-) -> Json<Value> {
-    match store(&state, identity.partition(), q.session_id.as_deref())
-        .await
-        .load()
-    {
-        Some(goal) => Json(json!({ "goal": json!(goal) })),
-        None => Json(json!({ "goal": null })),
+) -> Result<Json<Value>, (StatusCode, String)> {
+    let store = session_store(&state, identity.partition(), &q.session_id)?;
+    match goal_service::goal_view(&store).map_err(goal_http_error)? {
+        Some(goal) => Ok(Json(goal_response(&goal))),
+        None => Ok(Json(goal_cleared_response())),
     }
 }
 
-/// `POST /v1/goal` — 新建/替换目标或对已有目标执行状态迁移。
+/// `POST /v1/goal` — 新建/编辑目标或对已有目标执行状态迁移（单入口 CAS）。
 pub async fn set_goal(
     State(state): State<SharedState>,
     identity: Identity,
     Query(q): Query<GoalQuery>,
     Json(body): Json<GoalAction>,
 ) -> Result<Json<Value>, (StatusCode, String)> {
-    let store = store(&state, identity.partition(), q.session_id.as_deref()).await;
-    let mut goal = match store.load() {
-        Some(g) => g,
-        // 对不存在的目标执行状态迁移：报错而非静默创建空目标（对不存在的 goal 无效）。
-        None if body.objective.is_none() => {
-            return Err((StatusCode::NOT_FOUND, "no active goal found".into()));
-        }
-        None => GoalState::new(String::new(), None),
-    };
-    // 恢复/继续成功后自动拉起续跑的会话（None = 不拉起）。
-    let mut auto_continue_sid: Option<String> = None;
+    let store = session_store(&state, identity.partition(), &q.session_id)?;
+    let expected = body.expected_ref.as_ref();
 
-    // 1) 若提供了 objective，则替换/新建目标。
-    if let Some(objective) = body.objective {
-        let objective = objective.trim();
-        if objective.is_empty() {
-            return Err((
-                StatusCode::BAD_REQUEST,
-                "goal objective must not be empty".into(),
-            ));
-        }
-        if objective.len() > MAX_GOAL_LEN {
-            return Err((
-                StatusCode::BAD_REQUEST,
-                format!(
-                    "goal objective is too long ({} chars; limit {MAX_GOAL_LEN})",
-                    objective.len()
-                ),
-            ));
-        }
+    let outcome: GoalCommandOutcome = if let Some(objective) = body.objective.as_deref() {
         if body.edit {
-            // 编辑模式：仅替换文案/预算，保留现有状态、计账与轮次。
-            let was_budget_limited = goal.status == GoalStatus::BudgetLimited;
-            if !goal.edit(objective.to_string(), body.token_budget) {
-                return Err((
-                    StatusCode::CONFLICT,
-                    "cannot edit a completed goal; use a new objective instead".into(),
-                ));
-            }
-            // 提额复活（budget_limited → active）：与 resume/continue 同语义，
-            // 引擎空闲则自动拉起续跑，避免 GoalBar「提高预算以继续」后 agent 不再拉起。
-            if was_budget_limited && goal.status == GoalStatus::Active {
-                auto_continue_sid = q.session_id.clone();
-            }
+            goal_service::edit_goal(&store, objective, expected)
         } else {
-            // 新建/替换目标。
-            goal = GoalState::new(objective.to_string(), body.token_budget);
+            let max = body.max_goal_rounds.unwrap_or(MAX_GOAL_ROUNDS_DEFAULT);
+            goal_service::create_goal(&store, objective, max, expected)
         }
-    } else if let Some(command) = body.command {
-        // 2) 对已有目标执行状态迁移。
-        let ok = match command.as_str() {
-            "pause" => goal.pause(),
-            "resume" => goal.resume(),
-            "complete" => goal.complete(),
-            "continue" => goal.continue_suspended(),
-            other => {
-                return Err((
-                    StatusCode::BAD_REQUEST,
-                    format!(
-                        "unknown goal command `{other}` (expected pause/resume/complete/continue)"
-                    ),
-                ))
-            }
-        };
-        if !ok {
-            return Err((
-                StatusCode::CONFLICT,
-                format!(
-                    "goal cannot transition via `{command}` from {}",
-                    goal.status.label()
-                ),
-            ));
-        }
-        // 暂停需立即生效：中断正在进行的回合（与聊天停止按钮同源 cancel_run），
-        // 否则 agent 会继续跑到回合结束，「暂停」名不副实。工作区级 goal
-        // （无 session_id）无法定位引擎，静默跳过。
-        if command == "pause" {
-            if let Some(sid) = q.session_id.as_deref() {
-                if let Err(e) = state.sessions.interrupt(sid).await {
-                    tracing::warn!(session = %sid, "goal 暂停时中断回合失败: {e}");
-                }
-            }
-        }
-        // resume / continue 都会把目标转为 active：若引擎空闲则自动拉起续跑，
-        // 语义与回合边界的自动续跑一致（无需用户再发消息）。工作区级 goal
-        // （无 session_id）无法定位引擎，静默跳过。
-        if matches!(command.as_str(), "resume" | "continue") {
-            auto_continue_sid = q.session_id.clone();
+    } else if let Some(command) = body.command.as_deref() {
+        match command {
+            "pause" => goal_service::pause_goal(&store, expected),
+            "resume" => goal_service::resume_goal(&store, expected),
+            "complete" => goal_service::complete_goal(&store, expected),
+            other => Err(GoalCommandError::BadRequest(format!(
+                "unknown goal command `{other}` (expected pause/resume/complete)"
+            ))),
         }
     } else {
         return Err((
@@ -179,38 +170,49 @@ pub async fn set_goal(
             "provide `objective` to set a goal or `command` to transition state".into(),
         ));
     }
+    .map_err(goal_http_error)?;
 
-    store
-        .save(&goal)
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, format!("save goal: {e}")))?;
-    // 广播 goal 状态变更，供前端 goalStore 实时刷新。
-    state.sessions.broadcast_goal(json!(goal).to_string()).await;
-    // 目标已落盘为 active：引擎空闲则自动注入 continuation 拉起续跑；
-    // 拉起失败（未知会话/无事件通道）仅记录日志，不影响本次迁移结果。
-    if let Some(sid) = auto_continue_sid {
+    let goal = match &outcome {
+        GoalCommandOutcome::Updated(goal) => goal,
+        GoalCommandOutcome::Cleared => return Ok(Json(goal_cleared_response())),
+    };
+    // 暂停立即生效：中断进行中的回合（与聊天停止按钮同源 cancel_run），
+    // 否则 agent 会继续跑到回合结束，「暂停」名不副实。
+    if body.command.as_deref() == Some("pause") {
         if let Err(e) = state
             .sessions
-            .resume_goal_continuation(identity.partition(), &sid)
+            .interrupt(identity.partition(), &q.session_id)
             .await
         {
-            tracing::warn!(session = %sid, "goal 恢复后自动续跑拉起失败: {e}");
+            tracing::warn!(session = %q.session_id, "goal 暂停时中断回合失败: {e}");
         }
     }
-    Ok(Json(json!({ "ok": true, "goal": json!(goal) })))
+    // 广播目标快照，供前端 goalStore 实时刷新。
+    state.sessions.broadcast_goal(json!(goal).to_string()).await;
+    // 恢复为 active：引擎空闲则自动拉起 goal 续跑轮（独立请求序列）；拉起
+    // 失败（未知会话/无事件通道）仅记录日志，不影响本次迁移结果。
+    if body.command.as_deref() == Some("resume") {
+        if let Err(e) = state
+            .sessions
+            .resume_goal_continuation(identity.partition(), &q.session_id)
+            .await
+        {
+            tracing::warn!(session = %q.session_id, "goal 恢复后自动续跑拉起失败: {e}");
+        }
+    }
+    Ok(Json(goal_response(goal)))
 }
 
-/// `DELETE /v1/goal` — 清除当前目标。
+/// `DELETE /v1/goal` — 清除当前目标（tombstone 落盘；无目标 → 404）。
 pub async fn clear_goal(
     State(state): State<SharedState>,
     identity: Identity,
     Query(q): Query<GoalQuery>,
-) -> Json<Value> {
-    store(&state, identity.partition(), q.session_id.as_deref())
-        .await
-        .clear()
-        .map_err(|e| eprintln!("clear goal: {e}"))
-        .ok();
+) -> Result<Json<Value>, (StatusCode, String)> {
+    let expected_ref = parse_expected_ref(q.expected_ref.as_deref())?;
+    let store = session_store(&state, identity.partition(), &q.session_id)?;
+    goal_service::clear_goal(&store, expected_ref.as_ref()).map_err(goal_http_error)?;
     // 广播清除，供前端 goalStore 置空。
     state.sessions.broadcast_goal("null".into()).await;
-    Json(json!({ "ok": true }))
+    Ok(Json(goal_cleared_response()))
 }

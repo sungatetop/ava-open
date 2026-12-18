@@ -489,6 +489,14 @@ export const GenUI: React.FC<GenUIProps> = ({ schema, onSubmit, onCancel, worksp
                     <label
                       key={i}
                       className="flex items-center space-x-2 cursor-pointer group py-1"
+                      onClick={(e) => {
+                        e.preventDefault();
+                        if (!key) return;
+                        const nextValues = isChecked
+                          ? currentValues.filter((v: any) => v !== optValue)
+                          : [...currentValues, optValue];
+                        handleInputChange(key, nextValues);
+                      }}
                     >
                       <div
                         className={`w-4 h-4 rounded-xs border flex items-center justify-center transition-all flex-shrink-0 ${
@@ -496,14 +504,6 @@ export const GenUI: React.FC<GenUIProps> = ({ schema, onSubmit, onCancel, worksp
                             ? 'bg-[var(--color-accent)] border-[var(--color-accent)]'
                             : 'bg-[var(--color-bg-input)] border-[var(--color-border-default)] group-hover:bg-[var(--color-accent-subtle)]'
                         }`}
-                        onClick={(e) => {
-                          e.preventDefault();
-                          if (!key) return;
-                          const nextValues = isChecked
-                            ? currentValues.filter((v: any) => v !== optValue)
-                            : [...currentValues, optValue];
-                          handleInputChange(key, nextValues);
-                        }}
                       >
                         {isChecked && <Check size={12} className="text-[var(--color-text-on-accent)]" />}
                       </div>
@@ -522,18 +522,20 @@ export const GenUI: React.FC<GenUIProps> = ({ schema, onSubmit, onCancel, worksp
         // 单 checkbox
         const singleChecked = key ? Boolean(formData[key as string]) : false;
         return wrapInMotion(
-          <label className="flex items-center space-x-2 cursor-pointer group py-1">
+          <label
+            className="flex items-center space-x-2 cursor-pointer group py-1"
+            onClick={(e) => {
+              e.preventDefault();
+              if (!key) return;
+              handleInputChange(key, !singleChecked);
+            }}
+          >
             <div
               className={`w-4 h-4 rounded-xs border flex items-center justify-center transition-all flex-shrink-0 ${
                 singleChecked
                   ? 'bg-[var(--color-accent)] border-[var(--color-accent)] shadow-[var(--shadow-accent-sm)]'
                   : 'bg-[var(--color-bg-input)] border-[var(--color-border-default)] group-hover:bg-[var(--color-accent-subtle)]'
               }`}
-              onClick={(e) => {
-                e.preventDefault();
-                if (!key) return;
-                handleInputChange(key, !singleChecked);
-              }}
             >
               {singleChecked && <Check size={12} className="text-[var(--color-text-on-accent)]" />}
             </div>
@@ -562,13 +564,16 @@ export const GenUI: React.FC<GenUIProps> = ({ schema, onSubmit, onCancel, worksp
                 const optLabel = typeof opt === 'object' ? (opt.label ?? opt.value) : String(opt);
                 const checked = currentRadio === optValue;
                 return (
-                  <label key={i} className="flex items-center space-x-2 cursor-pointer group py-0.5">
+                  <label
+                    key={i}
+                    className="flex items-center space-x-2 cursor-pointer group py-0.5"
+                    onClick={(e) => {
+                      e.preventDefault();
+                      if (!key) return;
+                      handleInputChange(key, optValue);
+                    }}
+                  >
                     <div
-                      onClick={(e) => {
-                        e.preventDefault();
-                        if (!key) return;
-                        handleInputChange(key, optValue);
-                      }}
                       className={`w-4 h-4 rounded-full border flex items-center justify-center transition-all flex-shrink-0 ${
                         checked
                           ? 'bg-[var(--color-accent)] border-[var(--color-accent)]'

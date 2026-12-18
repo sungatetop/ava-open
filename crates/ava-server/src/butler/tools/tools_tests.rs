@@ -7,7 +7,7 @@
 use serial_test::serial;
 use std::sync::{Arc, Weak};
 
-use ava_harness::tool::{AgentTool, ToolProgressFn};
+use ava_harness::tool::{AgentTool, AgentToolResult, ToolProgressFn};
 use ava_providers::ToolCall;
 use serde_json::{json, Value};
 use tokio_util::sync::CancellationToken;
@@ -16,11 +16,20 @@ use super::cancel_worker::CancelWorkerTool;
 use super::create_session::CreateSessionTool;
 use super::create_workspace::CreateWorkspaceTool;
 use super::list_sessions::ListSessionsTool;
+use super::list_teams::ListTeamsTool;
 use super::list_workspaces::ListWorkspacesTool;
 use super::resolve_approval::ResolveApprovalTool;
 use super::send_message::SendMessageTool;
 use super::send_message_to_user::SendMessageToUserTool;
+use super::team_member_card::TeamMemberCardTool;
+use super::team_summary_card::TeamSummaryCardTool;
 use super::{arg_str, resolve_workspace_in, text_result, truncate_title, valid_workspace_name};
+use crate::butler::conversation::{load_in, update_in, ConversationEntry, TeamCardMeta};
+use crate::agent_team::model::WorkdirMode;
+use crate::agent_team::{
+    AgentTeamService, AgentTeamStore, CoordMode, MemberPhase, MemberRole, TeamDef, TeamMember,
+    TeamMode, TeamState, TeamStatus, TeamSummary, TeamTask, TeamTaskStatus, TeamTasks,
+};
 use crate::approval::WsApprover;
 use crate::butler::notification::Notifier;
 use crate::workspaces::WorkspaceService;
@@ -750,4 +759,783 @@ async fn resolve_approval_reports_unknown_pending_id() {
         .await
         .unwrap_err();
     assert!(err.message.contains("does not exist"));
+}
+
+// —— team_member_card（ADR-013 D1 阶段 B：卡片即条目，广播 + 落盘） ——
+
+#[tokio::test]
+async fn team_member_card_creates_broadcasts_and_persists() {
+    let (tx, mut rx) = tokio::sync::broadcast::channel::<Value>(8);
+    let partition = temp_partition();
+    let tool = TeamMemberCardTool::new(notifier(tx), Arc::clone(&partition));
+
+    let out = tool
+        .execute(
+            &call(
+                "team_member_card",
+                json!({"name": "小张", "role": "planner", "background": "负责拆解"}),
+            ),
+            &CancellationToken::new(),
+            update(),
+        )
+        .await
+        .unwrap();
+
+    // 广播帧：结构化卡片随 butler_conversation 事件实时投递。
+    let msg = rx.try_recv().unwrap();
+    assert_eq!(msg["type"], json!("butler_conversation"));
+    assert_eq!(msg["entry"]["role"], json!("butler"));
+    assert_eq!(msg["entry"]["kind"], json!("team_member_card"));
+    assert_eq!(msg["entry"]["card"]["card_type"], json!("member"));
+    assert_eq!(msg["entry"]["card"]["name"], json!("小张"));
+    assert_eq!(msg["entry"]["card"]["role"], json!("planner"));
+    assert_eq!(msg["entry"]["card"]["background"], json!("负责拆解"));
+    assert_eq!(msg["entry"]["card"]["removed"], json!(false));
+
+    // 落盘 + card_id = 条目 id；结果文本引导后续动作（发团队卡 → 等用户确认）。
+    let entry_id = out.details["entry_id"].as_str().unwrap().to_string();
+    let stored = load_in(&partition);
+    assert_eq!(stored.len(), 1);
+    assert_eq!(stored[0].id, entry_id);
+    assert_eq!(stored[0].content, "成员卡：小张 · planner");
+    let text = match &out.content[0] {
+        ava_providers::ContentBlock::Text { text } => text.clone(),
+        _ => String::new(),
+    };
+    assert!(text.contains(&entry_id), "结果文本应含 card_id: {text}");
+    assert!(
+        text.contains("team_summary_card"),
+        "结果文本应引导发团队卡: {text}"
+    );
+}
+
+#[tokio::test]
+async fn team_member_card_requires_name_on_create_and_valid_role() {
+    let tool = TeamMemberCardTool::new(test_notifier(), temp_partition());
+
+    let err = tool
+        .execute(
+            &call("team_member_card", json!({"role": "worker"})),
+            &CancellationToken::new(),
+            update(),
+        )
+        .await
+        .unwrap_err();
+    assert!(err.message.contains("'name' is required"), "{err:?}");
+
+    let err = tool
+        .execute(
+            &call("team_member_card", json!({"name": "x", "role": "chief"})),
+            &CancellationToken::new(),
+            update(),
+        )
+        .await
+        .unwrap_err();
+    assert!(err.message.contains("unknown role"), "{err:?}");
+}
+
+#[tokio::test]
+async fn team_member_card_updates_provided_fields_only() {
+    let (tx, mut rx) = tokio::sync::broadcast::channel::<Value>(8);
+    let partition = temp_partition();
+    let tool = TeamMemberCardTool::new(notifier(tx), Arc::clone(&partition));
+
+    let first = tool
+        .execute(
+            &call(
+                "team_member_card",
+                json!({"name": "小张", "role": "planner", "model": "Qwen3.8-27B"}),
+            ),
+            &CancellationToken::new(),
+            update(),
+        )
+        .await
+        .unwrap();
+    let _ = rx.try_recv().unwrap();
+    let card_id = first.details["entry_id"].as_str().unwrap().to_string();
+
+    // 仅提供 role/background：name/model 保留，role 覆盖，更新不新增条目。
+    let out = tool
+        .execute(
+            &call(
+                "team_member_card",
+                json!({"card_id": card_id, "role": "worker", "background": "新职责"}),
+            ),
+            &CancellationToken::new(),
+            update(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        out.details["entry_id"],
+        json!(card_id),
+        "更新复用同一卡片条目"
+    );
+    let msg = rx.try_recv().unwrap();
+    assert_eq!(
+        msg["entry"]["card"]["name"],
+        json!("小张"),
+        "未提供的 name 保留"
+    );
+    assert_eq!(msg["entry"]["card"]["role"], json!("worker"));
+    assert_eq!(msg["entry"]["card"]["background"], json!("新职责"));
+    assert_eq!(msg["entry"]["card"]["model"], json!("Qwen3.8-27B"));
+    assert_eq!(load_in(&partition).len(), 1, "更新不应新增条目");
+}
+
+#[tokio::test]
+async fn team_member_card_rejects_missing_or_removed_card() {
+    let partition = temp_partition();
+    let tool = TeamMemberCardTool::new(test_notifier(), Arc::clone(&partition));
+
+    let err = tool
+        .execute(
+            &call("team_member_card", json!({"card_id": "ghost", "role": "worker"})),
+            &CancellationToken::new(),
+            update(),
+        )
+        .await
+        .unwrap_err();
+    assert!(err.message.contains("not found"), "{err:?}");
+
+    // 已移除卡（removed=true）拒绝再改。
+    let entry = ConversationEntry {
+        id: "removed-card".to_string(),
+        role: "butler".to_string(),
+        kind: "team_member_card".to_string(),
+        content: "成员卡：老李 · worker".to_string(),
+        level: None,
+        session_id: None,
+        proposal: None,
+        card: Some(TeamCardMeta::Member {
+            name: "老李".to_string(),
+            role: "worker".to_string(),
+            background: None,
+            model: None,
+            removed: true,
+        }),
+        ts: "1000".to_string(),
+    };
+    crate::butler::conversation::append_in(&partition, &entry).unwrap();
+    let err = tool
+        .execute(
+            &call(
+                "team_member_card",
+                json!({"card_id": "removed-card", "role": "observer"}),
+            ),
+            &CancellationToken::new(),
+            update(),
+        )
+        .await
+        .unwrap_err();
+    assert!(err.message.contains("was removed"), "{err:?}");
+}
+
+// —— team_summary_card（ADR-013 D1 阶段 B：成员引用校验 + pending 团队卡） ——
+
+/// 预置两张成员卡（planner + participant，满足 collaboration 组合要求），
+/// 返回其 entry id（团队卡成员引用的正例素材）。
+async fn seed_member_cards(
+    tool: &TeamMemberCardTool,
+    rx: &mut tokio::sync::broadcast::Receiver<Value>,
+) -> Vec<String> {
+    let mut ids = Vec::new();
+    for (name, role) in [("小张", "planner"), ("老李", "participant")] {
+        let out = tool
+            .execute(
+                &call("team_member_card", json!({"name": name, "role": role})),
+                &CancellationToken::new(),
+                update(),
+            )
+            .await
+            .unwrap();
+        let _ = rx.try_recv().unwrap();
+        ids.push(out.details["entry_id"].as_str().unwrap().to_string());
+    }
+    ids
+}
+
+#[tokio::test]
+async fn team_summary_card_issues_pending_card_with_member_refs() {
+    let (tx, mut rx) = tokio::sync::broadcast::channel::<Value>(8);
+    let partition = temp_partition();
+    let member_tool = TeamMemberCardTool::new(notifier(tx.clone()), Arc::clone(&partition));
+    let ids = seed_member_cards(&member_tool, &mut rx).await;
+
+    let tool = TeamSummaryCardTool::new(notifier(tx), Arc::clone(&partition));
+    let out = tool
+        .execute(
+            &call(
+                "team_summary_card",
+                json!({
+                    "name": "攻坚队",
+                    "topic": "修复登录",
+                    "mode": "collaboration",
+                    "coord_mode": "leader_driven",
+                    "member_entry_ids": ids.clone(),
+                }),
+            ),
+            &CancellationToken::new(),
+            update(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(out.details["member_count"], json!(2));
+
+    let msg = rx.try_recv().unwrap();
+    assert_eq!(msg["entry"]["kind"], json!("team_card"));
+    assert_eq!(msg["entry"]["card"]["card_type"], json!("team"));
+    assert_eq!(msg["entry"]["card"]["name"], json!("攻坚队"));
+    assert_eq!(msg["entry"]["card"]["status"], json!("pending"));
+    assert_eq!(msg["entry"]["card"]["coord_mode"], json!("leader_driven"));
+    assert_eq!(
+        msg["entry"]["card"]["team_id"],
+        Value::Null,
+        "pending 时无 team_id"
+    );
+    assert_eq!(msg["entry"]["card"]["member_entry_ids"], json!(ids));
+    let text = match &out.content[0] {
+        ava_providers::ContentBlock::Text { text } => text.clone(),
+        _ => String::new(),
+    };
+    assert!(text.contains("confirm"), "结果文本应强调等待用户确认: {text}");
+
+    // 落盘校验：成员卡 + 团队卡共 3 条，摘要含成员数与状态。
+    let stored = load_in(&partition);
+    assert_eq!(stored.len(), 3);
+    assert_eq!(
+        stored[2].content,
+        "团队卡：《攻坚队》 · collaboration · 2 位成员 · pending"
+    );
+}
+
+#[tokio::test]
+async fn team_summary_card_normalizes_max_turns_to_default() {
+    // 平台语义：max_turns 为正整数、无「无限」（agent_team create 拒 0）——
+    // 缺省与 0 归一为缺省档 10，正整数原样保留。
+    let (tx, mut rx) = tokio::sync::broadcast::channel::<Value>(8);
+    let partition = temp_partition();
+    let member_tool = TeamMemberCardTool::new(notifier(tx.clone()), Arc::clone(&partition));
+    let ids = seed_member_cards(&member_tool, &mut rx).await;
+    let tool = TeamSummaryCardTool::new(notifier(tx), Arc::clone(&partition));
+    for (raw, label, expect) in [
+        (json!(0), "0 归一为 10", 10usize),
+        (json!(7), "正整数保留", 7),
+    ] {
+        let out = tool
+            .execute(
+                &call(
+                    "team_summary_card",
+                    json!({
+                        "name": format!("轮数队-{label}"),
+                        "topic": "修复登录",
+                        "mode": "collaboration",
+                        "member_entry_ids": ids.clone(),
+                        "max_turns": raw,
+                    }),
+                ),
+                &CancellationToken::new(),
+                update(),
+            )
+            .await
+            .unwrap();
+        let msg = rx.try_recv().unwrap();
+        assert_eq!(
+            msg["entry"]["card"]["max_turns"],
+            json!(expect),
+            "{label}: 卡片 max_turns 应归一"
+        );
+        let _ = out;
+    }
+    // 缺省（不传 max_turns）→ 10。
+    let out = tool
+        .execute(
+            &call(
+                "team_summary_card",
+                json!({
+                    "name": "轮数队-缺省",
+                    "topic": "修复登录",
+                    "mode": "collaboration",
+                    "member_entry_ids": ids,
+                }),
+            ),
+            &CancellationToken::new(),
+            update(),
+        )
+        .await
+        .unwrap();
+    let msg = rx.try_recv().unwrap();
+    assert_eq!(
+        msg["entry"]["card"]["max_turns"],
+        json!(10),
+        "缺省应归一为 10"
+    );
+    let _ = out;
+}
+
+#[tokio::test]
+async fn team_summary_card_validates_members_mode_and_required_fields() {
+    let (tx, mut rx) = tokio::sync::broadcast::channel::<Value>(8);
+    let tool = TeamSummaryCardTool::new(notifier(tx), temp_partition());
+
+    // 编造成员 id：一次性报全（不静默丢弃）。
+    let err = tool
+        .execute(
+            &call(
+                "team_summary_card",
+                json!({
+                    "name": "t",
+                    "topic": "x",
+                    "mode": "debate",
+                    "member_entry_ids": ["ghost-1", "ghost-2"],
+                }),
+            ),
+            &CancellationToken::new(),
+            update(),
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        err.message.contains("ghost-1") && err.message.contains("ghost-2"),
+        "{err:?}"
+    );
+
+    // 非法 mode。
+    let err = tool
+        .execute(
+            &call(
+                "team_summary_card",
+                json!({"name": "t", "topic": "x", "mode": "yoga", "member_entry_ids": ["a"]}),
+            ),
+            &CancellationToken::new(),
+            update(),
+        )
+        .await
+        .unwrap_err();
+    assert!(err.message.contains("unknown mode"), "{err:?}");
+
+    // 缺 member_entry_ids / name / topic。
+    for args in [
+        json!({"name": "t", "topic": "x", "mode": "debate"}),
+        json!({"name": "t", "mode": "debate", "member_entry_ids": ["a"]}),
+        json!({"topic": "x", "mode": "debate", "member_entry_ids": ["a"]}),
+    ] {
+        let err = tool
+            .execute(
+                &call("team_summary_card", args),
+                &CancellationToken::new(),
+                update(),
+            )
+            .await
+            .unwrap_err();
+        assert!(
+            err.message.contains("is required") || err.message.contains("must list"),
+            "{err:?}"
+        );
+    }
+    assert!(rx.try_recv().is_err(), "失败路径不应广播");
+}
+
+#[tokio::test]
+async fn team_summary_card_rejects_invalid_role_composition() {
+    // 组合校验提前到发卡时（与 agent_team create 同规则）：worker 不计入
+    // participant，collaboration 需要 planner + participant，纯 worker 必败。
+    let (tx, mut rx) = tokio::sync::broadcast::channel::<Value>(8);
+    let partition = temp_partition();
+    let member_tool = TeamMemberCardTool::new(notifier(tx.clone()), Arc::clone(&partition));
+    let mut worker_ids = Vec::new();
+    for name in ["小张", "老李", "小王"] {
+        let out = member_tool
+            .execute(
+                &call("team_member_card", json!({"name": name, "role": "worker"})),
+                &CancellationToken::new(),
+                update(),
+            )
+            .await
+            .unwrap();
+        let _ = rx.try_recv().unwrap();
+        worker_ids.push(out.details["entry_id"].as_str().unwrap().to_string());
+    }
+
+    let tool = TeamSummaryCardTool::new(notifier(tx), Arc::clone(&partition));
+    // 反例 1：collaboration + 全 worker（无 planner、无 participant）→ 拒绝。
+    let err = tool
+        .execute(
+            &call(
+                "team_summary_card",
+                json!({
+                    "name": "全执行队",
+                    "topic": "修复登录",
+                    "mode": "collaboration",
+                    "member_entry_ids": worker_ids.clone(),
+                }),
+            ),
+            &CancellationToken::new(),
+            update(),
+        )
+        .await
+        .unwrap_err();
+    assert!(err.message.contains("participant"), "{err:?}");
+    assert!(err.message.contains("多智能体协作"), "{err:?}");
+
+    // 反例 2：brainstorm 只有 1 名 worker（要求 ≥2 参与者）→ 拒绝。
+    let err = tool
+        .execute(
+            &call(
+                "team_summary_card",
+                json!({
+                    "name": "单人风暴",
+                    "topic": "发散",
+                    "mode": "brainstorm",
+                    "member_entry_ids": worker_ids[..1].to_vec(),
+                }),
+            ),
+            &CancellationToken::new(),
+            update(),
+        )
+        .await
+        .unwrap_err();
+    assert!(err.message.contains("头脑风暴"), "{err:?}");
+
+    assert!(rx.try_recv().is_err(), "失败路径不应广播");
+
+    // 正例：planner + participant + worker 满足 collaboration → 通过。
+    let mut mixed = worker_ids;
+    for (name, role) in [("小张", "planner"), ("老李", "participant")] {
+        let out = member_tool
+            .execute(
+                &call("team_member_card", json!({"name": name, "role": role})),
+                &CancellationToken::new(),
+                update(),
+            )
+            .await
+            .unwrap();
+        let _ = rx.try_recv().unwrap();
+        mixed.push(out.details["entry_id"].as_str().unwrap().to_string());
+    }
+    tool.execute(
+        &call(
+            "team_summary_card",
+            json!({
+                "name": "攻坚队",
+                "topic": "修复登录",
+                "mode": "collaboration",
+                "member_entry_ids": mixed,
+            }),
+        ),
+        &CancellationToken::new(),
+        update(),
+    )
+    .await
+    .unwrap();
+    assert!(rx.try_recv().is_ok(), "合法组合应发出团队卡");
+}
+
+#[tokio::test]
+async fn team_summary_card_rejects_removed_member_card() {
+    let (tx, mut rx) = tokio::sync::broadcast::channel::<Value>(8);
+    let partition = temp_partition();
+    let member_tool = TeamMemberCardTool::new(notifier(tx.clone()), Arc::clone(&partition));
+    let ids = seed_member_cards(&member_tool, &mut rx).await;
+
+    // 移除第一张成员卡（置 removed 标记，模拟用户在卡片上移除成员）。
+    let removed_id = ids[0].clone();
+    update_in(&partition, &removed_id, |e| {
+        if let Some(TeamCardMeta::Member { removed, .. }) = e.card.as_mut() {
+            *removed = true;
+        }
+    })
+    .unwrap()
+    .expect("成员卡条目应存在");
+
+    let tool = TeamSummaryCardTool::new(notifier(tx), Arc::clone(&partition));
+    let err = tool
+        .execute(
+            &call(
+                "team_summary_card",
+                json!({
+                    "name": "t",
+                    "topic": "x",
+                    "mode": "debate",
+                    "member_entry_ids": ids,
+                }),
+            ),
+            &CancellationToken::new(),
+            update(),
+        )
+        .await
+        .unwrap_err();
+    assert!(err.message.contains(&removed_id), "{err:?}");
+    assert!(rx.try_recv().is_err(), "失败路径不应广播");
+}
+
+// —— list_teams ——
+
+/// 取工具结果的文本面（`content[0]` 文本块）。
+fn out_text(out: &AgentToolResult) -> String {
+    match &out.content[0] {
+        ava_providers::ContentBlock::Text { text } => text.clone(),
+        _ => String::new(),
+    }
+}
+
+/// 团队测试夹具：临时目录 + 激活工作区文件（工具按它解析工作区）。
+fn team_fixture(tag: &str) -> std::path::PathBuf {
+    let dir = temp_dir(tag);
+    let ws = dir.join("ws");
+    std::fs::create_dir_all(&ws).unwrap();
+    std::fs::write(
+        dir.join(crate::butler::ACTIVE_WORKSPACE_FILE),
+        serde_json::to_string(&Some(ws.to_string_lossy().to_string())).unwrap(),
+    )
+    .unwrap();
+    dir
+}
+
+/// 团队服务：工作区/分区同落临时目录，便于直接经 store 预置数据。
+fn teams_service(dir: &std::path::Path, tag: &str) -> Arc<AgentTeamService> {
+    Arc::new(AgentTeamService::new(
+        dir.join("ws"),
+        Arc::new(crate::agents::AgentManager::new(dir)),
+        crate::sessions::tests::test_service(tag),
+        Arc::new(crate::tasks::TaskManager::new(dir)),
+    ))
+}
+
+/// 直接经 store 预置一支团队（定义 / 索引 / 状态 / 任务看板）。
+///
+/// 任务看板固定两条：`task-1` 已完成并带交付物，`task-2` 待办。
+fn seed_team(dir: &std::path::Path, team_id: &str, name: &str, status: TeamStatus) {
+    let ws = dir.join("ws");
+    let store = AgentTeamStore::new(dir.to_path_buf(), ws.clone(), ws.clone());
+    let created_at = "2026-01-01T00:00:00Z".to_string();
+    let member = |member_id: &str, name: &str, role: MemberRole, is_leader: bool| TeamMember {
+        member_id: member_id.to_string(),
+        name: name.to_string(),
+        role,
+        background: String::new(),
+        agent_id: None,
+        is_leader,
+        session_id: None,
+        phase: MemberPhase::Active,
+    };
+    store
+        .save_team(&TeamDef {
+            team_id: team_id.to_string(),
+            name: name.to_string(),
+            topic: "修复登录回归".to_string(),
+            mode: TeamMode::Collaboration,
+            coord_mode: CoordMode::LeaderDriven,
+            members: vec![
+                member("member-1", "小张", MemberRole::Planner, true),
+                member("member-2", "老李", MemberRole::Worker, false),
+            ],
+            max_turns: 6,
+            created_at: created_at.clone(),
+            workspace_path: Some(ws.to_string_lossy().to_string()),
+            workdir_mode: WorkdirMode::TeamsSubdir,
+            owner_uid: None,
+        })
+        .unwrap();
+    store
+        .upsert_summary(&TeamSummary {
+            team_id: team_id.to_string(),
+            name: name.to_string(),
+            topic: "修复登录回归".to_string(),
+            mode: TeamMode::Collaboration,
+            status,
+            member_count: 2,
+            created_at: created_at.clone(),
+        })
+        .unwrap();
+    store
+        .save_state(&TeamState {
+            team_id: team_id.to_string(),
+            status,
+            turn: 1,
+            active_member: Some("member-2".to_string()),
+            session_id: format!("s_{team_id}"),
+            updated_at: None,
+        })
+        .unwrap();
+    let task = |task_id: &str, title: &str, status: TeamTaskStatus, deliverable: Option<&str>| {
+        TeamTask {
+            task_id: task_id.to_string(),
+            title: title.to_string(),
+            description: None,
+            assignee: "member-2".to_string(),
+            status,
+            revision: 1,
+            deliverable: deliverable.map(str::to_string),
+            reviewer: None,
+            review_status: None,
+            linked_todo: None,
+            exported_task_id: None,
+        }
+    };
+    store
+        .save_tasks(&TeamTasks {
+            team_id: team_id.to_string(),
+            plan: Some("先定位再修复".to_string()),
+            tasks: vec![
+                task("task-1", "子任务1", TeamTaskStatus::Done, Some("交付1")),
+                task("task-2", "子任务2", TeamTaskStatus::Todo, None),
+            ],
+            updated_at: created_at,
+            next_task_number: 2,
+        })
+        .unwrap();
+}
+
+#[tokio::test]
+async fn list_teams_empty_reports_workspace_scope() {
+    let dir = team_fixture("lt_empty");
+    let tool = ListTeamsTool::new(teams_service(&dir, "lt_empty"), partition(&dir));
+
+    let out = tool
+        .execute(
+            &call("list_teams", json!({})),
+            &CancellationToken::new(),
+            update(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(out.details["total"], json!(0));
+    assert_eq!(out.details["returned"], json!(0));
+    let text = out_text(&out);
+    assert!(
+        text.starts_with(&format!(
+            "No teams under workspace {}",
+            dir.join("ws").to_string_lossy()
+        )),
+        "空列表应说明被查询的工作区: {text}"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn list_teams_lists_status_members_workdir_with_limit() {
+    let dir = team_fixture("lt_list");
+    seed_team(&dir, "team-a", "攻坚队", TeamStatus::Finished);
+    seed_team(&dir, "team-b", "复盘队", TeamStatus::Idle);
+    let tool = ListTeamsTool::new(teams_service(&dir, "lt_list"), partition(&dir));
+
+    let out = tool
+        .execute(
+            &call("list_teams", json!({"limit": 1})),
+            &CancellationToken::new(),
+            update(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(out.details["total"], json!(2), "total 计全部团队而非截断后条数");
+    assert_eq!(out.details["returned"], json!(1));
+    let first = &out.details["teams"][0];
+    assert_eq!(first["team_id"], json!("team-a"));
+    assert_eq!(first["status"], json!("finished"));
+    assert_eq!(first["running"], json!(false), "无调度器运行时 running 为 false");
+    assert_eq!(first["member_count"], json!(2));
+    assert_eq!(first["mode"], json!("collaboration"));
+    assert_eq!(
+        std::path::Path::new(first["workdir"].as_str().unwrap()),
+        dir.join("ws").join(".teams").join("team-a"),
+        "缺省 workdir_mode 应落团队子目录"
+    );
+    let text = out_text(&out);
+    assert!(text.contains("攻坚队"), "{text}");
+    assert!(text.contains("[finished]"), "{text}");
+    assert!(text.contains("members: 2"), "{text}");
+    assert!(text.contains("showing at most 1"), "{text}");
+    assert!(!text.contains("复盘队"), "超出 limit 的团队不应出现在文本面");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn list_teams_detail_returns_members_and_task_board() {
+    let dir = team_fixture("lt_detail");
+    seed_team(&dir, "team-a", "攻坚队", TeamStatus::Finished);
+    let tool = ListTeamsTool::new(teams_service(&dir, "lt_detail"), partition(&dir));
+
+    let out = tool
+        .execute(
+            &call("list_teams", json!({"team_id": "team-a"})),
+            &CancellationToken::new(),
+            update(),
+        )
+        .await
+        .unwrap();
+    let team = &out.details["team"];
+    assert_eq!(team["team_id"], json!("team-a"));
+    assert_eq!(team["coord_mode"], json!("leader_driven"));
+    assert_eq!(team["member_count"], json!(2));
+    assert_eq!(team["workdir_mode"], json!("teams_subdir"));
+    assert_eq!(team["active_member"], json!("member-2"));
+    let members = out.details["members"].as_array().unwrap();
+    assert_eq!(members.len(), 2);
+    assert_eq!(members[0]["role"], json!("planner"));
+    assert_eq!(members[0]["is_leader"], json!(true));
+    assert_eq!(members[1]["role_label"], json!("工作者"));
+    let tasks = &out.details["tasks"];
+    assert_eq!(tasks["total"], json!(2));
+    assert_eq!(tasks["done"], json!(1), "done 只计已完成任务");
+    assert_eq!(tasks["plan"], json!("先定位再修复"));
+
+    let text = out_text(&out);
+    for expect in [
+        "Members (2):",
+        "role=planner leader=yes",
+        "Tasks (1/2 done",
+        "task-1 [done] 子任务1 by member-2 -> 交付1",
+        "Plan: 先定位再修复",
+    ] {
+        assert!(text.contains(expect), "详情文本缺少 {expect}: {text}");
+    }
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn list_teams_running_only_filters_non_running() {
+    let dir = team_fixture("lt_running");
+    seed_team(&dir, "team-a", "攻坚队", TeamStatus::Finished);
+    let tool = ListTeamsTool::new(teams_service(&dir, "lt_running"), partition(&dir));
+
+    let out = tool
+        .execute(
+            &call("list_teams", json!({"running_only": true})),
+            &CancellationToken::new(),
+            update(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(out.details["total"], json!(1), "total 不受 running_only 影响");
+    assert_eq!(out.details["returned"], json!(0));
+    assert_eq!(out.details["running_only"], json!(true));
+    assert!(
+        out_text(&out).starts_with("No running teams under workspace"),
+        "{}",
+        out_text(&out)
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn list_teams_unknown_team_id_reports_error() {
+    let dir = team_fixture("lt_unknown");
+    let tool = ListTeamsTool::new(teams_service(&dir, "lt_unknown"), partition(&dir));
+
+    let err = tool
+        .execute(
+            &call("list_teams", json!({"team_id": "ghost"})),
+            &CancellationToken::new(),
+            update(),
+        )
+        .await
+        .unwrap_err();
+    assert!(err.message.contains("list_teams"), "{err:?}");
+
+    let _ = std::fs::remove_dir_all(&dir);
 }

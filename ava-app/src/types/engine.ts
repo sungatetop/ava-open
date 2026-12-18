@@ -20,8 +20,8 @@ export interface PermissionRequest {
   source_agent_id?: string | null;
 }
 
-/** 审批决策（镜像 ava_engine::ApprovalDecision）。 */
-export type ApprovalDecision = "once" | "always_tool" | "always_command" | "deny";
+/** 审批决策（镜像 ava_engine::ApprovalDecision）。`always_app` 仅用于 CUA 语义操作卡片的「总是允许此应用」。 */
+export type ApprovalDecision = "once" | "always_tool" | "always_command" | "always_app" | "deny";
 
 /** 上下文占用快照（镜像 ava_engine::event::ContextUsage，随 run_end / usage_updated / compaction_end 下发）。 */
 export interface ContextUsage {
@@ -53,8 +53,12 @@ export type EngineEvent =
   | { type: "tool_call_delta"; call_id: string; delta: string; chars: number }
   /** 投影消息（单一投影）：终态 item 落盘即经与 reload 同源的映射投影下发，按 uuid upsert。 */
   | { type: "message_upserted"; message: MessageDto }
-  /** 投影快照（WS 订阅即发 / 断线重连对齐）：当前会话全量消息，整体替换。 */
-  | { type: "messages_state"; messages: MessageDto[] }
+  /** 投影快照（WS 订阅即发 / 断线重连对齐）：全量形态（cursor/has_more 缺省，
+   *  整体替换语义，Canvas 内嵌聊天兼容路径）或尾窗快照（演进 B，WS 升级带
+   *  window 参数：cursor = 窗口最旧消息 uuid、has_more = 游标方向仍有更早轮次，
+   *  对齐 dsh follow 快照，消除长会话全量投影传输）；前端按 cursor 在既有列表
+   *  定位切窗合并，分页态以随发字段为权威。 */
+  | { type: "messages_state"; messages: MessageDto[]; cursor?: string; has_more?: boolean }
   /** 投影基线（Phase 3，WS 订阅即发）：各投影整体值 + 水位，断线重连以 baseline
    *  整体恢复 pill 读数；此后仅接受 as_of_seq 更大的 projection_delta（缓冲窗口
    *  陈旧 delta 按水位丢弃防回退）。镜像 ProjectionSnapshot（types/projection.ts）。 */

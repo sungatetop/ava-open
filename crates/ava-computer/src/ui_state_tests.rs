@@ -34,11 +34,13 @@ fn serialize_row_clamps_long_name() {
 fn ui_state_allocates_monotonic_refs() {
     let state = UiState::new();
     let entry = RefEntry {
+        runtime_id: Some(vec![1, 2]),
         automation_id: Some("a".into()),
         path: None,
         name: "n".into(),
         control_type: "Button".into(),
         pid: 1,
+        hwnd: Some(99),
         window_title: "w".into(),
         bbox: None,
     };
@@ -47,4 +49,36 @@ fn ui_state_allocates_monotonic_refs() {
     assert_eq!(first + 1, second);
     assert_eq!(state.entry(first).unwrap().name, "n");
     assert!(state.entry(999).is_none());
+}
+
+#[test]
+fn begin_snapshot_invalidates_previous_refs() {
+    // ADR-009 D1/D2：新快照整体替换登记表，旧 ref 立即失效（而非静默复用）。
+    let state = UiState::new();
+    let first_snapshot = state.begin_snapshot();
+    let entry = RefEntry {
+        runtime_id: Some(vec![1]),
+        automation_id: None,
+        path: None,
+        name: "n".into(),
+        control_type: "Button".into(),
+        pid: 1,
+        hwnd: None,
+        window_title: "w".into(),
+        bbox: None,
+    };
+    let old_ref = state.register(entry.clone());
+    assert!(state.entry(old_ref).is_some());
+
+    let second_snapshot = state.begin_snapshot();
+    assert_ne!(first_snapshot, second_snapshot);
+    assert!(
+        state.entry(old_ref).is_none(),
+        "old ref must be invalidated by a new snapshot"
+    );
+
+    // 新快照内登记的 ref 可正常解析，且编号继续单调递增（不复用旧编号）。
+    let new_ref = state.register(entry);
+    assert!(new_ref > old_ref);
+    assert!(state.entry(new_ref).is_some());
 }

@@ -142,9 +142,6 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
 
 ; Installer pages, must be ordered as they appear
 ; 1. Welcome Page
-; Ava branded sidebar (white bg + avatar portrait, 164x302) replaces the default NSIS art;
-; already wired above via bundle.windows.nsis.sidebarImage (tauri.conf.json) ->
-; MUI_WELCOMEFINISHPAGE_BITMAP.
 !define MUI_PAGE_CUSTOMFUNCTION_PRE SkipIfPassive
 !insertmacro MUI_PAGE_WELCOME
 
@@ -898,14 +895,12 @@ FunctionEnd
 ; works on the INSTFILES page inside the NSIS runtime: ACM_OPEN rejects the
 ; AVI process-wide and the nsDialogs timer needs nsDialogs::Create context.
 ; The static avatar + branded welcome/finish sidebar is the verified result.
-; NOTE: makensis runs with CWD = bundler output dir
-; (<src-tauri>/target/release/nsis/<arch>), so the wave bitmap below is
-; referenced via a relative path from there (4 levels up to <src-tauri>).
+; NOTE: makensis runs with CWD = bundler output dir, so asset paths below
+; must be absolute; adjust them if the repository moves.
 Var AvaAnimHwnd
 
 Function AvaExtractAnim
   InitPluginsDir
-  File /oname=$PLUGINSDIR\ava-wave.bmp "..\..\..\..\installer\ava-wave.bmp"
 FunctionEnd
 
 Function AvaAnimSize

@@ -1,4 +1,4 @@
-﻿//! ava-agents 单元测试：结构化输出提取、TaskRegistry、AgentCatalog / AgentRegistry /
+//! ava-agents 单元测试：结构化输出提取、TaskRegistry、AgentCatalog / AgentRegistry /
 //! MessageBus / 团队工具（task/swarm/worker 工具已迁移至 ava-toolkit）。
 
 use std::sync::Arc;
@@ -165,6 +165,7 @@ fn catalog_registers_and_overrides_by_type() {
     let computer = catalog.get("computer-use").unwrap();
     assert!(
         computer.allows("computer")
+            && computer.allows("ListApps")
             && computer.allows("UiSnapshot")
             && computer.allows("UiAction")
             && computer.allows("TodoWrite")

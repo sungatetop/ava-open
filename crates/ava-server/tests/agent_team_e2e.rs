@@ -88,6 +88,8 @@ fn make_team(team_id: &str) -> TeamDef {
         max_turns: 5,
         created_at: "2026-08-31".into(),
         workspace_path: None,
+        workdir_mode: ava_server::agent_team::model::WorkdirMode::TeamsSubdir,
+        owner_uid: None,
     }
 }
 

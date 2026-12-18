@@ -81,8 +81,11 @@ pub(crate) async fn deliver_completion_notice(
     notice_text: String,
     journal: NoticeJournal,
 ) -> DeliverOutcome {
+    // 程序化路径（后台通知无请求身份上下文）：按座位分区解析（显式化，
+    // 与 P4/P6 既定方向一致；会话句柄已在进程内时直接命中不受分区影响）。
+    let partition = svc.partition_for_current();
     // 懒恢复会话句柄（重启后首通知触发恢复）；失败 = 会话已删除：静默跳过。
-    if svc.get_or_load_handle(session_id).await.is_err() {
+    if svc.get_or_load_handle(&partition, session_id).await.is_err() {
         return DeliverOutcome::Suppressed;
     }
     // 回合进行中：步间插话（busy 会话句柄必在），不排队——排队条目要等轮边界，
@@ -135,7 +138,7 @@ pub(crate) async fn deliver_completion_notice(
         // （免等轮边界）；撤回失败 = 条目已被注入（run 停止判定处消费），不重复。
         Ok(StartOutcome::Queued { item_id }) => {
             if svc
-                .cancel_steering(session_id, &item_id)
+                .cancel_steering(&partition, session_id, &item_id)
                 .await
                 .unwrap_or(false)
             {

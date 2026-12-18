@@ -7,6 +7,9 @@ use std::sync::{Arc, Mutex};
 use super::{ProjectionKey, ProjectionObserver, SessionHeader};
 use crate::transcript::{Session, TranscriptItem};
 
+/// 观察者捕获到的 item 类型与 uuid（降低回调闭包处的类型复杂度）。
+type CapturedItems = Arc<Mutex<Vec<(String, Option<String>)>>>;
+
 /// 裸 item（仅类型，无内容——观察者测试只关心事件到达与类型）。
 fn bare_item(item_type: &str) -> TranscriptItem {
     TranscriptItem {
@@ -59,9 +62,6 @@ fn header_from_session_extracts_fields() {
     assert_eq!(header.workspace_root, ws.to_string_lossy());
     let _ = std::fs::remove_dir_all(&dir);
 }
-
-/// 观察者回调捕获的条目记录：(item_type, uuid) 列表。
-type CapturedItems = Arc<Mutex<Vec<(String, Option<String>)>>>;
 
 /// append 落盘成功后触发观察者（回调收到 item 的类型与 uuid）。
 #[test]

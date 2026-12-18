@@ -10,10 +10,8 @@
 //! - overhead：系统提示 + 工具定义 JSON 字节/4。
 
 use crate::message::AgentMessage;
+use crate::tools::IMAGE_TOKEN_ESTIMATE;
 use ava_providers::{ContentBlock, InputContentBlock};
-
-/// 单图 token 估算封顶（≈1.15MP 一档）。
-pub const IMAGE_TOKEN_ESTIMATE: u32 = 2_048;
 
 /// 估算固定开销（系统提示 + 工具定义 JSON 字节）的近似 token。
 ///
@@ -54,14 +52,20 @@ pub fn estimate_tool_result_tokens(text: &str) -> u32 {
     (text.chars().count() as u32 / 2).max(estimate_text_classified(text, 4))
 }
 
-/// 单图 token 估算：`max(视觉封顶, data URL 字节/4)`。
+/// 单图 token 估算，按图片载体分口径（ADR-016 D5）：
 ///
-/// 视觉模型按图片面积计费（≈[`IMAGE_TOKEN_ESTIMATE`] 封顶）；但 base64 data URL
-/// 经不支持视觉（或剥离视觉块）的网关时按**文本**计费——实测 165KB/220KB 两个
-/// ViewImage 结果即击穿 256K 窗口（口径差 ≈14 万 token）。字节/4 与视觉封顶取大，
-/// 宁高估勿低估（事故复盘 2026-10-11）。
-pub fn image_estimate_tokens(data_url: &str) -> u32 {
-    IMAGE_TOKEN_ESTIMATE.max((data_url.len() as u32) / 4)
+/// - data URL 原件：`max(视觉封顶, 字节/4)`——2026-10-11 事故防御：base64
+///   经不支持视觉（或剥离视觉块）的网关按**文本**计费，实测 165KB/220KB 两个
+///   ViewImage 结果即击穿 256K 窗口，字节/4 与视觉封顶取大、宁高估勿低估；
+/// - 引用式图片（file:// 等非 data URL）：按视觉封顶 [`IMAGE_TOKEN_ESTIMATE`]
+///   估——原件字节与请求无关（引用每请求经 image_budget 投影，产物 ≤1MB /
+///   1.15MP，视觉计费封顶），按路径字节估反而失真。
+pub fn image_estimate_tokens(image_url: &str) -> u32 {
+    if image_url.starts_with("data:") {
+        IMAGE_TOKEN_ESTIMATE.max((image_url.len() as u32) / 4)
+    } else {
+        IMAGE_TOKEN_ESTIMATE
+    }
 }
 
 /// 估算一条 Agent 消息内容的近似 token（字符分类口径，见 [`estimate_text_tokens`]）。

@@ -101,9 +101,11 @@ impl AgentTool for CancelWorkerTool {
                 )));
             }
             let title = worker.title;
-            svc.interrupt(&session_id).await.map_err(|e| {
-                ToolFailure::message(format!("cancel_worker: interrupt failed: {e}"))
-            })?;
+            svc.interrupt(self.partition.as_ref(), &session_id)
+                .await
+                .map_err(|e| {
+                    ToolFailure::message(format!("cancel_worker: interrupt failed: {e}"))
+                })?;
             let text = format!(
                 "Interruption sent to session {session_id} ({title}). Its settlement letter will be delivered as usual: \
                  after consuming it, use send_message_to_user(L2) to report the interruption reason to the user."

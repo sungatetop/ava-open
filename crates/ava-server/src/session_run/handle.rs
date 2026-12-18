@@ -7,6 +7,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
+use std::sync::atomic::AtomicU8;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use ava_harness::tools::ports::SessionObserver;
@@ -29,6 +30,34 @@ use ava_harness::compaction::CompactionStrategy;
 use super::event::SessionEvent;
 use super::sink::{track_pending, PendingTable, SessionEventEmitter};
 use super::RunInput;
+
+/// turn 级输入来源探针值（方案 §4.4 requireDirectHuman 的判定口径）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub(crate) enum TurnSource {
+    /// 非人类主导（meta 注入 / 编排回合 / 后台唤醒 / butler 派发）。
+    NonHuman = 0,
+    /// 人类直接主导（用户输入拉起的 run）。
+    DirectHuman = 1,
+    /// goal 自动续跑轮（`RunSource::Goal`）。
+    GoalRound = 2,
+}
+
+impl TurnSource {
+    /// 由探针原始值解码；未知值一律 fail-closed 为 [`TurnSource::NonHuman`]。
+    pub(crate) fn from_raw(raw: u8) -> Self {
+        match raw {
+            1 => Self::DirectHuman,
+            2 => Self::GoalRound,
+            _ => Self::NonHuman,
+        }
+    }
+
+    /// 读取共享探针当前值（`Relaxed`：仅作同 turn 内的执行时判定）。
+    pub(crate) fn of(probe: &AtomicU8) -> Self {
+        Self::from_raw(probe.load(std::sync::atomic::Ordering::Relaxed))
+    }
+}
 
 /// 会话 run 句柄（跨 run 存活；字段 pub(crate) 供 host 与测试装配）。
 pub(crate) struct SessionRunHandle {
@@ -65,9 +94,8 @@ pub(crate) struct SessionRunHandle {
     pub(crate) transcript: Arc<Mutex<Session>>,
     /// 会话投影驱动器（投影契约 Phase 1）：注册为 transcript append 观察者，
     /// 落盘成功即折叠派生视图并维护水位（`as_of_seq`）；与 transcript 实例
-    /// 同生命周期（跨 run 复用同一实例）。本阶段仅作挂载点，消费方（WS 推送
-    /// / 低延迟端点读）于 Phase 2/3 接入。
-    #[allow(dead_code)]
+    /// 同生命周期（跨 run 复用同一实例）。消费方：WS `projection_delta` 推送
+    /// （handle_assembly 观察者）与 `projection_baseline` 快照读取。
     pub(crate) projection: Arc<Mutex<crate::session_projection::SessionProjectionDriver>>,
     /// 会话级压缩策略（M10b2 接线；`None` = 未启用压缩，边界跨 run 存活）。
     pub(crate) compaction: Option<Arc<CompactionStrategy>>,
@@ -91,6 +119,12 @@ pub(crate) struct SessionRunHandle {
     /// goal 自动续跑模式（M10c-3；轮边界 `prepare_turn` 判定，
     /// `None` = 未启用）。
     pub(crate) goal: Option<Arc<crate::sessions::continuation::GoalFollowUp>>,
+    /// turn 级输入来源探针（方案 §4.4 requireDirectHuman 的判定输入）：
+    /// `assemble_run` 起始按 [`RunInput::source`] 刷新（User→DirectHuman /
+    /// Goal→GoalRound / 其余→NonHuman；每 run 重置），turn 边界（常驻
+    /// `claim_next_turn`）与 step 边界（`claim` 取到人类插话）再刷新。
+    /// `Arc` 共享给 goal 工具在 `execute` 时读取（执行时校验，非装配时快照）。
+    pub(crate) turn_source: Arc<AtomicU8>,
     /// 团队成员 todo 存储路径覆盖（M10d-2）：`Some` 时装配优先使用（保持
     /// 团队工作空间 `.todos/<memberId>.json` 隔离；`None` 走默认派生）。
     pub(crate) todo_store_path: Option<PathBuf>,
@@ -188,6 +222,7 @@ impl SessionRunHandle {
                 scope: self.scope,
                 todo_store_path: self.todo_store_path.clone(),
                 todo_event_sink,
+                turn_probe: Some(Arc::clone(&self.turn_source)),
                 active_tools,
                 allowed_tools: None,
                 excluded_tools: std::collections::HashSet::new(),

@@ -12,6 +12,14 @@ interface ApprovalCardProps {
   sessionId?: string;
 }
 
+/** 判定层机器 reason → 人话（走查 C-3）：后端 reason 是英文机器码
+ *  （"manual approval required" 等），原样展示会造成审批卡中英混杂。
+ *  已知码映射为中文；未知的原样展示（子代理/A2A/转人工审核意见是人类可读文本）。 */
+const REASON_LABELS: Record<string, string> = {
+  "manual approval required": "该操作需要你的批准",
+  "critical approval required": "高危操作，需要你的批准",
+};
+
 function ApprovalCardInner({ event, onSubmit, sessionId }: ApprovalCardProps) {
   const storeCurrentSessionId = useChatStore((s) => s.currentSessionId);
   const storeSubmitApproval = useChatStore((s) => s.submitApproval);
@@ -76,7 +84,7 @@ function ApprovalCardInner({ event, onSubmit, sessionId }: ApprovalCardProps) {
         </div>
         {request.reason && (
           <div className="text-13 text-[var(--color-text-secondary)] mb-3 break-words">
-            {request.reason}
+            {REASON_LABELS[request.reason] ?? request.reason}
           </div>
         )}
         {request.arguments && Object.keys(request.arguments).length > 0 && (
@@ -85,12 +93,20 @@ function ApprovalCardInner({ event, onSubmit, sessionId }: ApprovalCardProps) {
           </pre>
         )}
         <div className="flex flex-wrap gap-2">
+          {/* 主按钮「仅允许本次」（走查 C-3）：原「允许一次」易被读成「一次之后
+              还要再确认」；「仅」明确作用域只到本次调用。 */}
           <button disabled={submitting} onClick={() => doReply({ decision: "once" })} className="px-3 py-1.5 text-12 font-semibold rounded-sm bg-[var(--color-accent)] text-[var(--color-text-on-accent)] hover:bg-[var(--color-accent-hover)] disabled:opacity-50">
-            允许一次
+            仅允许本次
           </button>
           <button disabled={submitting} onClick={() => doReply({ decision: "always_tool" })} className="px-3 py-1.5 text-12 font-semibold rounded-sm border border-[var(--color-border-default)] text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)] disabled:opacity-50">
             始终允许该工具
           </button>
+          {/* 每应用授权（ADR-003 D8）：仅语义通道操作带 app_id 时提供，限定为「该应用」而非「该工具」。 */}
+          {typeof request.arguments?.app_id === "string" && (
+            <button disabled={submitting} onClick={() => doReply({ decision: "always_app" })} className="px-3 py-1.5 text-12 font-semibold rounded-sm border border-[var(--color-border-default)] text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)] disabled:opacity-50">
+              总是允许此应用
+            </button>
+          )}
           <button disabled={submitting} onClick={() => doReply({ decision: "deny" })} className="px-3 py-1.5 text-12 font-semibold rounded-sm border border-[var(--color-error-muted)] text-[var(--color-error)] hover:bg-[var(--color-error-subtle)] disabled:opacity-50">
             拒绝
           </button>

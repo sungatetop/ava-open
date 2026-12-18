@@ -398,6 +398,10 @@ export function ModelEditModal({ isOpen, onClose, record, providerProtocol, onSa
                 <label className={labelCls}>Top P</label>
                 <input type="number" min={0} max={1} step="0.01" value={topP ?? ""} onChange={(e) => setTopP(e.target.value === "" ? null : Number(e.target.value))} placeholder="留空=最佳配置" className={inputCls} />
               </div>
+              <div>
+                <label className={labelCls}>Top K</label>
+                <input type="number" min={1} max={100} step="1" value={topK ?? ""} onChange={(e) => setTopK(e.target.value === "" ? null : Number(e.target.value))} placeholder="留空=最佳配置" className={inputCls} />
+              </div>
             </>
           )}
         </div>

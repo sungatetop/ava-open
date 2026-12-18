@@ -404,6 +404,8 @@ impl LlmAutoReviewer {
             stream: false,
             stream_usage: true,
             temperature: Some(0.0),
+            top_p: None,
+            top_k: None,
             thinking: Some(ThinkingConfig {
                 kind: ThinkingKind::Disabled,
             }),

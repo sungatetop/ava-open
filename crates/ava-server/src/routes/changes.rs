@@ -9,28 +9,31 @@ use axum::routing::get;
 use axum::{Json, Router};
 
 use crate::SharedState;
+use ava_server::middleware::Identity;
 use ava_server::session_run::WorkspaceChangesSummary;
 
 /// 一轮改动摘要（前端轮尾卡片数据；`files` 与逐文件 diff 按下标对齐）。
 async fn session_changes_summary(
     State(state): State<SharedState>,
+    identity: Identity,
     Path((session_id, seq)): Path<(String, u64)>,
 ) -> Result<Json<impl serde::Serialize>, (StatusCode, String)> {
-    let summary = state.sessions.changes_summary(&session_id, seq).ok_or((
-        StatusCode::NOT_FOUND,
-        "changes record not found".to_string(),
-    ))?;
+    let summary = state
+        .sessions
+        .changes_summary(identity.partition(), &session_id, seq)
+        .ok_or((StatusCode::NOT_FOUND, "changes record not found".to_string()))?;
     Ok(Json(summary))
 }
 
 /// 一轮中第 `index` 个文件的前后对比（与摘要 `files[index]` 对齐）。
 async fn session_changes_file_diff(
     State(state): State<SharedState>,
+    identity: Identity,
     Path((session_id, seq, index)): Path<(String, u64, usize)>,
 ) -> Result<Json<impl serde::Serialize>, (StatusCode, String)> {
     let diff = state
         .sessions
-        .changes_file_diff(&session_id, seq, index)
+        .changes_file_diff(identity.partition(), &session_id, seq, index)
         .ok_or((
             StatusCode::NOT_FOUND,
             "changes record or file not found".to_string(),
@@ -42,9 +45,10 @@ async fn session_changes_file_diff(
 /// transcript，前端重启后凭此回灌历史轮次卡片坐标）。空列表返回 200。
 async fn session_changes_list(
     State(state): State<SharedState>,
+    identity: Identity,
     Path(session_id): Path<String>,
 ) -> Json<Vec<WorkspaceChangesSummary>> {
-    Json(state.sessions.changes_summaries(&session_id))
+    Json(state.sessions.changes_summaries(identity.partition(), &session_id))
 }
 
 /// 本轮改动文件端点路由。

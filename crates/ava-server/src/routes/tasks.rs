@@ -325,7 +325,7 @@ pub async fn remove_workspace(
             continue;
         }
         if state.sessions.is_session_busy(&s.id).is_some() {
-            let _ = state.sessions.interrupt(&s.id).await;
+            let _ = state.sessions.interrupt(identity.partition(), &s.id).await;
         }
         state
             .sessions

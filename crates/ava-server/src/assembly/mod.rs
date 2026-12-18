@@ -32,6 +32,7 @@ pub use tool_search::ToolSearchMode;
 pub(crate) use ava_harness::agent_runtime::basic_convert_to_llm;
 
 use std::path::PathBuf;
+use std::sync::atomic::AtomicU8;
 use std::sync::Arc;
 
 use ava_harness::config::LoopConfig;
@@ -71,6 +72,11 @@ pub struct AssemblyInput {
     /// 把整表快照桥接为 transcript `todo_write` notice（事件流权威投影，会话
     /// 重放可完整重建 todo 状态）；`None` = 仅文件持久化（子代理/成员/测试）。
     pub todo_event_sink: Option<ava_toolkit::todo::TodoEventSink>,
+    /// turn 级输入来源探针（方案 `goal-dsh-full-alignment-plan.md` §4.4）：
+    /// goal 工具的 `requireDirectHuman` 在 `execute` 时读取此共享值做权限判定。
+    /// `Some` = 会话 run 句柄持有的探针；`None` = 无人类在场语境（子代理 /
+    /// 群聊 / 测试直构）→ 工具侧 fail-closed 按 `NonHuman` 处理。
+    pub turn_probe: Option<Arc<AtomicU8>>,
     /// 按名激活选集（G7，对齐 pi `setActiveToolsByName` 的会话态）：`None` =
     /// 全集默认面；`Some` 后跨 run 保持（assemble 每次按此选集 `resolve_active`，
     /// 而非回到全集）。未知名在 resolve_active 忽略。
@@ -462,6 +468,14 @@ pub async fn assemble(deps: &AssemblyDeps, input: AssemblyInput) -> Result<Assem
         // streamOptions.includeUsage）：条目缺省 true 保持 usage 末端帧锚点；
         // 不认 stream_options 的网关可在模型管理关闭。
         config.stream_usage = caps.stream_usage;
+        // 采样参数（模型管理「高级配置」）：模型级配置必须在对话路径同样生效，
+        // 否则用户配的 temperature/top_p/top_k 只在测试请求里起作用。部分模型
+        // 对取值有硬约束（Kimi 3.1 要求 temperature=1），漏接线会直接请求失败。
+        if let Some(sampling) = &caps.sampling {
+            config.temperature = sampling.temperature;
+            config.top_p = sampling.top_p;
+            config.top_k = sampling.top_k;
+        }
     }
     // 会话级思考强度覆盖（对话输入区选择，最高优先）。
     if let Some(effort) = input.reasoning_effort {

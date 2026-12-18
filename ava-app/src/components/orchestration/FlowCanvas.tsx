@@ -4,8 +4,7 @@
 // Phase A 增强：拖拽建节点 / 连线合法性校验（环检测）/ 自定义边 / 复制粘贴。
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ChevronLeft, ChevronRight, GitGraph, Maximize, Minus, Plus, Sparkles } from "lucide-react";
-import { AnimatePresence, motion } from "framer-motion";
+import { GitGraph, Maximize, Minus, Plus } from "lucide-react";
 import ReactFlow, {
   Background,
   BackgroundVariant,
@@ -29,14 +28,9 @@ import type { NodeType } from "../../types/orchestration";
 import { useToastStore } from "../../store/toastStore";
 import { FlowNode } from "./nodes/FlowNode";
 import { CustomEdge } from "./CustomEdge";
-import {
-  NODE_PALETTE_CREATIVE_GROUPS,
-  NODE_PALETTE_MAIN_GROUPS,
-  NODE_REGISTRY,
-  type NodePaletteGroup,
-} from "./nodes/registry";
+import { NodePalette } from "./NodePalette";
+import { NODE_REGISTRY } from "./nodes/registry";
 import { ON_ERROR_PORT } from "../../types/orchestration";
-import { EASE_OUT } from "../../constants/motion";
 import { Tooltip } from "../common/Tooltip";
 
 /** 所有节点类型共用一个通用节点组件。 */
@@ -170,12 +164,6 @@ function FlowInner({
   // 对齐辅助线（E1）：拖拽节点时与其他节点的边/中轴对齐则显示参考线。
   const [alignGuides, setAlignGuides] = useState<{ horizontal?: number; vertical?: number }>({});
   const ALIGN_THRESHOLD = 6; // 像素容差
-
-  // 左侧节点工具条展开态：收起 = icon-only（hover tooltip），展开 = 显示节点名称。
-  const [paletteExpanded, setPaletteExpanded] = useState(false);
-  // 工具条 tooltip 受控显隐：纯 CSS hover 在点击后（focus 残留 / WebView hover 卡死）会滞留，
-  // 改为 mouseenter/leave + 点击后清除并失焦。
-  const [paletteHover, setPaletteHover] = useState<string | null>(null);
 
   // 计算拖拽节点与其他节点的对齐参考线（基于节点的左/中/右、上/中/下边缘）。
   const computeAlignGuides = useCallback(
@@ -536,79 +524,6 @@ function FlowInner({
     [nodes, screenToFlowPosition, setNodes],
   );
 
-  // 工具条分组渲染（主列/创作列共用）：icon-only + hover tooltip，或展开显示名称。
-  const renderPaletteGroups = (groups: NodePaletteGroup[]) =>
-    groups.map((group) => (
-      <div key={group.title}>
-        <div
-          className={`pb-1 pt-0.5 text-10 font-medium tracking-wide text-[var(--color-text-tertiary)] ${paletteExpanded ? "px-1 text-left" : "text-center"}`}
-        >
-          {group.title}
-        </div>
-        <div className={`flex flex-col ${paletteExpanded ? "gap-0.5" : "items-center gap-1"}`}>
-          {group.types.map((type) => {
-            const entry = NODE_REGISTRY[type];
-            const Icon = entry.icon;
-            return (
-              <button
-                key={type}
-                aria-label={`添加${entry.label}节点`}
-                onClick={(e) => {
-                  // 动作完成后立即失焦并清除 tooltip，避免点击后焦点残留导致 tooltip 滞留。
-                  e.currentTarget.blur();
-                  setPaletteHover(null);
-                  handleAddNode(type);
-                }}
-                onMouseEnter={() => setPaletteHover(type)}
-                onMouseLeave={() => setPaletteHover((v) => (v === type ? null : v))}
-                draggable={!isRunning}
-                onDragStart={(e) => {
-                  e.dataTransfer.setData("application/ava-node-type", type);
-                  e.dataTransfer.effectAllowed = "move";
-                }}
-                disabled={isRunning || (type === "start" && hasStartNode)}
-                className={
-                  paletteExpanded
-                    ? "flex w-full cursor-grab items-center gap-2 rounded-md px-1.5 py-1 text-left text-12 text-[var(--color-text-secondary)] transition-colors hover:bg-[var(--color-bg-hover)] hover:text-[var(--color-text-primary)] disabled:cursor-not-allowed disabled:opacity-40"
-                    : "relative flex h-8 w-8 cursor-grab items-center justify-center rounded-lg border border-[var(--color-border-default)] bg-[var(--color-bg-secondary)] text-[var(--color-text-secondary)] transition-all hover:bg-[var(--color-accent)]/5 hover:text-[var(--color-text-primary)] active:scale-95 disabled:cursor-not-allowed disabled:opacity-40"
-                }
-              >
-                <Icon size={paletteExpanded ? 13 : 14} className={entry.color} />
-                {paletteExpanded ? (
-                  <span className="truncate">{entry.label}</span>
-                ) : (
-                  /* tooltip 统一动效：延迟 0.3s 防误触发，opacity + 向右 4px 位移（评审报告 5.3）；
-                     y:-50% 走 motion 值，避免 inline transform 覆盖 Tailwind 垂直居中类。 */
-                  <AnimatePresence>
-                    {paletteHover === type && (
-                      <motion.span
-                        initial={{ opacity: 0, x: -4, y: "-50%" }}
-                        animate={{
-                          opacity: 1,
-                          x: 0,
-                          y: "-50%",
-                          transition: { delay: 0.3, duration: 0.12, ease: EASE_OUT },
-                        }}
-                        exit={{
-                          opacity: 0,
-                          x: -4,
-                          y: "-50%",
-                          transition: { duration: 0.1 },
-                        }}
-                        className="pointer-events-none absolute left-full ml-2 top-1/2 z-[var(--z-dropdown)] whitespace-nowrap rounded-md border border-[var(--color-border-default)] bg-[var(--color-bg-panel)] px-2 py-1 text-12 text-[var(--color-text-primary)] shadow-lg"
-                      >
-                        添加{entry.label}节点（可拖拽到画布）
-                      </motion.span>
-                    )}
-                  </AnimatePresence>
-                )}
-              </button>
-            );
-          })}
-        </div>
-      </div>
-    ));
-
   // 拖拽建节点：从左侧面板拖拽到画布，在鼠标位置创建；落点在迭代容器内
   // （且类型允许）时创建为该容器的子节点。
   const onDragOver = useCallback((e: React.DragEvent) => {
@@ -724,9 +639,9 @@ function FlowInner({
     <ReactFlow
       nodes={nodes.map((n) =>
         selectedNodeId && dimmedIds?.has(n.id)
-          ? { ...n, style: { ...(n.style ?? {}), opacity: 0.25, transition: "opacity 0.2s" } }
+          ? { ...n, style: { ...(n.style ?? {}), opacity: 0.25, transition: "opacity var(--duration-normal) var(--ease-out)" } }
           : selectedNodeId
-            ? { ...n, style: { ...(n.style ?? {}), opacity: 1, transition: "opacity 0.2s" } }
+            ? { ...n, style: { ...(n.style ?? {}), opacity: 1, transition: "opacity var(--duration-normal) var(--ease-out)" } }
             : n,
       )}
       edges={edges}
@@ -799,44 +714,7 @@ function FlowInner({
         className="!border !border-[var(--color-border-subtle)] !bg-[var(--color-bg-settings-card)]"
       />
 
-      {/* 左侧节点工具条：主列（流程/执行/逻辑/数据/扩展）+ 创作列（图像/视频/音频/文本）
-          两列并排，避免单列过长。默认 icon-only，hover tooltip；顶部按钮可展开为带名称面板。 */}
-      <Panel position="top-left" className="!m-2">
-        <div className="flex items-start gap-1.5">
-          <div
-            className={`flex flex-col gap-2 surface-card p-1.5 shadow-sm ${paletteExpanded ? "w-36" : ""}`}
-          >
-            {/* 展开/收起切换 */}
-            <Tooltip content={paletteExpanded ? "收起为工具条" : "展开显示节点名称"} wrapperClassName="inline-flex self-center">
-              <button
-                onClick={() => setPaletteExpanded((v) => !v)}
-                aria-label={paletteExpanded ? "收起为工具条" : "展开显示节点名称"}
-                className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--color-text-tertiary)] transition-colors hover:bg-[var(--color-bg-hover)] hover:text-[var(--color-text-primary)]"
-              >
-                {paletteExpanded ? <ChevronLeft size={14} /> : <ChevronRight size={14} />}
-              </button>
-            </Tooltip>
-            {renderPaletteGroups(NODE_PALETTE_MAIN_GROUPS)}
-          </div>
-          <div
-            className={`flex flex-col gap-2 surface-card p-1.5 shadow-sm ${paletteExpanded ? "w-36" : ""}`}
-          >
-            {/* 创作列头：与主列切换按钮对齐的占位头 */}
-            <Tooltip
-              content="创作生成节点"
-              wrapperClassName={`flex h-7 items-center text-[var(--color-text-tertiary)] ${paletteExpanded ? "gap-1 px-1" : "justify-center"}`}
-            >
-              <div className="flex items-center gap-1">
-                <Sparkles size={14} />
-                {paletteExpanded && (
-                  <span className="text-10 font-medium tracking-wide">创作</span>
-                )}
-              </div>
-            </Tooltip>
-            {renderPaletteGroups(NODE_PALETTE_CREATIVE_GROUPS)}
-          </div>
-        </div>
-      </Panel>
+      <NodePalette onAddNode={handleAddNode} isRunning={isRunning} hasStartNode={hasStartNode} />
 
       {/* 空态：画布无节点时居中引导（E2） */}
       {nodes.length === 0 && !isRunning && (

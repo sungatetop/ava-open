@@ -1,4 +1,4 @@
-// 技能领域类型定义（对齐 ava-server skills.rs 返回结构）。
+// 技能领域类型定义。
 
 // 技能作用域：全局（用户级）/ 项目（工作区）
 export type SkillScope = "global" | "project";
