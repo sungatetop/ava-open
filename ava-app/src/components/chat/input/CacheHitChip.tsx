@@ -20,7 +20,7 @@ export function CacheHitChip({ usage }: CacheHitChipProps) {
   if (!usage || rate === null) return null;
   const percent = formatCacheHitPercent(rate);
   const chip = (
-    <span className="flex h-7 shrink-0 items-center gap-1 rounded-[var(--radius-md)] px-1.5 text-12 font-medium text-[var(--color-text-tertiary)]">
+    <span className="flex h-7 shrink-0 items-center gap-1 rounded-md px-1.5 text-12 font-medium text-[var(--color-text-tertiary)]">
       <Database size={13} className="shrink-0" />
       <span className="font-mono">{percent}</span>
       <span className="input-tool-btn-label">缓存命中</span>
