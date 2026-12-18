@@ -3,6 +3,7 @@
 //! 测试全部依赖 Windows-only 沙箱实现（其余平台 `run_sandboxed` 返回 Err），
 //! 各测试与临时目录 helper 仅在 Windows 编译。
 
+#[cfg(windows)]
 use super::*;
 
 /// 临时目录：`ava_lib_tests_<pid>`，测试结束清理。
