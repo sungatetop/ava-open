@@ -13,19 +13,18 @@ fn window(pid: u32, title: &str, exe: Option<&str>) -> AppWindow {
 
 #[test]
 fn derive_app_id_lowercases_and_folds_separators() {
+    // 输入用 Unix 风格路径：Windows 反斜杠在 Unix 不是 Path 分隔符，
+    // file_stem 语义会整串化；正斜杠在两平台解析一致。
     assert_eq!(
-        derive_app_id(Some(r"C:\Program Files\Notepad++\Notepad++.exe"), "unknown"),
+        derive_app_id(Some("/usr/bin/notepad++/notepad++.exe"), "unknown"),
         "notepad"
     );
     assert_eq!(
-        derive_app_id(Some(r"C:\...\Code - Insiders.exe"), "unknown"),
+        derive_app_id(Some("/opt/apps/Code - Insiders.exe"), "unknown"),
         "code-insiders"
     );
     assert_eq!(
-        derive_app_id(
-            Some(r"C:\Windows\System32\ApplicationFrameHost.exe"),
-            "unknown"
-        ),
+        derive_app_id(Some("/usr/bin/applicationframehost.exe"), "unknown"),
         "applicationframehost"
     );
 }
@@ -35,15 +34,15 @@ fn derive_app_id_falls_back_when_path_missing() {
     assert_eq!(derive_app_id(None, "unknown"), "unknown");
     assert_eq!(derive_app_id(Some(""), "unknown"), "unknown");
     // 文件名整体非字母数字（如 `___`）时折叠为空，回退 fallback。
-    assert_eq!(derive_app_id(Some(r"C:\tmp\___"), "unknown"), "unknown");
+    assert_eq!(derive_app_id(Some("/tmp/___"), "unknown"), "unknown");
 }
 
 #[test]
 fn group_apps_merges_windows_of_same_exe() {
     let apps = group_apps(vec![
-        window(100, "a.txt - 记事本", Some(r"C:\Windows\notepad.exe")),
-        window(200, "b.txt - 记事本", Some(r"C:\Windows\notepad.exe")),
-        window(300, "Code", Some(r"C:\Code.exe")),
+        window(100, "a.txt - 记事本", Some("/usr/bin/notepad.exe")),
+        window(200, "b.txt - 记事本", Some("/usr/bin/notepad.exe")),
+        window(300, "Code", Some("/opt/Code.exe")),
     ]);
     assert_eq!(apps.len(), 2);
     assert_eq!(apps[0].app_id, "code");
@@ -57,8 +56,8 @@ fn group_apps_merges_windows_of_same_exe() {
 #[test]
 fn group_apps_keeps_distinct_apps_from_different_executables() {
     let apps = group_apps(vec![
-        window(1, "Code", Some(r"C:\A\Code.exe")),
-        window(2, "Other", Some(r"C:\B\Other.exe")),
+        window(1, "Code", Some("/opt/A/Code.exe")),
+        window(2, "Other", Some("/opt/B/Other.exe")),
     ]);
     assert_eq!(
         apps.iter()
@@ -81,8 +80,8 @@ fn group_apps_groups_windows_without_exe_under_unknown() {
 #[test]
 fn apps_json_reports_window_counts() {
     let apps = group_apps(vec![
-        window(1, "a - 记事本", Some(r"C:\Windows\notepad.exe")),
-        window(2, "b - 记事本", Some(r"C:\Windows\notepad.exe")),
+        window(1, "a - 记事本", Some("/usr/bin/notepad.exe")),
+        window(2, "b - 记事本", Some("/usr/bin/notepad.exe")),
     ]);
     let value = apps_json(&apps);
     assert_eq!(value["app_count"], 1);

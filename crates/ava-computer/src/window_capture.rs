@@ -46,6 +46,10 @@ pub(crate) fn bgra_to_rgba(pixels: &mut [u8]) {
 /// 两种状态在抓图前先判定，给出与 Windows 对齐的错误文案。
 #[cfg(target_os = "macos")]
 pub(crate) fn capture_window(hwnd: isize) -> Result<WindowFrame, String> {
+    if hwnd == 0 {
+        // 与 Windows GDI 路径对齐：空窗口 id 前置判定（0 不是合法 CGWindowID）。
+        return Err("window capture: empty window handle".to_string());
+    }
     let window_id = u32::try_from(hwnd)
         .map_err(|_| format!("invalid window id {hwnd} for macOS capture"))?;
     let infos = crate::ax_api::copy_window_infos()?;
