@@ -442,7 +442,7 @@ impl SessionService {
     /// / 尚未持久化 meta 时返回 `None`）。
     fn changes_sidecar_path(&self, partition: &UserPartition, session_id: &str) -> Option<PathBuf> {
         let ws = self
-            .load_meta(&partition)
+            .load_meta(partition)
             .get(session_id)?
             .workspace_path
             .clone();
@@ -616,7 +616,7 @@ impl SessionService {
         // 级别 2：会话内选择（已落盘 meta 或 lazy creation 进程内登记）。
         if let Some(sid) = session_id {
             let from_meta = self
-                .load_meta(&partition)
+                .load_meta(partition)
                 .get(sid)
                 .and_then(|m| m.model_selection.clone());
             let selection = from_meta.or_else(|| {
@@ -2435,7 +2435,7 @@ impl SessionService {
             workspace_path: workspace_paths
                 .get(&workspace_id)
                 .cloned()
-                .unwrap_or_else(|| workspace_id),
+                .unwrap_or(workspace_id),
             session_type,
             updated_at: file_mtime_str(&path),
             agent_type: None,

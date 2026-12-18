@@ -579,7 +579,7 @@ fn effective_metadata_unknown_tool_falls_back_to_default() {
 /// 注入电脑操作目标识别器的审批桥（ADR-018）：`computer` / `UiAction` 均按高风险
 /// 登记，用于验证只读豁免、会话托管与能力授权的免卡行为。
 fn cua_bridge(
-    tier: ApprovalTier,
+    _tier: ApprovalTier,
     state: Arc<SessionModeState>,
     emitted: Emitted,
 ) -> Arc<ApprovalBridge> {
