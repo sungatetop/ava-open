@@ -107,8 +107,6 @@ pub fn run_sandboxed(request: &SandboxExecRequest) -> Result<SandboxExecResult, 
     platform::run_sandboxed(request)
 }
 
-// 测试全部依赖 Windows-only 沙箱实现（其余平台 run_sandboxed 返回 Err），
-// 整个测试模块仅在 Windows 编译。
-#[cfg(all(test, windows))]
+#[cfg(test)]
 #[path = "lib_tests.rs"]
 mod tests;
