@@ -38,6 +38,8 @@ pub(crate) struct FileApplication {
 }
 
 /// 按扩展名规范化：小写、确保以点开头。
+/// （仅 Windows 注册表探测路径使用；macOS 走 LaunchServices，函数保留供跨平台单测）
+#[cfg_attr(not(windows), allow(dead_code))]
 fn normalize_ext(ext: &str) -> String {
     let ext = ext.trim().to_ascii_lowercase();
     if ext.starts_with('.') {
@@ -54,6 +56,8 @@ fn normalize_ext(ext: &str) -> String {
 /// 无引号须含 `%1`/`%l` 占位（`%l` 为 `%1` 的长文件名别名，如 WMP 模板），防止把
 /// `program -flag` 之类的命令误当路径；优先取首个空格前 token，未命中文件系统时
 /// 尝试到第二个空格（覆盖 `C:\Program Files\...` 无引号路径），以存在性校验收敛切分点。
+/// （仅 Windows 注册表探测路径使用；macOS 走 LaunchServices，函数保留供跨平台单测）
+#[cfg_attr(not(windows), allow(dead_code))]
 fn parse_command_exe(command: &str) -> Option<String> {
     let command = command.trim();
     if command.is_empty() {
