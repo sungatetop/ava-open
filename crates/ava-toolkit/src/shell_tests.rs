@@ -70,8 +70,9 @@ fn bounded_output_with_spill_writes_file_and_appends_notice() {
             "Full formatted result stored at: {}",
             path.display()
         )),
-        "notice must carry the spill locator; text head: {:?}",
-        bounded.text.chars().take(400).collect::<String>()
+        "notice must carry the spill locator; expected path: {}; text tail: {:?}",
+        path.display(),
+        bounded.text.chars().rev().take(400).collect::<String>()
     );
     assert_eq!(fs::read_to_string(&path).unwrap(), acc);
 
