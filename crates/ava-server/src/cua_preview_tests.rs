@@ -218,29 +218,29 @@ fn countdown_continues_across_repeated_turn_ends() {
 #[test]
 fn access_during_countdown_restores_idle_timing() {
     // D6：倒计时期间再次访问恢复正常空闲计时。
-    // 本测试专属计时（linger 100ms / idle 200ms）：需在「原倒计时已过」与
-    // 「刷新后空闲未到」之间留出窗口，短计时参数余量不够。
+    // 计时余量按 CI 慢 runner 校准（macOS hosted runner sleep 调度抖动可达 100ms+）：
+    // no-stop 窗口余量 400ms、stop 窗口余量 100ms，避免 wall-clock 断言 flaky。
     let gate = Gate::new(true);
     let (tx, mut rx) = broadcast::channel(64);
     let manager = CuaPreviewManager::with_timings(
         tx,
         gate.gate(),
         PreviewTimings {
-            idle_timeout: Duration::from_millis(200),
+            idle_timeout: Duration::from_millis(600),
             turn_end_linger: Duration::from_millis(100),
         },
     );
     assert!(manager.register_entry(&sample_window(), &sample_access()));
     drain(&mut rx);
     manager.on_turn_end();
-    std::thread::sleep(Duration::from_millis(40));
+    std::thread::sleep(Duration::from_millis(50));
     manager.register_entry(&sample_window(), &sample_access());
     // 原倒计时截止时刻已过：不关闭；刷新后的空闲计时尚未到期。
-    std::thread::sleep(Duration::from_millis(90));
+    std::thread::sleep(Duration::from_millis(150));
     manager.tick();
     assert!(drain(&mut rx).is_empty(), "no stop expected");
     // 空闲超时后关闭。
-    std::thread::sleep(Duration::from_millis(140));
+    std::thread::sleep(Duration::from_millis(500));
     manager.tick();
     let event = drain(&mut rx).pop().expect("stopped event");
     assert_eq!(event["reason"], "idle");
