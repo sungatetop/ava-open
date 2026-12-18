@@ -28,6 +28,8 @@ interface CuaPreviewStoreState {
   retry: (windowKey: string) => Promise<void>;
   /** 用户关闭卡片（后端 stop_entry("dismissed")，随后 stopped 事件移除）。 */
   dismiss: (windowKey: string) => Promise<void>;
+  /** 钉住/取消钉住（后端豁免空闲、回合结束与 LRU 驱逐，事件回写状态）。 */
+  setPinned: (windowKey: string, pinned: boolean) => Promise<void>;
 }
 
 export const useCuaPreviewStore = create<CuaPreviewStoreState>((set) => ({
@@ -54,6 +56,7 @@ export const useCuaPreviewStore = create<CuaPreviewStoreState>((set) => ({
                 seq: -1,
                 state: "live",
                 reason: null,
+                pinned: false,
               },
             },
           };
@@ -89,6 +92,16 @@ export const useCuaPreviewStore = create<CuaPreviewStoreState>((set) => ({
             },
           };
         }
+        case "cua_preview_pinned": {
+          const current = state.previews[event.windowKey];
+          if (!current || current.pinned === event.pinned) return state;
+          return {
+            previews: {
+              ...state.previews,
+              [event.windowKey]: { ...current, pinned: event.pinned },
+            },
+          };
+        }
         case "cua_preview_stopped":
         case "cua_preview_evicted": {
           // 终态：后端已移除订阅，卡片同步消失。
@@ -114,6 +127,15 @@ export const useCuaPreviewStore = create<CuaPreviewStoreState>((set) => ({
       await computerUseApi.dismissPreview(windowKey);
     } catch (err) {
       useToastStore.getState().addToast("error", "关闭预览失败", apiErrorMessage(err));
+    }
+  },
+
+  setPinned: async (windowKey, pinned) => {
+    try {
+      await computerUseApi.setPreviewPinned(windowKey, pinned);
+      // 状态由 cua_preview_pinned 事件回写（主窗口与悬浮窗各自消费同一事件）。
+    } catch (err) {
+      useToastStore.getState().addToast("error", "设置预览固定失败", apiErrorMessage(err));
     }
   },
 }));

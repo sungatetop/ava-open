@@ -183,3 +183,20 @@ pub async fn preview_dismiss(
     state.cua_preview.dismiss(&window_key);
     Json(json!({ "ok": true }))
 }
+
+/// POST /v1/computer-use/previews/{window_key}/pin：钉住/取消钉住预览订阅。
+///
+/// 钉住期间豁免空闲超时、回合结束倒计时与 LRU 驱逐（悬浮窗「固定」按钮）；
+/// body `{ "pinned": bool }`，订阅不存在时为无操作。
+pub async fn preview_pin(
+    State(state): State<SharedState>,
+    Path(window_key): Path<String>,
+    Json(body): Json<Value>,
+) -> Result<Json<Value>, (StatusCode, String)> {
+    let pinned = body
+        .get("pinned")
+        .and_then(Value::as_bool)
+        .ok_or((StatusCode::BAD_REQUEST, "'pinned' must be a boolean".to_string()))?;
+    state.cua_preview.set_pinned(&window_key, pinned);
+    Ok(Json(json!({ "ok": true })))
+}

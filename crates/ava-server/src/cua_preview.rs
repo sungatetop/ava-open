@@ -14,12 +14,17 @@
 //!   `idle`（空闲超时）| `turn_end`（回合结束倒计时到期）| `disabled`
 //!   （preview_enabled 关闭）| `dismissed`（用户关闭预览窗）；
 //! - `cua_preview_evicted` `{ windowKey, reason: "lru" }` —— 超出并发上限被
-//!   最久未访问驱逐（ADR-008 D12）。
+//!   最久未访问驱逐（ADR-008 D12）；
+//! - `cua_preview_pinned` `{ windowKey, pinned }` —— 用户钉住/取消钉住（悬浮窗
+//!   固定按钮）：钉住期间豁免空闲超时、回合结束倒计时与 LRU 驱逐。
 //!
 //! 生命周期（ADR-008 D6/D7/D12）：窗口定向 CUA 操作成功才开启订阅（工具
 //! access 钩子上报，deny 短路与失败不开启）；空闲 60s 关闭；回合结束（RunEnd）
 //! 全体进入 10s 倒计时——倒计时在下回合开始时继续而非重置，期间再次访问该
 //! 窗口恢复正常空闲计时；并发预览上限 3，低于最小窗口尺寸（80px）不开启。
+//! 钉住的订阅不受上述计时与 LRU 驱逐约束，仅用户手动关闭、窗口销毁或开关
+//! 关闭时终止；取消钉住即从当前时刻重新计时。时长可经 `AVA_PREVIEW_IDLE_SECS`
+//! / `AVA_PREVIEW_LINGER_SECS` 覆盖。
 //!
 //! 重试/关闭走 REST：`POST /v1/computer-use/previews/{windowKey}/retry`
 //! （按登记的 app_id/window_title 重新定位并重建订阅）、
@@ -65,6 +70,29 @@ impl Default for PreviewTimings {
     }
 }
 
+impl PreviewTimings {
+    /// 生产计时参数：默认值可用环境变量覆盖——`AVA_PREVIEW_IDLE_SECS`（空闲
+    /// 超时）、`AVA_PREVIEW_LINGER_SECS`（回合结束倒计时），缺失/非法/0 回落
+    /// 默认值（与既有 `AVA_STREAM_IDLE_TIMEOUT_SECS` 同风格）。
+    pub fn from_env() -> Self {
+        let defaults = Self::default();
+        Self {
+            idle_timeout: env_secs("AVA_PREVIEW_IDLE_SECS", defaults.idle_timeout),
+            turn_end_linger: env_secs("AVA_PREVIEW_LINGER_SECS", defaults.turn_end_linger),
+        }
+    }
+}
+
+/// 读取秒级时长环境变量（缺失/非法/0 回落 `fallback`）。
+fn env_secs(name: &str, fallback: Duration) -> Duration {
+    std::env::var(name)
+        .ok()
+        .and_then(|raw| raw.trim().parse::<u64>().ok())
+        .filter(|secs| *secs > 0)
+        .map(Duration::from_secs)
+        .unwrap_or(fallback)
+}
+
 /// 预览开关查询（读 computer-use-settings 的 `preview_enabled`，D9）。
 pub type EnabledGate = Arc<dyn Fn() -> bool + Send + Sync>;
 
@@ -81,6 +109,8 @@ struct PreviewEntry {
     countdown_deadline: Option<Instant>,
     /// 失败态去重：仅状态跃迁时发 `cua_preview_failed`。
     failed: bool,
+    /// 用户钉住（悬浮窗固定按钮）：豁免空闲/回合结束计时与 LRU 驱逐。
+    pinned: bool,
     seq: u64,
     /// 停止标志：捕获循环每轮检查，false 即退出。
     live: Arc<AtomicBool>,
@@ -104,9 +134,9 @@ pub struct CuaPreviewManager {
 }
 
 impl CuaPreviewManager {
-    /// 构造管理器（生产计时参数）。
+    /// 构造管理器（生产计时参数，环境变量可覆盖）。
     pub fn new(events: Sender<Value>, enabled_gate: EnabledGate) -> Self {
-        Self::with_timings(events, enabled_gate, PreviewTimings::default())
+        Self::with_timings(events, enabled_gate, PreviewTimings::from_env())
     }
 
     /// 构造管理器（注入计时参数，测试用）。
@@ -215,6 +245,7 @@ impl CuaPreviewManager {
                 last_access: Instant::now(),
                 countdown_deadline: None,
                 failed: false,
+                pinned: false,
                 seq: 0,
                 live: Arc::new(AtomicBool::new(true)),
             },
@@ -285,10 +316,14 @@ impl CuaPreviewManager {
     }
 
     /// 回合结束（ADR-008 D6）：全体预览进入倒计时；已在倒计时的不重置。
+    /// 钉住的订阅不参与倒计时（取消钉住时从该时刻重新计时）。
     pub fn on_turn_end(&self) {
         let deadline = Instant::now() + self.timings.turn_end_linger;
         let mut inner = self.lock();
         for entry in inner.entries.values_mut() {
+            if entry.pinned {
+                continue;
+            }
             if entry.countdown_deadline.is_none() {
                 entry.countdown_deadline = Some(deadline);
             }
@@ -313,6 +348,7 @@ impl CuaPreviewManager {
                         entry.countdown_deadline.as_ref(),
                         now,
                         &self.timings,
+                        entry.pinned,
                     )
                     .map(|reason| (key.clone(), reason))
                 })
@@ -326,6 +362,27 @@ impl CuaPreviewManager {
     /// 用户关闭预览窗（dismiss）：停止该窗口订阅（无则忽略）。
     pub fn dismiss(&self, key: &str) {
         self.stop_entry(key, "dismissed");
+    }
+
+    /// 钉住/取消钉住（悬浮窗固定按钮）：钉住期间跳过空闲超时与回合结束倒计时，
+    /// 也不参与 LRU 驱逐。取消钉住时从当前时刻重新计时——否则会按陈旧
+    /// `last_access` 立刻被判空闲。状态未变时不重复广播。
+    pub fn set_pinned(&self, key: &str, pinned: bool) {
+        {
+            let mut inner = self.lock();
+            let Some(entry) = inner.entries.get_mut(key) else {
+                return;
+            };
+            if entry.pinned == pinned {
+                return;
+            }
+            entry.pinned = pinned;
+            if !pinned {
+                entry.last_access = Instant::now();
+                entry.countdown_deadline = None;
+            }
+        }
+        self.emit(pinned_event(key, pinned));
     }
 
     /// 关闭全部预览（开关关闭联动，reason 通常为 `disabled`）。
@@ -380,13 +437,17 @@ impl CuaPreviewManager {
 }
 
 /// 生命周期到期判定（D6）：倒计时到期优先于空闲超时；空闲超时无论回合是否
-/// 活跃均生效（access 持续刷新即不会到期）。
+/// 活跃均生效（access 持续刷新即不会到期）。钉住（`pinned`）的订阅不判定到期。
 pub(crate) fn expiry_reason(
     last_access: &Instant,
     countdown_deadline: Option<&Instant>,
     now: Instant,
     timings: &PreviewTimings,
+    pinned: bool,
 ) -> Option<&'static str> {
+    if pinned {
+        return None;
+    }
     if let Some(deadline) = countdown_deadline {
         if now >= *deadline {
             return Some("turn_end");
@@ -398,14 +459,15 @@ pub(crate) fn expiry_reason(
     None
 }
 
-/// LRU 驱逐目标：排除 `exclude`（本次要登记的窗口）后最久未访问的订阅。
+/// LRU 驱逐目标：排除 `exclude`（本次要登记的窗口）与钉住的订阅后，最久未
+/// 访问的订阅。全部可驱逐对象都被钉住时返回 None（本次不驱逐，登记照常）。
 fn lru_victim(
     entries: &HashMap<String, PreviewEntry>,
     exclude: &str,
 ) -> Option<String> {
     entries
         .iter()
-        .filter(|(key, _)| key.as_str() != exclude)
+        .filter(|(key, entry)| key.as_str() != exclude && !entry.pinned)
         .min_by_key(|(_, entry)| entry.last_access)
         .map(|(key, _)| key.clone())
 }
@@ -460,6 +522,15 @@ fn failed_event(key: &str, reason: &'static str) -> Value {
         "type": "cua_preview_failed",
         "windowKey": key,
         "reason": reason,
+    })
+}
+
+/// `cua_preview_pinned` 事件体（钉住态变更）。
+fn pinned_event(key: &str, pinned: bool) -> Value {
+    json!({
+        "type": "cua_preview_pinned",
+        "windowKey": key,
+        "pinned": pinned,
     })
 }
 

@@ -379,18 +379,85 @@ fn expiry_reason_matrix() {
     let expired_deadline = now - Duration::from_millis(1);
     let live_deadline = now + Duration::from_secs(1);
     // 无倒计时：仅空闲判定。
-    assert_eq!(expiry_reason(&stale, None, now, &timings), Some("idle"));
-    assert_eq!(expiry_reason(&fresh, None, now, &timings), None);
+    assert_eq!(
+        expiry_reason(&stale, None, now, &timings, /*pinned*/ false),
+        Some("idle")
+    );
+    assert_eq!(
+        expiry_reason(&fresh, None, now, &timings, /*pinned*/ false),
+        None
+    );
     // 倒计时优先于空闲。
     assert_eq!(
-        expiry_reason(&stale, Some(&expired_deadline), now, &timings),
+        expiry_reason(
+            &stale,
+            Some(&expired_deadline),
+            now,
+            &timings,
+            /*pinned*/ false
+        ),
         Some("turn_end")
     );
     // 倒计时未到期但空闲已超 → idle。
     assert_eq!(
-        expiry_reason(&stale, Some(&live_deadline), now, &timings),
+        expiry_reason(
+            &stale,
+            Some(&live_deadline),
+            now,
+            &timings,
+            /*pinned*/ false
+        ),
         Some("idle")
     );
+    // 钉住：无论空闲超时还是倒计时到期都不判定过期。
+    assert_eq!(
+        expiry_reason(
+            &stale,
+            Some(&expired_deadline),
+            now,
+            &timings,
+            /*pinned*/ true
+        ),
+        None
+    );
+}
+
+#[test]
+fn pinned_entry_survives_idle_and_turn_end() {
+    let gate = Gate::new(true);
+    let (manager, mut rx) = setup(&gate);
+    assert!(manager.register_entry(&sample_window(), &sample_access()));
+    drain(&mut rx);
+    manager.set_pinned("w42", true);
+    let event = rx.try_recv().expect("pin event");
+    assert_eq!(event["type"], "cua_preview_pinned");
+    assert_eq!(event["windowKey"], "w42");
+    assert_eq!(event["pinned"], true);
+    // 钉住后：空闲超时与回合结束倒计时都不再关闭订阅。
+    std::thread::sleep(short_timings().idle_timeout + Duration::from_millis(10));
+    manager.on_turn_end();
+    std::thread::sleep(short_timings().turn_end_linger + Duration::from_millis(10));
+    manager.tick();
+    assert!(drain(&mut rx).is_empty(), "pinned entry must not expire");
+    assert_eq!(manager.lock().entries.len(), 1);
+    // 取消钉住：从当前时刻重新计时，不会按陈旧 last_access 立即到期。
+    manager.set_pinned("w42", false);
+    let unpinned = rx.try_recv().expect("unpin event");
+    assert_eq!(unpinned["type"], "cua_preview_pinned");
+    assert_eq!(unpinned["pinned"], false);
+    manager.tick();
+    assert!(drain(&mut rx).is_empty(), "unpin restarts the clock");
+    assert_eq!(manager.lock().entries.len(), 1);
+}
+
+#[test]
+fn pinned_entry_is_not_lru_victim() {
+    let gate = Gate::new(true);
+    let (manager, _rx) = setup(&gate);
+    assert!(manager.register_entry(&sample_window(), &sample_access()));
+    manager.set_pinned("w42", true);
+    let inner = manager.lock();
+    assert_eq!(lru_victim(&inner.entries, "w1"), None, "pinned excluded");
 }
 
 #[test]

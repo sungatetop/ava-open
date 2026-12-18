@@ -13,13 +13,14 @@ export type CuaPreviewReason =
   | "disabled"
   | "dismissed";
 
-/** 五元事件联合（主窗口与悬浮窗共用，消费端判别式收窄）。 */
+/** 六元事件联合（主窗口与悬浮窗共用，消费端判别式收窄）。 */
 export type CuaPreviewEvent =
   | { type: "cua_preview_started"; windowKey: string; title: string; pid: number; width: number; height: number; appId: string; windowTitle: string }
   | { type: "cua_preview_frame"; windowKey: string; seq: number; jpeg: string; width: number; height: number; originalWidth: number; originalHeight: number; title: string }
   | { type: "cua_preview_failed"; windowKey: string; reason: CuaPreviewReason }
   | { type: "cua_preview_stopped"; windowKey: string; reason: CuaPreviewReason }
-  | { type: "cua_preview_evicted"; windowKey: string; reason: "lru" };
+  | { type: "cua_preview_evicted"; windowKey: string; reason: "lru" }
+  | { type: "cua_preview_pinned"; windowKey: string; pinned: boolean };
 
 /** 单个订阅窗口的预览渲染态（悬浮窗卡片）。 */
 export interface PreviewWindowState {
@@ -42,4 +43,6 @@ export interface PreviewWindowState {
   state: "live" | "failed" | "stopped";
   /** failed/stopped 的原因原文。 */
   reason: CuaPreviewReason | null;
+  /** 用户钉住：后端豁免空闲/回合结束关闭与 LRU 驱逐（卡片固定按钮）。 */
+  pinned: boolean;
 }

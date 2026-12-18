@@ -376,6 +376,7 @@ export function initGlobalEvents() {
         case "cua_preview_failed":
         case "cua_preview_stopped":
         case "cua_preview_evicted":
+        case "cua_preview_pinned":
           useCuaPreviewStore.getState().handleEvent(event);
           return;
         // butler 系列事件由 butlerStore 自建连接消费，此处无动作。

@@ -363,7 +363,7 @@ async fn main() {
             std::process::exit(1);
         });
         let base_url = std::env::var("AVA_ACP_BASE_URL")
-            .unwrap_or_else(|_| "http://127.0.0.1/v1".to_string());
+            .unwrap_or_else(|_| "http://172.17.114.48/v1".to_string());
         let api_key = std::env::var("AVA_ACP_API_KEY").unwrap_or_default();
         state.sessions.register_fallback_provider(
             "acp-stdio",
@@ -1813,6 +1813,10 @@ fn build_router(state: SharedState) -> Router {
         .route(
             "/v1/computer-use/previews/{window_key}/retry",
             post(preview_retry),
+        )
+        .route(
+            "/v1/computer-use/previews/{window_key}/pin",
+            post(preview_pin),
         )
         .route(
             "/v1/computer-use/previews/{window_key}",

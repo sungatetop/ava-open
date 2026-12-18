@@ -286,26 +286,23 @@ export function TurnGroup({ turn, streaming, showPlaceholder, renderAnswer, agen
   // 普通过程块随 blocks 按发生时间落位。
   const processSegments = useMemo(() => {
     const segs: { header?: TurnBlock; nodes: ProcNode[] }[] = [{ nodes: [] }];
-    let seen = 0;
     for (const b of blocks) {
       const last = segs[segs.length - 1];
       if (b.kind === "tool" && b.message.toolName === "TodoWrite") {
         const todos = todoListOf(b.message.toolArgs, b.message.content);
         if (todos === null || todos.some((t) => t.status === "in_progress")) {
           segs.push({ header: b, nodes: [] });
-          seen++;
           continue;
         }
       }
       last.nodes.push({ kind: "block", block: b });
-      seen++;
     }
     return segs;
   }, [blocks]);
 
   // 节点渲染：单行走 ProcessRowSeat（仅持稳定 id/kind，消息由 Seat 自订阅，变更行
   // 级收敛）；同族文件工具组（≥2 条）渲染为聚合行（成员逐元素比较 bail），单条回退
-  // Seat 步骤行。
+  // Seat 步骤行。thinking 块是合成块（id 不在消息索引内），文本随 props 下发。
   const renderNode = (node: TurnBlock | FileGroupNode) => {
     if (node.kind === "file-group") {
       return node.messages.length === 1 ? (
@@ -314,7 +311,14 @@ export function TurnGroup({ turn, streaming, showPlaceholder, renderAnswer, agen
         <ToolStepGroup key={`file-group-${node.messages[0].id}`} messages={node.messages} />
       );
     }
-    return <ProcessRowSeat key={node.message.id} id={node.message.id} kind={node.kind} />;
+    return (
+      <ProcessRowSeat
+        key={node.message.id}
+        id={node.message.id}
+        kind={node.kind}
+        thinking={node.message.thinking}
+      />
+    );
   };
 
   // 段内节点渲染：中置压缩通知渲染为独立 MessageItem（分隔线/运行卡片）；

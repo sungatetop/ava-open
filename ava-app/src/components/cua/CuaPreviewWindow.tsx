@@ -13,7 +13,8 @@ import { useEffect, useMemo, useRef } from "react";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { currentMonitor } from "@tauri-apps/api/window";
 import { LogicalSize, PhysicalPosition } from "@tauri-apps/api/dpi";
-import { ImageOff, MonitorPlay, X } from "lucide-react";
+import { ImageOff, MonitorPlay, Pin, PinOff, X } from "lucide-react";
+import { Tooltip } from "../common/Tooltip";
 
 import { connectGlobalEvents } from "../../events";
 import { useCuaPreviewStore } from "../../store/cuaPreviewStore";
@@ -81,6 +82,7 @@ const REASON_LABEL: Record<string, string> = {
 function PreviewCard({ entry }: { entry: PreviewWindowState }) {
   const retry = useCuaPreviewStore((s) => s.retry);
   const dismiss = useCuaPreviewStore((s) => s.dismiss);
+  const setPinned = useCuaPreviewStore((s) => s.setPinned);
   // 画面按订阅窗口的宽高比铺满卡片宽度：用户把窗口拉宽/拉窄时卡片自适应，
   // 不再按固定宽度算高度。
   const aspectRatio =
@@ -95,14 +97,24 @@ function PreviewCard({ entry }: { entry: PreviewWindowState }) {
           叶子元素上，父容器的属性对子元素无效。 */}
       <div className="flex h-7 shrink-0 items-center gap-1.5 px-2" data-tauri-drag-region>
         <MonitorPlay size={12} className="shrink-0 text-[var(--color-accent)]" />
-        <span
-          className="min-w-0 flex-1 truncate text-11 font-medium text-[var(--color-text-primary)]"
-          // eslint-disable-next-line ava-style/no-native-title -- 悬浮窗为独立轻量 Tauri 窗口，不挂载全局 Tooltip 上下文；title 仅作悬停溢出提示
-          title={entry.title}
-          data-tauri-drag-region
-        >
+        <span className="min-w-0 flex-1 truncate text-11 font-medium text-[var(--color-text-primary)]" data-tauri-drag-region>
           {entry.title}
         </span>
+        <Tooltip content={entry.pinned ? "已固定（不随空闲/回合结束自动关闭）" : "固定预览"} side="bottom" wrapperClassName="inline-flex shrink-0">
+          <button
+            type="button"
+            aria-label={entry.pinned ? "取消固定预览" : "固定预览"}
+            aria-pressed={entry.pinned}
+            onClick={() => void setPinned(entry.windowKey, !entry.pinned)}
+            className={
+              entry.pinned
+                ? "shrink-0 text-[var(--color-accent)] transition-colors"
+                : "shrink-0 text-[var(--color-text-tertiary)] transition-colors hover:text-[var(--color-text-primary)]"
+            }
+          >
+            {entry.pinned ? <Pin size={12} /> : <PinOff size={12} />}
+          </button>
+        </Tooltip>
         <button
           type="button"
           aria-label="关闭预览"
@@ -170,6 +182,7 @@ export function CuaPreviewWindow() {
           case "cua_preview_failed":
           case "cua_preview_stopped":
           case "cua_preview_evicted":
+          case "cua_preview_pinned":
             useCuaPreviewStore.getState().handleEvent(event);
             return;
           default:

@@ -58,4 +58,10 @@ export const computerUseApi = {
     api.delete<{ ok: boolean }>(
       `/v1/computer-use/previews/${encodeURIComponent(windowKey)}`
     ),
+  /** 钉住/取消钉住预览订阅（悬浮窗「固定」按钮：豁免空闲/回合结束/驱逐）。 */
+  setPreviewPinned: (windowKey: string, pinned: boolean) =>
+    api.post<{ ok: boolean }>(
+      `/v1/computer-use/previews/${encodeURIComponent(windowKey)}/pin`,
+      { pinned }
+    ),
 };
