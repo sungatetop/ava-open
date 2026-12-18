@@ -309,11 +309,11 @@ async fn run_dispatches_catalog_prompt_tools_and_collects_result() {
     );
     let names: Vec<&str> = reqs[0].tools.iter().map(|t| t.name.as_str()).collect();
     assert!(names.contains(&"ReadFile"), "names: {names:?}");
-    // read_only_tools 白名单（41d2a525 起）含只读 shell 双名（PowerShell/Bash，
-    // 写副作用由提示词收口），不含写文件面与编排工具。
+    // read_only_tools 白名单（41d2a525 起）含只读 shell 双名（Windows=PowerShell、
+    // Unix=Bash，写副作用由提示词收口），不含写文件面与编排工具。
     assert!(
-        names.contains(&"PowerShell"),
-        "read-only 白名单含只读 shell（names: {names:?})"
+        names.contains(&"PowerShell") || names.contains(&"Bash"),
+        "read-only 白名单含只读 shell（PowerShell/Bash 双名）（names: {names:?})"
     );
     assert!(
         !names.contains(&"WriteFile"),

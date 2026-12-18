@@ -210,6 +210,9 @@ fn ensure_runtime_installed(
 
     extract_archive(&archive_path, &staging_dir)?;
     let prepared_dir = detect_runtime_root_dir(runtime, &staging_dir)?;
+    // Unix 兜底：入口条目未携带执行位（如 Windows 制包的 zip 常见缺省）时补齐。
+    #[cfg(unix)]
+    ensure_entry_executable(&runtime_entry_path(runtime, &prepared_dir));
 
     // 原子交换：旧目录先挪到 backup，新目录就位，失败回滚。
     if target_dir.exists() {
@@ -296,9 +299,7 @@ fn extract_archive(archive_path: &Path, dst: &Path) -> Result<(), String> {
 }
 
 /// Unix 下对运行时入口兜底补执行位（归档未携带权限位时保底可运行）。
-/// 暂未接线（当前依赖 zip 条目权限位恢复），保留以备归档缺省时启用。
 #[cfg(unix)]
-#[allow(dead_code)]
 fn ensure_entry_executable(path: &Path) {
     use std::os::unix::fs::PermissionsExt;
     let Ok(metadata) = fs::metadata(path) else {
