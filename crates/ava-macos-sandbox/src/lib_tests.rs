@@ -81,7 +81,9 @@ fn seatbelt_profile_read_only_platform_defaults() {
 #[test]
 fn seatbelt_transform_wraps_program_with_sandbox_exec() {
     use super::manager::MacosSeatbeltSandboxManager;
-    use ava_toolkit::sandbox::{SandboxManager, SandboxTransformRequest, SandboxablePreference};
+    use ava_toolkit::sandbox::{
+        SandboxManager, SandboxTransformRequest, SandboxType, SandboxablePreference,
+    };
 
     let mgr = MacosSeatbeltSandboxManager;
     let req = SandboxTransformRequest {
