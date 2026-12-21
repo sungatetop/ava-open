@@ -555,6 +555,7 @@ export function CreateAgentTeamModal({ isOpen, onClose, onCreated }: Props) {
                           })
                         }
                         aria-label="成员模型"
+                        /* eslint-disable-next-line ava-style/no-native-title -- 原生 select 表单控件的输入辅助提示，hover Tooltip 会遮挡下拉交互，保留原生 title */
                         title="成员级模型覆盖（跟随默认模型时留空）"
                         className="px-2 py-1 text-xs field-sm text-[var(--color-text-primary)] focus:outline-none max-w-32"
                       >

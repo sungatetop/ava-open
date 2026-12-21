@@ -9,6 +9,7 @@
 import { useEffect, useState } from "react";
 
 import { butlerApi } from "../../../api/butler";
+import { Tooltip } from "../../common/Tooltip";
 import { apiErrorMessage } from "../../../api/client";
 import { useButlerStore } from "../../../store/butlerStore";
 import type {
@@ -181,12 +182,15 @@ export function ButlerTeamSummaryCard({ entry }: { entry: ButlerStreamEntry }) {
       <div className="mt-2 border-t border-[var(--color-border-subtle)] pt-2">
         <div className="text-11 text-[var(--color-text-tertiary)]">工作目录</div>
         {card.workspace_path && (
-          <div
-            className="mt-1 break-all font-mono text-11 text-[var(--color-text-tertiary)]"
-            title="发卡时绑定的工作区路径（只读）"
+          <Tooltip
+            side="top"
+            variant="multiline"
+            content="发卡时绑定的工作区路径（只读）"
           >
-            {card.workspace_path}
-          </div>
+            <div className="mt-1 w-full break-all font-mono text-11 text-[var(--color-text-tertiary)]">
+              {card.workspace_path}
+            </div>
+          </Tooltip>
         )}
         {card.status === "pending" ? (
           <div className="mt-1 space-y-1">
