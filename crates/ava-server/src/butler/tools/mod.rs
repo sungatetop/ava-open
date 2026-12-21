@@ -20,6 +20,7 @@ mod create_workspace;
 mod list_sessions;
 mod list_teams;
 mod list_workspaces;
+mod read_team_messages;
 mod resolve_approval;
 mod send_message;
 mod send_message_to_user;
@@ -115,6 +116,10 @@ pub(crate) fn build_all(
         )),
         Arc::new(cancel_worker::CancelWorkerTool::new(
             svc_weak,
+            Arc::clone(&partition),
+        )),
+        Arc::new(read_team_messages::ReadTeamMessagesTool::new(
+            Arc::clone(&deps.agent_teams),
             Arc::clone(&partition),
         )),
         Arc::new(list_teams::ListTeamsTool::new(

@@ -105,6 +105,8 @@ impl TeamRuntime {
                     let history = Arc::clone(&history);
                     let briefing = self.briefings.get(&member_id).cloned().unwrap_or_default();
                     let status = status.clone();
+                    let feed = Arc::clone(&self.feed);
+                    let team_name = self.team_name.clone();
                     // 未读增量：按该成员水位渲染（并行波次成员各自水位独立）。
                     let since = self.view_mark(&member_id);
                     let base = render_board(&team.topic, &board, &member_id, since);
@@ -128,6 +130,8 @@ impl TeamRuntime {
                             Self::run_member_turn(MemberTurnCtx {
                                 sessions: &sessions,
                                 host: &host,
+                                feed: &feed,
+                                team_name: &team_name,
                                 member_id: &member_id,
                                 handle: &handle,
                                 briefing: &briefing,
@@ -195,6 +199,8 @@ impl TeamRuntime {
                         let outcome = Self::run_member_turn(MemberTurnCtx {
                             sessions: &self.sessions,
                             host: &host,
+                            feed: &self.feed,
+                            team_name: &self.team_name,
                             member_id,
                             handle,
                             briefing: self

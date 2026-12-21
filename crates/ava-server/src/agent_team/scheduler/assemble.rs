@@ -69,9 +69,10 @@ impl TeamRuntime {
                 tools,
                 todo_path,
                 briefing,
+                member.model.clone(),
             )
             .await
-            .map_err(|e| format!("构建成员 run 句柄失败: {e}"))?;
+            .map_err(|e| format!("构建成员 {} 的 run 句柄失败: {e}", member.name))?;
         Ok((member.member_id.clone(), handle))
     }
 

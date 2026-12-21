@@ -55,7 +55,7 @@ pub use transport::{
 };
 pub use types::{
     ContentBlock, ContentBlockDelta, InputContentBlock, InputMessage, MessageRequest,
-    MessageResponse, ReasoningEffort, Role, StreamEvent, ThinkingConfig, ThinkingKind, ToolCall,
+    MessageResponse, ReasoningEffort, Role, StreamEvent, ThinkingConfig, ThinkingFormat, ThinkingKind, ToolCall,
     ToolDefinition, ToolResultContentBlock, Usage, data_url_text, file_attachment_note,
     file_reference_path, parse_data_url,
 };

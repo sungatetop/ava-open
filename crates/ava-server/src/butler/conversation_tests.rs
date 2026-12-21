@@ -215,6 +215,7 @@ fn team_card_meta_roundtrips_with_card_type_tag() {
         coord_mode: Some("leader_driven".to_string()),
         max_turns: Some(6),
         workdir_mode: None,
+        workspace_path: None,
         member_entry_ids: vec!["e1".to_string(), "e2".to_string()],
         status: "pending".to_string(),
         team_id: None,
@@ -223,6 +224,10 @@ fn team_card_meta_roundtrips_with_card_type_tag() {
     assert_eq!(raw["card_type"], json!("team"));
     assert_eq!(raw["status"], json!("pending"));
     assert_eq!(raw["member_entry_ids"], json!(["e1", "e2"]));
+    assert!(
+        raw.get("workspace_path").is_none(),
+        "None 的 workspace_path 不序列化（旧形态兼容）"
+    );
     assert_eq!(serde_json::from_value::<TeamCardMeta>(raw).unwrap(), team);
 
     // 摘要正文：raw 枚举值不本地化（前端映射）。
@@ -230,6 +235,51 @@ fn team_card_meta_roundtrips_with_card_type_tag() {
     assert_eq!(
         team.summary(),
         "团队卡：《攻坚队》 · collaboration · 2 位成员 · pending"
+    );
+}
+
+#[test]
+#[serial]
+fn team_card_workspace_path_roundtrips_and_legacy_json_defaults_to_none() {
+    // ADR-017 D1：含 workspace_path 的团队卡序列化往返。
+    let team = TeamCardMeta::Team {
+        name: "攻坚队".to_string(),
+        topic: "修复登录".to_string(),
+        mode: "collaboration".to_string(),
+        coord_mode: None,
+        max_turns: None,
+        workdir_mode: None,
+        workspace_path: Some("c:/work/demo".to_string()),
+        member_entry_ids: vec!["e1".to_string()],
+        status: "pending".to_string(),
+        team_id: None,
+    };
+    let raw = serde_json::to_value(&team).unwrap();
+    assert_eq!(raw["workspace_path"], json!("c:/work/demo"));
+    assert_eq!(serde_json::from_value::<TeamCardMeta>(raw).unwrap(), team);
+    assert_eq!(
+        team.summary(),
+        "团队卡：《攻坚队》 · collaboration · 1 位成员 · pending",
+        "workspace_path 不进入摘要正文"
+    );
+
+    // 旧 JSON（无 workspace_path 字段）反序列化为 None。
+    let legacy = json!({
+        "card_type": "team",
+        "name": "攻坚队",
+        "topic": "修复登录",
+        "mode": "collaboration",
+        "coord_mode": null,
+        "max_turns": null,
+        "workdir_mode": null,
+        "member_entry_ids": ["e1"],
+        "status": "pending",
+        "team_id": null
+    });
+    let parsed: TeamCardMeta = serde_json::from_value(legacy).unwrap();
+    assert!(
+        matches!(parsed, TeamCardMeta::Team { workspace_path: None, .. }),
+        "旧卡缺 workspace_path 应还原为 None"
     );
 }
 

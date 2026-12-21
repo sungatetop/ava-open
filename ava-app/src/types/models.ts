@@ -62,6 +62,11 @@ export interface ModelPrice {
 export type ReasoningEffort = "off" | "low" | "medium" | "high" | "xhigh" | "max";
 /** 模型级推理档位声明：档位 → 线协议拼写（对齐 dsh reasoningEfforts / OpenRouter supported_efforts）。 */
 export type ReasoningEffortsMap = Partial<Record<ReasoningEffort, string>>;
+/**
+ * 思考开关的线协议形态（per-route，ADR-001；对齐 Rust ThinkingFormat serde 线值）。
+ * 选错的表现是「请求成功但仍在思考」，只能从延迟观测发现。
+ */
+export type ThinkingFormat = "deepseek" | "qwen" | "qwen_chat_template" | "unsupported";
 export type ModelFamily =
   | "default"
   | "gpt5"
@@ -101,6 +106,8 @@ export interface ModelCapsDTO {
   reasoning_effort?: ReasoningEffort | null;
   /** 推理档位声明（探测预填 / 用户编辑；键为档位，值为线协议拼写） */
   reasoning_efforts?: ReasoningEffortsMap | null;
+  /** 思考开关线协议形态（缺省 null = 按 DeepSeek 形态渲染） */
+  thinking_format?: ThinkingFormat | null;
   sampling?: SamplingParamsDTO | null;
   family?: ModelFamily | null;
   /** 推理 token 档位（仅 DashScope model_info 显式提供时填充） */
@@ -132,6 +139,7 @@ export interface FetchedModelDTO {
   max_tool_rounds?: number | null;
   reasoning_effort?: ReasoningEffort | null;
   reasoning_efforts?: ReasoningEffortsMap | null;
+  thinking_format?: ThinkingFormat | null;
   sampling?: SamplingParamsDTO | null;
   family?: ModelFamily | null;
   capabilities?: ModelCapsDTO | null;

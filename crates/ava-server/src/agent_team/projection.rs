@@ -181,6 +181,7 @@ pub(crate) fn project_team_messages(
                 dto.content = text.clone();
                 dto.sender = entry.name.clone().or_else(|| entry.member_id.clone());
                 dto.subagent = member_subagent(entry);
+                dto.team_turn = entry.turn.map(|t| t as u64);
                 dto.notice = Some(NoticeDto {
                     kind: "team_direct_message".into(),
                     text,

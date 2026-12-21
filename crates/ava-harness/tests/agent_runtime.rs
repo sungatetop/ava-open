@@ -50,11 +50,15 @@ async fn run_returns_aggregated_output() {
     let stream = MockStream::scripted(vec![text_turn("hello")]);
     let runtime = AgentRuntime::new(AgentDeps {
         provider: Arc::new(FixedResolver(Arc::clone(&stream))),
-        tools: Arc::new(NoTools(Arc::new(Mutex::new(Vec::new())))),
+        tools: Some(Arc::new(NoTools(Arc::new(Mutex::new(Vec::new()))))),
     });
     let out = runtime
         .run(AgentInput {
             prompt: "hi".into(),
+            opening: Vec::new(),
+            resume: false,
+            tools: None,
+            config_overrides: None,
             history: Vec::new(),
             system_prompt: Some("sys".into()),
             model: None,
@@ -88,7 +92,7 @@ async fn definition_flows_to_tool_source_and_prompt_falls_back() {
     let seen_defs = Arc::new(Mutex::new(Vec::new()));
     let runtime = AgentRuntime::new(AgentDeps {
         provider: Arc::new(FixedResolver(Arc::clone(&stream))),
-        tools: Arc::new(NoTools(Arc::clone(&seen_defs))),
+        tools: Some(Arc::new(NoTools(Arc::clone(&seen_defs)))),
     })
     .with_definition(
         AgentDefinition::new("code-reviewer", "reviews code", "review prompt"),
@@ -98,6 +102,10 @@ async fn definition_flows_to_tool_source_and_prompt_falls_back() {
     let out = runtime
         .run(AgentInput {
             prompt: "task".into(),
+            opening: Vec::new(),
+            resume: false,
+            tools: None,
+            config_overrides: None,
             history: Vec::new(),
             system_prompt: None,
             model: None,
@@ -127,11 +135,15 @@ async fn extra_sink_and_progress_receive_run_events() {
     let seen_cb = Arc::clone(&seen);
     let runtime = AgentRuntime::new(AgentDeps {
         provider: Arc::new(FixedResolver(stream)),
-        tools: Arc::new(NoTools(Arc::new(Mutex::new(Vec::new())))),
+        tools: Some(Arc::new(NoTools(Arc::new(Mutex::new(Vec::new()))))),
     });
     let out = runtime
         .run(AgentInput {
             prompt: "hi".into(),
+            opening: Vec::new(),
+            resume: false,
+            tools: None,
+            config_overrides: None,
             history: Vec::new(),
             system_prompt: None,
             model: None,
@@ -172,11 +184,15 @@ async fn resolve_failure_maps_to_run_error() {
     }
     let runtime = AgentRuntime::new(AgentDeps {
         provider: Arc::new(Failing),
-        tools: Arc::new(NoTools(Arc::new(Mutex::new(Vec::new())))),
+        tools: Some(Arc::new(NoTools(Arc::new(Mutex::new(Vec::new()))))),
     });
     let err = runtime
         .run(AgentInput {
             prompt: "hi".into(),
+            opening: Vec::new(),
+            resume: false,
+            tools: None,
+            config_overrides: None,
             history: Vec::new(),
             system_prompt: None,
             model: None,
@@ -198,6 +214,10 @@ async fn resolve_failure_maps_to_run_error() {
 fn input_with_prompt(prompt: &str) -> AgentInput {
     AgentInput {
         prompt: prompt.into(),
+        opening: Vec::new(),
+        resume: false,
+        tools: None,
+        config_overrides: None,
         history: Vec::new(),
         system_prompt: None,
         model: None,
@@ -217,7 +237,7 @@ async fn followup_wakes_idle_driver_and_opens_turn() {
     let stream = MockStream::scripted(vec![text_turn("followed up")]);
     let runtime = Arc::new(AgentRuntime::new(AgentDeps {
         provider: Arc::new(FixedResolver(Arc::clone(&stream))),
-        tools: Arc::new(NoTools(Arc::new(Mutex::new(Vec::new())))),
+        tools: Some(Arc::new(NoTools(Arc::new(Mutex::new(Vec::new()))))),
     }));
     // 空闲时投递 next-turn + 唤醒。
     runtime.followup(AgentMessage::user_text("queued")).expect("followup ok");
@@ -232,7 +252,7 @@ async fn inject_does_not_wake_idle_driver() {
     let stream = MockStream::scripted(vec![text_turn("never")]);
     let runtime = Arc::new(AgentRuntime::new(AgentDeps {
         provider: Arc::new(FixedResolver(stream)),
-        tools: Arc::new(NoTools(Arc::new(Mutex::new(Vec::new())))),
+        tools: Some(Arc::new(NoTools(Arc::new(Mutex::new(Vec::new()))))),
     }));
     // next-step 不唤醒：prompt 空 → 不开轮。
     runtime.inject(AgentMessage::user_text("lurking")).expect("inject ok");
@@ -248,7 +268,7 @@ async fn steer_wakes_idle_driver_into_step_batch() {
     let stream = MockStream::scripted(vec![text_turn("steered")]);
     let runtime = Arc::new(AgentRuntime::new(AgentDeps {
         provider: Arc::new(FixedResolver(Arc::clone(&stream))),
-        tools: Arc::new(NoTools(Arc::new(Mutex::new(Vec::new())))),
+        tools: Some(Arc::new(NoTools(Arc::new(Mutex::new(Vec::new()))))),
     }));
     // next-step + 唤醒：prompt 空 → 从 next-step 整批开轮。
     runtime.steer(AgentMessage::user_text("step-in")).expect("steer ok");

@@ -43,52 +43,69 @@ fn free_port() -> u16 {
     listener.local_addr().expect("local addr").port()
 }
 
-/// 轮询 `GET url` 直到 200（30s 超时）。
-async fn wait_ready(client: &reqwest::Client, url: &str, label: &str) {
-    let deadline = Instant::now() + Duration::from_secs(30);
+/// 服务就绪等待预算（全量并行测试时进程启动 + 建库可能显著变慢）。
+const READY_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// 启动尝试次数：`free_port()` 释放到子进程真正 bind 之间端口可能被抢占，
+/// 子进程随即退出；换端口重启即可自愈，不必让偶发端口竞争变成测试失败。
+const SPAWN_ATTEMPTS: usize = 3;
+
+/// 轮询 `GET url` 直到 200；子进程提前退出（端口被抢占等）或超时返回 false。
+async fn wait_ready(client: &reqwest::Client, url: &str, label: &str, child: &mut Child) -> bool {
+    let deadline = Instant::now() + READY_TIMEOUT;
     loop {
         if let Ok(response) = client.get(url).send().await {
             if response.status().as_u16() == 200 {
-                return;
+                return true;
             }
         }
-        assert!(Instant::now() < deadline, "{label} 未在 30s 内就绪");
+        if let Ok(Some(status)) = child.try_wait() {
+            eprintln!("{label} 提前退出（{status}）：{url}");
+            return false;
+        }
+        if Instant::now() >= deadline {
+            eprintln!("{label} 未在 {}s 内就绪：{url}", READY_TIMEOUT.as_secs());
+            return false;
+        }
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
 }
 
-/// 启动 ava-server（独立临时 AVA_HOME + 独占工作空间目录）并等 `/v1/health` 就绪。
+/// 启动 ava-server（独立临时 AVA_HOME + 独占工作空间目录）并等 `/v1/health` 就绪；
+/// 未就绪则清理目录、换端口重试。
 async fn spawn_server() -> ChildServer {
     let tag = format!("{}_{}", std::process::id(), free_port());
     let root = std::env::temp_dir().join(format!("ava_iso_home_{tag}"));
     let ws = std::env::temp_dir().join(format!("ava_iso_ws_{tag}"));
-    let _ = std::fs::remove_dir_all(&root);
-    let _ = std::fs::remove_dir_all(&ws);
-    std::fs::create_dir_all(&root).expect("create ava home");
-    std::fs::create_dir_all(&ws).expect("create workspace");
-    let port = free_port();
-    let child = Command::new(env!("CARGO_BIN_EXE_ava-server"))
-        .env("AVA_HOME", &root)
-        .env("AVA_SERVER_HOST", "127.0.0.1")
-        .env("AVA_SERVER_PORT", port.to_string())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .expect("spawn ava-server");
-    let base = format!("http://127.0.0.1:{port}");
-    let server = ChildServer {
-        child,
-        base: base.clone(),
-        root,
-        ws,
-    };
-    wait_ready(
-        &reqwest::Client::new(),
-        &format!("{base}/v1/health"),
-        "ava-server",
-    )
-    .await;
-    server
+    let client = reqwest::Client::new();
+    for attempt in 1..=SPAWN_ATTEMPTS {
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&ws);
+        std::fs::create_dir_all(&root).expect("create ava home");
+        std::fs::create_dir_all(&ws).expect("create workspace");
+        let port = free_port();
+        let mut child = Command::new(env!("CARGO_BIN_EXE_ava-server"))
+            .env("AVA_HOME", &root)
+            .env("AVA_SERVER_HOST", "127.0.0.1")
+            .env("AVA_SERVER_PORT", port.to_string())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("spawn ava-server");
+        let base = format!("http://127.0.0.1:{port}");
+        if wait_ready(&client, &format!("{base}/v1/health"), "ava-server", &mut child).await {
+            return ChildServer {
+                child,
+                base,
+                root,
+                ws,
+            };
+        }
+        let _ = child.kill();
+        let _ = child.wait();
+        eprintln!("ava-server 第 {attempt}/{SPAWN_ATTEMPTS} 次启动未就绪，换端口重试");
+    }
+    panic!("ava-server 连续 {SPAWN_ATTEMPTS} 次启动未就绪（端口抢占或启动超时）");
 }
 
 /// 注册账号，返回 (token, user_id)。

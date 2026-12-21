@@ -247,25 +247,18 @@ impl HookWiring {
         }
     }
 
-    /// 串联压缩变换与钩子 contexts 注入（harness `transform_context`）。
+    /// 钩子 contexts 注入（harness `transform_context` 的宿主侧组合）。
     ///
-    /// 执行序：`inner`（压缩策略）先 → drain pending 逐条落盘
-    /// `append_user_meta` 并移入 injected → append injected 全部为 user 消息。
+    /// 执行序：drain pending 逐条落盘 `append_user_meta` 并移入 injected →
+    /// append injected 全部为 user 消息。压缩变换**不**在此手挂：由门面
+    /// `with_compaction` 组合到本钩子内层，恰好挂一次。
     /// run 内每请求恰好一份（pending drain 即清空、injected 随请求重放）；
     /// 跨 run 由 transcript 读桥恢复。注入位置随请求漂移为有意偏差（设计 §8）。
-    pub(crate) fn compose_transform(
-        self: &Arc<Self>,
-        inner: Option<TransformContext>,
-    ) -> TransformContext {
+    pub(crate) fn compose_transform(self: &Arc<Self>) -> TransformContext {
         let wiring = Arc::clone(self);
-        Arc::new(move |messages| {
+        Arc::new(move |mut messages| {
             let wiring = Arc::clone(&wiring);
-            let inner = inner.clone();
             Box::pin(async move {
-                let mut messages = match inner {
-                    Some(inner) => inner(messages).await,
-                    None => messages,
-                };
                 wiring.drain_pending();
                 for text in wiring.lock_injected().iter() {
                     messages.push(AgentMessage::user_text(text.clone()));

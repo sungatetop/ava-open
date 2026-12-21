@@ -287,3 +287,60 @@ fn reasoning_effort_six_level_serde_roundtrip() {
         assert_eq!(back, value);
     }
 }
+
+#[test]
+fn thinking_format_serde_roundtrip() {
+    for (value, wire) in [
+        (ThinkingFormat::DeepSeek, "deepseek"),
+        (ThinkingFormat::Qwen, "qwen"),
+        (ThinkingFormat::QwenChatTemplate, "qwen_chat_template"),
+        (ThinkingFormat::Unsupported, "unsupported"),
+    ] {
+        let json = serde_json::to_value(value).unwrap();
+        assert_eq!(json, serde_json::json!(wire));
+        let back: ThinkingFormat = serde_json::from_value(json).unwrap();
+        assert_eq!(back, value);
+    }
+    // 缺省形态 DeepSeek（零回归）。
+    assert_eq!(ThinkingFormat::default(), ThinkingFormat::DeepSeek);
+}
+
+#[test]
+fn validate_thinking_fails_loud_on_unsupported_when_required() {
+    let mut r = MessageRequest {
+        thinking_format: Some(ThinkingFormat::Unsupported),
+        thinking_required: true,
+        reasoning_effort: Some(ReasoningEffort::Off),
+        ..MessageRequest::default()
+    };
+    let err = r.validate_thinking().unwrap_err();
+    assert!(err.contains("unsupported"), "报错应点明形态: {err}");
+
+    // 非硬要求（内部调用方，如 AI 审核器）：静默放弃，不阻断请求。
+    r.thinking_required = false;
+    assert!(r.validate_thinking().is_ok());
+
+    // 硬要求但没带任何思考设置：无需报错（用户没要求思考）。
+    r.thinking_required = true;
+    r.reasoning_effort = None;
+    assert!(r.validate_thinking().is_ok());
+}
+
+#[test]
+fn thinking_switch_prefers_effort_over_thinking_kind() {
+    let mut r = MessageRequest::default();
+    assert_eq!(r.thinking_switch(), None);
+
+    r.thinking = Some(ThinkingConfig { kind: ThinkingKind::Enabled });
+    assert_eq!(r.thinking_switch(), Some(true));
+    r.thinking = Some(ThinkingConfig { kind: ThinkingKind::Disabled });
+    assert_eq!(r.thinking_switch(), Some(false));
+
+    // reasoning_effort 优先：Off 覆盖 thinking=Enabled；档位覆盖 thinking=Disabled。
+    r.thinking = Some(ThinkingConfig { kind: ThinkingKind::Enabled });
+    r.reasoning_effort = Some(ReasoningEffort::Off);
+    assert_eq!(r.thinking_switch(), Some(false));
+    r.thinking = Some(ThinkingConfig { kind: ThinkingKind::Disabled });
+    r.reasoning_effort = Some(ReasoningEffort::High);
+    assert_eq!(r.thinking_switch(), Some(true));
+}

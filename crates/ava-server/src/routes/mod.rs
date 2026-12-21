@@ -43,6 +43,7 @@ pub mod tts;
 pub mod uploads;
 pub mod welcome;
 pub mod workflow;
+pub mod worktrees;
 
 pub use a2a::*;
 pub use agent_teams::*;

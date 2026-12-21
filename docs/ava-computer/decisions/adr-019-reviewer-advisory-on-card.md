@@ -4,8 +4,9 @@ description: reviewer 从审批主路径移出，只在确定要弹卡时运行�
 keywords: ADR, AI 审核, reviewer, 审批降级, fail-closed, 30s 超时, 建议默认项
 author: AI 助手
 date: 2026-12-18
-status: review
+status: superseded
 category: decisions
+superseded-by: ../../ava-server/decisions/adr-020-auto-review-gatekeeper.md
 ---
 
 # ADR-019：AI 审核器退为「弹卡建议器」
@@ -14,6 +15,9 @@ category: decisions
 
 提议（proposed）。**实现进度：D1–D5 已全部落地**（`suggest` 字段、5s 超时、`AI 审核未完成：` 前缀、不再放行/阻断），
 单测覆盖 Approve/Deny/Escalate 三路；真实冒烟（关供应商 → ≤5s 弹卡）待网关连通性恢复后回归，通过即转 `accepted`。
+**已被 [ADR-020](../../ava-server/decisions/adr-020-auto-review-gatekeeper.md) 替代（2026-12-20）**：
+建议式审核不参与弹卡决策，「减少审批请求频率」的初衷落空，AI 审核恢复为授权闸门（allow 自动放行、deny 弹卡建议拒绝）。
+本 ADR 保留作为历史记录，5s 超时与「AI 审核未完成：」降级文案由 ADR-020 继续沿用。
 生效范围：`Auto` 档下电脑操作类调用的 AI 审核行为；落地载体
 `crates/ava-server/src/approval/reviewer.rs` 与 `crates/ava-server/src/bridges/approval.rs`。
 与 [ADR-018](adr-018-app-level-trust-for-computer-ops.md) 配套：应用级托管消除大部分卡片，本决策决定剩下的卡片怎么弹。

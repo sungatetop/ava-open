@@ -172,10 +172,12 @@ export const StepRow = memo(function StepRow({ message }: { message: Message }) 
             <Glyph size={13} className={glyphClass} />
           )}
         </span>
-        <span className="min-w-0 flex-1 break-all text-[length:var(--wl-step-size)] leading-[1.6]">
+        {/* 单行显示（对齐 dsh 步骤行）：长路径/长命令一律省略号截断，不换行；
+            完整内容经 Tooltip 悬停查看，路径类仍可点击在 Canvas 打开。 */}
+        <span className="min-w-0 flex-1 truncate text-[length:var(--wl-step-size)] leading-[1.6]">
           <span className="text-[var(--color-text-secondary)]">{pre}</span>
           {objClickable ? (
-            <Tooltip content={filePath} variant="multiline" side="top">
+            <Tooltip content={filePath} variant="multiline" side="top" wrapperClassName="inline">
               <span
                 onClick={(e) => {
                   e.stopPropagation();
@@ -187,16 +189,25 @@ export const StepRow = memo(function StepRow({ message }: { message: Message }) 
               </span>
             </Tooltip>
           ) : (
-            <span className="text-[var(--color-text-secondary)]">{obj}</span>
+            <Tooltip content={obj} variant="multiline" side="top" wrapperClassName="inline">
+              <span className="text-[var(--color-text-secondary)]">{obj}</span>
+            </Tooltip>
           )}
           {post && <span className="text-[var(--color-text-secondary)]">{post}</span>}
         </span>
 
-        {/* AI 审核标记（Auto 档 Critical 调用）：行尾小色块——放行绿 / 拒绝红，
-            审核意见悬停提示，不展开成长文本行。 */}
+        {/* AI 审核闸门标记（ADR-020）：行尾小色块——放行绿 / 拒绝红 / 未完成警示黄，
+            风险级别与审核意见悬停提示，不展开成长文本行。 */}
         {message.aiReviewed && (
           <Tooltip
-            content={message.aiReviewed.reason ? `AI 审核：${message.aiReviewed.reason}` : "AI 审核"}
+            content={
+              [
+                message.aiReviewed.risk ? `风险：${message.aiReviewed.risk}` : null,
+                message.aiReviewed.reason ? message.aiReviewed.reason : null,
+              ]
+                .filter(Boolean)
+                .join(" · ") || "AI 审核"
+            }
             variant="multiline"
             side="top"
             wrapperClassName="inline-flex shrink-0"
@@ -205,10 +216,16 @@ export const StepRow = memo(function StepRow({ message }: { message: Message }) 
               className={`shrink-0 rounded-sm px-1 text-[length:var(--wl-meta-size)] leading-[1.6] ${
                 message.aiReviewed.decision === "deny"
                   ? "bg-[var(--color-error-subtle)] text-[var(--color-error)]"
-                  : "bg-[var(--color-success-subtle)] text-[var(--color-success)]"
+                  : message.aiReviewed.decision === "failed"
+                    ? "bg-[var(--color-warning-subtle)] text-[var(--color-warning)]"
+                    : "bg-[var(--color-success-subtle)] text-[var(--color-success)]"
               }`}
             >
-              AI审核
+              {message.aiReviewed.decision === "allow"
+                ? "AI放行"
+                : message.aiReviewed.decision === "deny"
+                  ? "AI拒绝"
+                  : "AI未完成"}
             </span>
           </Tooltip>
         )}

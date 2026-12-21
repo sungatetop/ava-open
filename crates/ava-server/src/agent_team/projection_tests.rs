@@ -40,6 +40,7 @@ fn member(member_id: &str, session_id: Option<&str>) -> TeamMember {
         role: MemberRole::Participant,
         background: String::new(),
         agent_id: None,
+        model: None,
         is_leader: false,
         session_id: session_id.map(str::to_string),
         phase: MemberPhase::Active,

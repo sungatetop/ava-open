@@ -273,10 +273,14 @@ fn spawn_agent_definition_lists_catalog_types_dynamically() {
     assert!(description.contains("`general-purpose`:"));
     assert!(description.contains("`code-review`: Reviews code for bugs and best practices."));
 
-    // schema 放宽为 string，无硬编码 enum；未知类型由宿主 catalog 兜底。
+    // 目录非空时 schema 带 enum 约束（未知类型在 schema 层即被拦截；宿主兜底保留），
+    // 枚举值覆盖内置 + 自定义类型。
     let subagent_type = &def.input_schema["properties"]["subagentType"];
     assert_eq!(subagent_type["type"], json!("string"));
-    assert!(subagent_type.get("enum").is_none());
+    let enum_values = subagent_type["enum"].as_array().expect("enum should exist");
+    assert!(enum_values.contains(&json!("general-purpose")));
+    assert!(enum_values.contains(&json!("code-review")));
+    assert_eq!(enum_values.len(), 7); // 6 内置 + code-review
 }
 
 #[test]

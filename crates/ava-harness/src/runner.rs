@@ -832,6 +832,7 @@ async fn request_assistant(
         thinking: config.thinking.clone(),
         reasoning_effort: ov_reasoning_effort.or(config.reasoning_effort),
         reasoning_efforts: config.reasoning_efforts.clone(),
+        thinking_format: config.thinking_format,
         cancel: cancel.clone(),
     };
 

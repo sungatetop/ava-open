@@ -163,6 +163,19 @@ mod tests;
 /// 请求前上下文变换（裁剪/压缩/注入）——策略归业务层，harness 只留端口。
 pub type TransformContext = Arc<dyn Fn(Vec<AgentMessage>) -> BoxFuture<'static, Vec<AgentMessage>> + Send + Sync>;
 
+/// 串联两个上下文变换：`inner` 先执行，`outer` 在其结果上继续（顺序敏感：
+/// 压缩在内、注入在外，压缩后的视图才进入请求）。
+///
+/// 供宿主与门面共同使用——门面注入压缩策略时用它在宿主已挂的钩子外层组合，
+/// 宿主在直调内核路径上用它把压缩挂回自己的注入组合。
+pub fn compose_transform_context(inner: TransformContext, outer: TransformContext) -> TransformContext {
+    Arc::new(move |messages| {
+        let inner = Arc::clone(&inner);
+        let outer = Arc::clone(&outer);
+        Box::pin(async move { outer(inner(messages).await).await })
+    })
+}
+
 /// 请求准备输入：请求构造前暴露给宿主的请求要素（对齐 dsh `prepareRequest`）。
 #[derive(Clone)]
 pub struct RequestPreparation {

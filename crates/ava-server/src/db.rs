@@ -125,14 +125,20 @@ impl LoginAwarePool {
     }
 }
 
-/// 登录/切号/登出后重开全部存活池中指定分区的池（分区由调用方显式传入，
+/// 登录/切号/登出后重开同数据根存活池中指定分区的池（分区由调用方显式传入，
 /// 不再按进程级 `current_user` 解析）。
+///
+/// **同数据根过滤**：只重开 `data_dir` 与 `partition` 一致的池。分区键槽位是
+/// 按池（不是按数据根）索引的，若跨数据根重开，会把别处数据根池的槽位指向
+/// 本次分区的库文件（生产只有单一数据根，行为不变；测试各自临时目录时会
+/// 串库，表现为互不相关的用例偶发断言失败）。
 pub fn prewarm(partition: &UserPartition) {
     let pools: Vec<Arc<LoginAwarePool>> = REGISTRY
         .read()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .iter()
         .filter_map(Weak::upgrade)
+        .filter(|pool| pool.data_dir.as_path() == partition.data_dir())
         .collect();
     for pool in pools {
         if let Err(e) = pool.reopen(partition) {

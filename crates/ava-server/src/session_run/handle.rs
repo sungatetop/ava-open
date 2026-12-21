@@ -401,6 +401,7 @@ impl SessionRunHandle {
                     tool_call_id: record.tool_call_id.clone(),
                     tool_name: record.tool_name.clone(),
                     decision: record.decision.clone(),
+                    risk: record.risk.clone(),
                     reason: record.reason.clone(),
                     latency_ms: record.latency_ms,
                 },

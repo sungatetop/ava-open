@@ -108,6 +108,10 @@ pub struct TeamRuntime {
     /// 扩员）中，泵不持有轮次上下文；此处以共享原子量统一盖章，`TeamMessageRead`
     /// 的 `since_turn` 直接按条目上的轮次过滤（不再用 system 条目时间戳近似）。
     current_turn: Arc<std::sync::atomic::AtomicUsize>,
+    /// 团队显示名（摘要信件组装用，启动时定格）。
+    team_name: String,
+    /// butler 回流摘要出口（ADR-010 D2）：与 `AgentTeamService` 同一实例。
+    feed: Arc<super::feed::ButlerFeed>,
 }
 
 /// 运行态内存镜像：`state` 为该团队最新状态，`last_flush` 为上次落盘时刻。
@@ -150,10 +154,12 @@ impl TeamRuntime {
     /// `only` 为 mention 定向启动的成员子集（member_id 列表）：`None` 全员启动；
     /// `Some` 仅装配被提及成员的 run 句柄（花名册/简报保持全量，被启动成员仍可见
     /// 整队并协作）。提及无一命中花名册时回退全员并落盘系统提示。
+    #[allow(clippy::too_many_arguments)]
     pub(crate) async fn start(
         team: &TeamDef,
         store: AgentTeamStore,
         sessions: Arc<crate::sessions::SessionService>,
+        feed: Arc<super::feed::ButlerFeed>,
         partition: UserPartition,
         tx: broadcast::Sender<SessionEvent>,
         running: Arc<AtomicBool>,
@@ -175,6 +181,8 @@ impl TeamRuntime {
             tx: tx.clone(),
             running: Arc::clone(&running),
             sessions: Arc::clone(&sessions),
+            team_name: team.name.clone(),
+            feed,
             partition,
             members: Arc::new(std::sync::RwLock::new(Vec::new())),
             briefings: std::collections::HashMap::new(),

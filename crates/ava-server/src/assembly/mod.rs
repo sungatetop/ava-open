@@ -17,6 +17,7 @@ mod prompt;
 pub(crate) mod interactive;
 pub(crate) mod provider;
 pub(crate) mod registry;
+pub(crate) mod runtime_ports;
 pub(crate) mod tool_search;
 pub(crate) mod tools;
 
@@ -458,6 +459,8 @@ pub async fn assemble(deps: &AssemblyDeps, input: AssemblyInput) -> Result<Assem
         if let Some(efforts) = &caps.reasoning_efforts {
             config.reasoning_efforts = Some(efforts.clone());
         }
+        // 思考开关线协议形态（per-route，ADR-001）：缺省 None → DeepSeek 形态。
+        config.thinking_format = caps.thinking_format;
         // max_tokens（输出预留）接入模型元数据：max_output_tokens 优先，
         // 缺省回退 harness 默认（32768）。旧默认 4096 会被开思考模型的
         // thinking 整段烧光，正文零产出且 Length 静默收场。

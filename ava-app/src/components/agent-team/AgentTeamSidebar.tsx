@@ -317,6 +317,7 @@ export function AgentTeamSidebar({
                       isActive || isFocused ? "text-[var(--color-accent)]/70" : "text-[var(--color-text-tertiary)]"
                     }`}>
                       {config.agent_type}
+                      {config.model ? ` · ${config.model}` : ""}
                     </span>
                   </div>
                   {isFocused && (

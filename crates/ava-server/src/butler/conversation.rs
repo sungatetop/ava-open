@@ -116,6 +116,10 @@ pub enum TeamCardMeta {
         /// 工作空间模式（缺省 teams_subdir）。
         #[serde(default, skip_serializing_if = "Option::is_none")]
         workdir_mode: Option<String>,
+        /// 发卡时绑定的工作区路径（ADR-017 D1：卡片只读，update_team 不可改；
+        /// 旧卡无字段按 None 兼容，确认时回退当前激活工作区）。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        workspace_path: Option<String>,
         /// 成员卡条目 id 列表（confirm_start 以此组装成员）。
         member_entry_ids: Vec<String>,
         /// 卡片状态：`pending` / `confirmed` / `cancelled`。

@@ -1,15 +1,17 @@
 // Git 审查（Review）视图：在 Canvas 的「审查」标签中展示工作区 git 状态、差异与提交。
+// 对齐 Qbot 的 GitView。
 import { useEffect, useState, useCallback, useMemo } from "react";
-import { GitBranch, FileDiff, History, RefreshCw } from "lucide-react";
+import { GitBranch, FileDiff, History, RefreshCw, Rocket } from "lucide-react";
 import { gitApi, GitChange, GitCommit } from "../../api/git";
 import { useChatStore } from "../../store/chatStore";
 import { Tooltip } from "../common/Tooltip";
+import { WorktreePublishPanel } from "./WorktreePublishPanel";
 
 interface GitViewProps {
   workspacePath?: string;
 }
 
-type Tab = "status" | "diff" | "log";
+type Tab = "status" | "diff" | "log" | "publish";
 
 const STATUS_LABEL: Record<string, string> = {
   " ": "未修改",
@@ -170,6 +172,7 @@ export function GitView({ workspacePath }: GitViewProps) {
     { id: "status", label: "变更", icon: <GitBranch size={13} /> },
     { id: "diff", label: "差异", icon: <FileDiff size={13} /> },
     { id: "log", label: "提交", icon: <History size={13} /> },
+    { id: "publish", label: "发布", icon: <Rocket size={13} /> },
   ];
 
   return (
@@ -308,6 +311,8 @@ export function GitView({ workspacePath }: GitViewProps) {
             ))}
           </div>
         )}
+
+        {tab === "publish" && !error && <WorktreePublishPanel workspacePath={workspacePath ?? ""} />}
       </div>
     </div>
   );

@@ -149,23 +149,42 @@ fn workspace_write_allows_preexisting_file_modify_and_delete() {
 }
 
 #[test]
-fn workspace_write_allows_os_temp_scratch_write_and_delete() {
-    // 写根 = 工作区 + 专用 scratch 根 `<OS temp>/ava-scratch`（对齐 dsh 的
-    // workspace + /tmp 口径）：cwd 在工作区、目标在 scratch 根，写/删均应放行。
-    let dir = temp_dir("scratch_ws");
-    std::fs::create_dir_all(crate::scratch_root()).unwrap();
-    let target = crate::scratch_root().join(format!("probe_{}.txt", std::process::id()));
-    let command = format!("Set-Content -Path '{}' -Value hi", target.display());
-    let write = run_sandboxed(&request(SandboxMode::WorkspaceWrite, dir.clone(), &command)).expect("run_sandboxed");
-    assert!(!write.sandbox_denied, "scratch 根内写不应被拒（scratch 归宿）: {write:?}");
+fn workspace_write_allows_arbitrary_temp_subdir_write_and_delete() {
+    // 写根 = 工作区 + 整个 OS 临时目录（「临时工作目录」口径）：cwd 在工作区、
+    // 目标在 temp 既有子树与新建子树中，写/删均应放行——grant_write_acl 的
+    // 可继承 ACE 会同步传播到既有后代，新建子项自动继承（SetNamedSecurityInfoW
+    // 传播语义，2026-12 实测）。回归：曾仅授权专用 scratch 根 <temp>/ava-scratch，
+    // 写 temp 其他子目录被拒。
+    let dir = temp_dir("temp_ws");
+    let probe_root = std::env::temp_dir().join(format!("ava_sandbox_probe_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&probe_root);
+    // 测试进程先建既有子树（用户 token），验证授权 temp 根后 ACE 传播到位。
+    std::fs::create_dir_all(&probe_root).unwrap();
+    // 既有子树：写 + 删。
+    let existing = probe_root.join(format!("probe_{}.txt", std::process::id()));
+    let write_command = format!("Set-Content -Path '{}' -Value hi", existing.display());
+    let write = run_sandboxed(&request(SandboxMode::WorkspaceWrite, dir.clone(), &write_command)).expect("run_sandboxed");
+    assert!(!write.sandbox_denied, "temp 既有子树内写不应被拒: {write:?}");
     assert_eq!(write.exit_code, 0, "write stderr: {}", write.stderr);
-    assert!(target.is_file(), "scratch 文件应已创建");
-    let remove_command = format!("Remove-Item -Path '{}'", target.display());
+    assert!(existing.is_file(), "temp 文件应已创建");
+    let remove_command = format!("Remove-Item -Path '{}'", existing.display());
     let remove = run_sandboxed(&request(SandboxMode::WorkspaceWrite, dir.clone(), &remove_command)).expect("run_sandboxed");
-    assert!(!remove.sandbox_denied, "scratch 根内删除不应被拒: {remove:?}");
+    assert!(!remove.sandbox_denied, "temp 内删除不应被拒: {remove:?}");
     assert_eq!(remove.exit_code, 0, "remove stderr: {}", remove.stderr);
-    assert!(!target.exists(), "scratch 文件应已删除");
+    assert!(!existing.exists(), "temp 文件应已删除");
+    // 新建子树：目录创建 + 内层文件写入（验证可继承 ACE 对新建后代生效）。
+    let fresh_sub = probe_root.join("fresh_sub");
+    let fresh_command = format!(
+        "New-Item -ItemType Directory -Force -Path '{}' | Out-Null; Set-Content -Path '{}' -Value hi",
+        fresh_sub.display(),
+        fresh_sub.join("inner.txt").display()
+    );
+    let fresh = run_sandboxed(&request(SandboxMode::WorkspaceWrite, dir.clone(), &fresh_command)).expect("run_sandboxed");
+    assert!(!fresh.sandbox_denied, "temp 新建子树写不应被拒: {fresh:?}");
+    assert_eq!(fresh.exit_code, 0, "fresh stderr: {}", fresh.stderr);
+    assert!(fresh_sub.join("inner.txt").is_file(), "新建子树内文件应已创建");
     let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&probe_root);
 }
 
 #[test]

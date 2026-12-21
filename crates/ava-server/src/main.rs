@@ -363,7 +363,7 @@ async fn main() {
             std::process::exit(1);
         });
         let base_url = std::env::var("AVA_ACP_BASE_URL")
-            .unwrap_or_else(|_| "http://172.17.114.48/v1".to_string());
+            .unwrap_or_else(|_| "http://127.0.0.1/v1".to_string());
         let api_key = std::env::var("AVA_ACP_API_KEY").unwrap_or_default();
         state.sessions.register_fallback_provider(
             "acp-stdio",
@@ -1349,6 +1349,7 @@ async fn build_state(
         let seat_for_switch = Arc::clone(&seat_slot);
         let sessions_for_switch = Arc::clone(&sessions);
         let channels_for_switch = Arc::clone(&channels);
+        let agent_teams_for_switch = Arc::clone(&agent_teams);
         auth.set_on_identity_switch(Arc::new(move |partition: &UserPartition| {
             // 分区由刷新链路显式传入（不再读进程级当前用户）。
             let records = models_for_switch.list(partition);
@@ -1380,9 +1381,10 @@ async fn build_state(
                 if let Some(owner) = owner {
                     let sessions = Arc::clone(&sessions_for_switch);
                     let channels = Arc::clone(&channels_for_switch);
+                    let agent_teams = Arc::clone(&agent_teams_for_switch);
                     tokio::spawn(async move {
                         if let Err(e) =
-                            ava_server::butler::activation::activate(&sessions, &channels, owner)
+                            ava_server::butler::activation::activate(&sessions, &channels, &agent_teams, owner)
                                 .await
                         {
                             // 失败已在 activate 内落座位状态并广播 butler_activation 事件
@@ -1410,7 +1412,8 @@ async fn build_state(
                 let changed = seat_slot.bind(Some(Arc::clone(&owner)));
                 if changed {
                     if let Err(e) =
-                        ava_server::butler::activation::activate(&sessions, &channels, owner).await
+                        ava_server::butler::activation::activate(&sessions, &channels, &agent_teams, owner)
+                            .await
                     {
                         // 失败已在 activate 内落座位状态并广播事件（UX 评审 P0-1）。
                         tracing::warn!(%e, "启动恢复 butler 激活失败");
@@ -2257,6 +2260,8 @@ fn build_router(state: SharedState) -> Router {
         .merge(routes::uploads::router())
         // 智能体头像上传与读取（落盘 <data_dir>/avatars/，AgentDef.avatar 存相对 URL）。
         .merge(routes::agent_avatars::router())
+        // 宿主持信发布（ADR-001 D2）：发布 worktree 到 origin + 收据查询。
+        .merge(routes::worktrees::router())
         .nest_service(
             "/v1/files/static",
             tower_http::services::ServeDir::new(&state.workspace_root),

@@ -28,7 +28,9 @@ type BackendBox = Box<dyn ObserverBackend>;
 #[derive(Default)]
 struct Registry {
     backends: HashMap<&'static str, BackendBox>,
-    active: Option<&'static str>,
+    /// 活动后端名（拥有所有权：`set_active_observer_backend` 接受任意 `&str`，
+    /// 用 `String` 避免旧实现的 `to_owned().leak()` 每次切换都泄漏一块内存）。
+    active: Option<String>,
 }
 
 
@@ -44,7 +46,7 @@ fn with_registry<T>(f: impl FnOnce(&mut Registry) -> T) -> T {
 pub fn register_observer_backend(backend: Box<dyn ObserverBackend>) {
     with_registry(|reg| {
         if reg.active.is_none() {
-            reg.active = Some(backend.name());
+            reg.active = Some(backend.name().to_owned());
         }
         reg.backends.insert(backend.name(), backend);
     });
@@ -54,7 +56,7 @@ pub fn register_observer_backend(backend: Box<dyn ObserverBackend>) {
 pub fn set_active_observer_backend(name: &str) -> Result<(), String> {
     with_registry(|reg| {
         if reg.backends.contains_key(name) {
-            reg.active = Some(name.to_owned().leak());
+            reg.active = Some(name.to_owned());
             Ok(())
         } else {
             Err(format!("Observer backend \"{name}\" is not registered"))
@@ -63,8 +65,8 @@ pub fn set_active_observer_backend(name: &str) -> Result<(), String> {
 }
 
 /// 取活动后端名。
-pub fn active_backend_name() -> Option<&'static str> {
-    with_registry(|reg| reg.active)
+pub fn active_backend_name() -> Option<String> {
+    with_registry(|reg| reg.active.clone())
 }
 
 /// 列出后端名。
@@ -84,7 +86,7 @@ pub fn analyze_with_active_backend(
     ctx: &ObserverBackendContext,
 ) -> Result<Vec<InstinctCandidate>, String> {
     with_registry(|reg| {
-        let name = reg.active.ok_or_else(|| {
+        let name = reg.active.as_deref().ok_or_else(|| {
             "No observer backend is active — register one before analyzing".to_string()
         })?;
         let backend = reg

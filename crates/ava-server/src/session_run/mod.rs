@@ -10,6 +10,7 @@
 
 pub(crate) mod changes;
 mod compaction;
+mod driver;
 mod event;
 mod handle;
 mod hooks;
@@ -44,13 +45,12 @@ use ava_harness::hooks::{
     RunBoundaryHook, TurnSnapshot,
 };
 use ava_harness::message::{AgentMessage, AssistantMessage, StopReason, UserMessage};
-use ava_harness::stream::LlmStream;
 use ava_harness::tool::AgentTool;
 use ava_harness::tools::wrap_system_reminder;
 use ava_harness::transcript::next_uuid;
 use ava_harness::{
-    run_agent_loop, run_agent_loop_continue, run_agent_loop_resident, AgentContext, AgentEvent,
-    AgentToolResult, Inbox, LoopConfig, ToolFailure, ToolProgressFn, TurnReason,
+    AgentContext, AgentEvent, AgentToolResult, Inbox, LoopConfig, ResolvedModel, ToolFailure,
+    ToolProgressFn, TurnReason,
 };
 use ava_providers::{InputContentBlock, ReasoningEffort, ToolCall, ToolDefinition};
 use ava_telemetry::SessionTraceAnchor;
@@ -66,7 +66,7 @@ use crate::sessions::continuation::goal_round_run_input;
 use crate::sessions::BusyKind;
 use ava_harness::compaction::{
     append_context_switch_notice, estimate_overhead, parse_input_limit_from_error,
-    CompactionStrategy, WindowOverrideRecord,
+    WindowOverrideRecord,
 };
 
 use hooks::{HookWiring, SessionStartHooksOutcome};
@@ -213,8 +213,9 @@ pub(crate) struct AssembledRun {
     config: LoopConfig,
     /// 本轮取消令牌（run 级；`cancel_run` 置位中止本轮）。
     cancel: CancellationToken,
-    /// LLM 流。
-    llm: Arc<dyn LlmStream>,
+    /// 已解析模型产物（`llm` 流、视觉门控与模型名同源；门面入参直传
+    /// `resolved`，不重新推断）。
+    resolved: ResolvedModel,
     /// 本轮复合事件汇（transcript 落盘 + WS 广播 + 子代理合成 + 技能观察）。
     sink: Arc<RunSink>,
 }
@@ -376,7 +377,7 @@ async fn resident_self_heal(
     config: &LoopConfig,
     context: &mut AgentContext,
     cancel: &CancellationToken,
-    llm: &Arc<dyn LlmStream>,
+    resolved: &ResolvedModel,
 ) {
     let Some(compaction) = &handle.compaction else {
         return;
@@ -401,7 +402,15 @@ async fn resident_self_heal(
         context.messages.pop();
     }
     let _ = compaction.compact_now(&context.messages).await;
-    let _ = run_agent_loop_continue(context, config, cancel, Arc::clone(llm), sink.sink()).await;
+    let _ = driver::run_continue_loop(driver::ContinueRun {
+        handle,
+        context,
+        config,
+        cancel,
+        resolved,
+        sink: Arc::clone(sink),
+    })
+    .await;
     if sink.take_pending_self_heal().is_some() {
         emit_model_error_terminal(
             sink,
@@ -988,7 +997,7 @@ impl SessionRunHost {
             mut context,
             config,
             cancel,
-            llm,
+            resolved,
             sink,
         } = self
             .assemble_run(
@@ -1015,6 +1024,8 @@ impl SessionRunHost {
                 anchor.set_parent_of(&run_span);
             }
         }
+        // 主循环经 harness 门面装配（`session_run::driver`）：宿主注入端口与
+        // 已解析产物，装配归属见 `docs/decisions/adr-002-main-session-adopts-agent-runtime.md`。
         tokio::spawn(async move {
             // panic 兜底：guard 在 Drop 中补做忙碌表/活跃令牌清理（unwind 亦覆盖）。
             let cleanup = RunCleanupGuard {
@@ -1022,14 +1033,15 @@ impl SessionRunHost {
                 handle: Arc::clone(&cleanup_handle),
                 sid: sid.clone(),
             };
-            let run = AssertUnwindSafe(run_agent_loop(
+            let run = AssertUnwindSafe(driver::run_session_loop(driver::LoopRun {
+                handle: &cleanup_handle,
                 prompts,
-                &mut context,
-                &config,
-                &cancel,
-                Arc::clone(&llm),
-                sink.sink(),
-            ))
+                context: &mut context,
+                config: &config,
+                cancel: &cancel,
+                resolved: &resolved,
+                sink: Arc::clone(&sink),
+            }))
             .catch_unwind()
             .await;
             match run {
@@ -1094,9 +1106,14 @@ impl SessionRunHost {
                                         context.messages.pop();
                                     }
                                     let _ = compaction.compact_now(&context.messages).await;
-                                    let _ = run_agent_loop_continue(
-                                        &mut context, &config, &cancel, llm, sink.sink(),
-                                    )
+                                    let _ = driver::run_continue_loop(driver::ContinueRun {
+                                        handle: &cleanup_handle,
+                                        context: &mut context,
+                                        config: &config,
+                                        cancel: &cancel,
+                                        resolved: &resolved,
+                                        sink: Arc::clone(&sink),
+                                    })
                                     .await;
                                     // 残留兜底（最多一次自愈）：续跑仍 prompt_too_long
                                     // → sink 再次挂起并吞终态 → 合成显式错误终态。
@@ -1666,11 +1683,10 @@ impl SessionRunHost {
             .push(Arc::new(listeners::HookRunnerListener::new(Arc::clone(
                 &wiring,
             ))));
-        // transform_context：压缩变换（inner）先 → 钩子 contexts 注入（drain
-        // pending 落盘 + injected 重放）。
-        config.hooks.transform_context = Some(
-            wiring.compose_transform(handle.compaction.as_ref().map(CompactionStrategy::hook)),
-        );
+        // transform_context：仅钩子 contexts 注入（drain pending 落盘 + injected
+        // 重放）。压缩变换不在此手挂：由门面 `with_compaction` 组合到本钩子内层，
+        // 恰好挂一次（ADR-003）。
+        config.hooks.transform_context = Some(wiring.compose_transform());
         // 实际请求输出预留（dsh 对齐 compaction-basic「token 预算一律排除实际
         // 请求的输出预留」）：config.max_tokens 定型后写入压缩策略，阈值 /
         // 保留窗分母据此扣减——请求侧全额透传 max_output_tokens（如 131072）
@@ -1795,12 +1811,15 @@ impl SessionRunHost {
             }) as RunBoundaryHook);
         }
 
+        // 已解析产物派生（门面入参直传 `resolved`；同一 provider 的 Arc 克隆，
+        // 不新建第二个 provider 实例）。
+        let resolved = crate::assembly::runtime_ports::resolved_model(&output.resolved);
         Ok(AssembledRun {
             prompts,
             context: output.context,
             config,
             cancel,
-            llm: output.llm,
+            resolved,
             sink,
         })
     }
@@ -1911,20 +1930,21 @@ impl SessionRunHost {
             mut context,
             config,
             cancel,
-            llm,
+            resolved,
             sink,
         } = self
             .assemble_run(&sid, &handle, input, Some(Arc::clone(driver)), None)
             .await?;
         *handle.active.lock().unwrap_or_else(PoisonError::into_inner) = Some(cancel.clone());
-        let run = AssertUnwindSafe(run_agent_loop_resident(
+        let run = AssertUnwindSafe(driver::run_resident_loop(driver::ResidentRun {
+            handle: &handle,
             prompts,
-            &mut context,
-            &config,
-            &cancel,
-            Arc::clone(&llm),
-            sink.sink(),
-        ))
+            context: &mut context,
+            config: &config,
+            cancel: &cancel,
+            resolved: &resolved,
+            sink: Arc::clone(&sink),
+        }))
         .catch_unwind()
         .instrument(run_span)
         .await;
@@ -1967,7 +1987,15 @@ impl SessionRunHost {
                 if output.reason == TurnReason::Error {
                     // reactive 静默自愈（prompt_too_long 压缩续跑）；续跑收尾
                     // 由内核发射 AgentEnd，记忆经 `on_run_boundary` 钩子触发。
-                    resident_self_heal(&handle, &sink, &config, &mut context, &cancel, &llm).await;
+                    resident_self_heal(
+                        &handle,
+                        &sink,
+                        &config,
+                        &mut context,
+                        &cancel,
+                        &resolved,
+                    )
+                    .await;
                 }
                 if cancel.is_cancelled() {
                     resident::RunExit::Cancelled

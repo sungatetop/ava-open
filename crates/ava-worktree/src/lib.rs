@@ -13,10 +13,14 @@
 
 pub mod git;
 pub mod manager;
+pub mod publish;
 pub mod session;
 pub mod slug;
 
 pub use manager::{ChangeSummary, WorktreeManager};
+pub use publish::{
+    HostCredential, PublishInput, PublishOutcome, RejectionReason, publish, validate_publish_branch,
+};
 pub use session::WorktreeSession;
 pub use slug::validate_slug;
 
@@ -25,6 +29,8 @@ pub use slug::validate_slug;
 pub enum WorktreeError {
     #[error("invalid slug: {0}")]
     InvalidSlug(String),
+    #[error("invalid publish request: {0}")]
+    InvalidPublish(String),
     #[error("not a git repository at {0}")]
     NotARepository(String),
     #[error("git command failed ({cmd}): {stderr}")]

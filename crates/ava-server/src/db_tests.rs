@@ -9,7 +9,7 @@ use std::path::PathBuf;
 
 use ava_harness::transcript::UserPartition;
 
-use super::{close_all_pools_for, init_db};
+use super::{close_all_pools_for, init_db, prewarm};
 
 /// 建独立临时目录，返回目录路径。
 fn setup(name: &str) -> PathBuf {
@@ -118,4 +118,33 @@ fn close_all_pools_keeps_partition_pools() {
         .query_row("SELECT v FROM marker", [], |r| r.get(0))
         .unwrap();
     assert_eq!(val, "keep");
+}
+
+/// 跨数据根隔离：`prewarm` 只重开与分区同数据根的池。
+///
+/// 回归：分区键槽位按池索引，若跨数据根重开，别处数据根（测试各自临时目录）
+/// 的池会把槽位指向本次分区的库文件，导致互不相关的用例并行时串库偶发失败。
+#[test]
+#[serial]
+fn prewarm_is_scoped_to_same_data_dir() {
+    let dir_a = setup("prewarm_a");
+    let dir_b = setup("prewarm_b");
+    let pool_b = init_db(&dir_b).unwrap();
+    // B 数据根的公共根库写入标记。
+    pool_b
+        .get_in(&UserPartition::public(&dir_b))
+        .unwrap()
+        .execute_batch("CREATE TABLE marker(v TEXT); INSERT INTO marker VALUES ('from-b');")
+        .unwrap();
+
+    // 另一数据根 A 登录触发 prewarm。
+    prewarm(&UserPartition::public(&dir_a));
+
+    // B 的公共根池仍指向 B 的库文件：标记可读（未被重绑到 A 的库）。
+    let val: String = pool_b
+        .get_in(&UserPartition::public(&dir_b))
+        .unwrap()
+        .query_row("SELECT v FROM marker", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(val, "from-b", "跨数据根的池不应被 prewarm 重绑");
 }

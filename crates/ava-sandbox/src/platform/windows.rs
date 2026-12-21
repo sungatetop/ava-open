@@ -2,9 +2,11 @@
 //!
 //! 策略（对齐 dsh `SandboxMode` 执行时强制）：
 //! - `read-only`：受限 token（`WRITE_RESTRICTED` + 禁最高权限）+ 默认 DACL 仅授
-//!   logon/everyone 只读，任何文件写被 OS 拒绝 → `sandbox_denied`。
-//! - `workspace-write`：受限 token + 仅对 `cwd` 追加 grant-write ACL（默认 DACL
-//!   已拒写），越界写被 OS 拒绝 → `sandbox_denied`。
+//!   logon/everyone 只读，OS temp 之外的文件写被 OS 拒绝 → `sandbox_denied`
+//!   （OS temp 根的 grant-write ACL 是 workspace-write 授权的持久产物，temp 内
+//!   写不拒——临时目录按「临时工作目录」豁免）。
+//! - `workspace-write`：受限 token + 仅对 `cwd` 与 OS 临时目录根追加 grant-write
+//!   ACL（默认 DACL 已拒写），其余越界写被 OS 拒绝 → `sandbox_denied`。
 //! - `danger-full-access`：直接以当前权限 spawn，不做隔离。
 
 use std::collections::HashMap;
@@ -19,10 +21,11 @@ use windows_sys::Win32::Security::Authorization::{
 };
 use windows_sys::Win32::Security::{
     AdjustTokenPrivileges, CONTAINER_INHERIT_ACE, CopySid, CreateRestrictedToken, CreateWellKnownSid,
-    GetLengthSid, GetTokenInformation, LookupPrivilegeValueW, OBJECT_INHERIT_ACE, SetTokenInformation,
-    ACL, DACL_SECURITY_INFORMATION, SID_AND_ATTRIBUTES, TOKEN_ADJUST_DEFAULT,
-    TOKEN_ADJUST_PRIVILEGES, TOKEN_ADJUST_SESSIONID, TOKEN_ASSIGN_PRIMARY, TOKEN_DUPLICATE,
-    TOKEN_GROUPS, TOKEN_PRIVILEGES, TOKEN_QUERY, TokenDefaultDacl, TokenGroups,
+    EqualSid, GetAce, GetLengthSid, GetTokenInformation, LookupPrivilegeValueW, OBJECT_INHERIT_ACE,
+    SetTokenInformation, ACCESS_ALLOWED_ACE, ACE_HEADER, ACL, DACL_SECURITY_INFORMATION,
+    SID_AND_ATTRIBUTES, TOKEN_ADJUST_DEFAULT, TOKEN_ADJUST_PRIVILEGES, TOKEN_ADJUST_SESSIONID,
+    TOKEN_ASSIGN_PRIMARY, TOKEN_DUPLICATE, TOKEN_GROUPS, TOKEN_PRIVILEGES, TOKEN_QUERY,
+    TokenDefaultDacl, TokenGroups,
 };
 use windows_sys::Win32::System::JobObjects::{
     AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
@@ -124,7 +127,9 @@ fn execute_isolated(request: &SandboxExecRequest) -> Result<SandboxExecResult, S
     match request.mode {
         SandboxMode::ReadOnly => {
             // 默认 DACL 已拒写（restricted token 的 DACL 只含 logon/everyone 只读），
-            // 无需额外 ACL；写操作会被 OS 拒绝。
+            // 无需额外 ACL；temp 之外的写操作会被 OS 拒绝。OS temp 根的 grant-write
+            // ACL 是 workspace-write 授权的持久产物，只读模式下 temp 内写不拒
+            // ——临时目录按「临时工作目录」豁免（与既有 scratch 根豁免同因）。
         }
         SandboxMode::WorkspaceWrite => {
             // 授权对象须覆盖全部 restricting SID（logon + Everyone）：WRITE_RESTRICTED
@@ -134,15 +139,16 @@ fn execute_isolated(request: &SandboxExecRequest) -> Result<SandboxExecResult, S
             let everyone = unsafe { world_sid()? };
             let psid_everyone = everyone.as_ptr() as *mut c_void;
             unsafe { grant_write_acl(&request.cwd, &[psid_logon, psid_everyone])? };
-            // 写根对齐 dsh workspace-write 的「workspace + /tmp」口径：scratch 产物
-            // 有确定归宿、写/删不触发沙箱拒绝（与审批免审通道的影响面口径一致）。
-            // 不直接授权整个 OS temp 根——SetNamedSecurityInfoW 会把 ACE 传播到
-            // 全部既有后代，temp 树大（其它应用成千上万文件）且具侵入性；改授权
-            // 专用 scratch 根，由沙箱侧保证存在。
-            let scratch_root = crate::scratch_root();
-            std::fs::create_dir_all(&scratch_root)
-                .map_err(|error| format!("failed to create scratch root {}: {error}", scratch_root.display()))?;
-            unsafe { grant_write_acl(&scratch_root, &[psid_logon, psid_everyone])? };
+            // 写根对齐 dsh workspace-write 的「workspace + /tmp」口径：整个 OS 临时
+            // 目录就是「临时工作目录」，一次性脚本/探针/中间产物可能落在其任意
+            // 子目录（含其它工具创建的、尚不存在的目录）。grant_write_acl 幂等
+            // （DACL 已含等价 ACE 则跳过）：SetNamedSecurityInfoW 会把可继承 ACE
+            // 传播到全部既有后代，temp 树大（数万条目），不幂等会导致每次执行
+            // 都做一次全树重写传播。
+            let temp_root = std::env::temp_dir();
+            std::fs::create_dir_all(&temp_root)
+                .map_err(|error| format!("failed to create temp root {}: {error}", temp_root.display()))?;
+            unsafe { grant_write_acl(&temp_root, &[psid_logon, psid_everyone])? };
         }
         SandboxMode::DangerFullAccess => unreachable!("handled in run_sandboxed"),
     }
@@ -676,21 +682,86 @@ unsafe fn enable_privilege(h_token: HANDLE, name: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// 对 `path` 追加 grant-write ACE（workspace-write 可写根授权）。
+/// 对 `path` 追加 grant-write ACE（workspace-write 可写根授权），仅补 DACL 中
+/// 尚未含等价 ACE 的 trustee（幂等）。
 ///
 /// 授权对象必须是 restricted token 的 **restricting SID 全集**（logon SID +
 /// Everyone S-1-1-0，而非账号名 SID）：access check 要求每个 restricting SID
 /// 对目标路径同时 GRANT write，账号名 SID 不在 restricting 列表里，授权它无效。
+///
+/// 幂等的必要性：workspace-write 每次执行都会对写根调用本函数，而
+/// SetNamedSecurityInfoW 会把可继承 ACE 传播到全部既有后代——OS temp 树大
+/// （数万条目），DACL 已含等价 ACE 时必须跳过，否则每次执行都全树重写传播。
 ///
 /// # Safety
 /// `psids` 必须指向合法 SID。
 unsafe fn grant_write_acl(path: &Path, psids: &[*mut c_void]) -> Result<(), String> {
     let write_mask =
         FILE_WRITE_DATA | FILE_WRITE_ATTRIBUTES | FILE_WRITE_EA | FILE_APPEND_DATA | DELETE | WRITE_DAC | WRITE_OWNER;
-    for psid in psids {
-        unsafe { add_ace(path, write_mask, *psid)? };
+    let mut missing: Vec<*mut c_void> = Vec::new();
+    for &psid in psids {
+        if !unsafe { dacl_grants_write(path, write_mask, psid)? } {
+            missing.push(psid);
+        }
+    }
+    if missing.is_empty() {
+        return Ok(());
+    }
+    for psid in missing {
+        unsafe { add_ace(path, write_mask, psid)? };
     }
     Ok(())
+}
+
+/// DACL 是否已含对 `psid` 覆盖 `mask` 的 allow ACE（且带目录/文件继承标志）。
+///
+/// # Safety
+/// `psid` 必须指向合法 SID。
+unsafe fn dacl_grants_write(path: &Path, mask: u32, psid: *mut c_void) -> Result<bool, String> {
+    let wpath = to_wide(path);
+    let mut p_dacl: *mut ACL = std::ptr::null_mut();
+    let mut p_sd: *mut c_void = std::ptr::null_mut();
+    let code = unsafe {
+        GetNamedSecurityInfoW(
+            wpath.as_ptr(),
+            SE_FILE_OBJECT,
+            DACL_SECURITY_INFORMATION,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            &mut p_dacl,
+            std::ptr::null_mut(),
+            &mut p_sd,
+        )
+    };
+    if code != windows_sys::Win32::Foundation::ERROR_SUCCESS {
+        return Err(format!("GetNamedSecurityInfoW failed for {}: {code}", path.display()));
+    }
+    let mut granted = false;
+    // GetAce 索引越界返回 0，逐项迭代到失败即可，无需再查 ACL_SIZE_INFORMATION。
+    let mut index: u32 = 0;
+    loop {
+        let mut p_ace: *mut c_void = std::ptr::null_mut();
+        if unsafe { GetAce(p_dacl, index, &mut p_ace) } == 0 {
+            break;
+        }
+        index += 1;
+        let header = unsafe { &*(p_ace as *const ACE_HEADER) };
+        // 0 = ACCESS_ALLOWED_ACE_TYPE（windows-sys 0.59 未导出该常量）。
+        if header.AceType != 0 {
+            continue;
+        }
+        let ace = unsafe { &*(p_ace as *const ACCESS_ALLOWED_ACE) };
+        let inherit_flags = (CONTAINER_INHERIT_ACE | OBJECT_INHERIT_ACE) as u8;
+        let inherits = ace.Header.AceFlags & inherit_flags == inherit_flags;
+        let psid_ace = &ace.SidStart as *const _ as *mut c_void;
+        let matches = ace.Mask & mask == mask && inherits && unsafe { EqualSid(psid_ace, psid) } != 0;
+        if matches {
+            granted = true;
+            break;
+        }
+    }
+    unsafe { local_free(p_sd) };
+    Ok(granted)
 }
 
 unsafe fn add_ace(path: &Path, mask: u32, psid_trustee: *mut c_void) -> Result<(), String> {

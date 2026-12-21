@@ -610,6 +610,7 @@ async fn session_memory_tools_use_session_workspace() {
             /*todo_store_path*/ None,
             /*approver_override*/ None,
             /*steering_override*/ None,
+            /*model_override*/ None,
         )
         .await
         .unwrap();
@@ -661,6 +662,91 @@ async fn session_memory_tools_use_session_workspace() {
     assert!(path_a.exists() && path_b.exists());
     assert!(!path_a.starts_with(&root_b.root));
     assert!(!path_b.starts_with(&root_a.root));
+}
+
+/// 成员级模型覆盖（ADR-013 D2）：`build_run_handle` 的 `model_override` 非空时
+/// 取代默认模型解析（`deps.default_model` 随之切换）；不可用模型给出成员模型
+/// 专属错误文案。
+#[tokio::test]
+async fn build_run_handle_model_override_replaces_default() {
+    let svc = test_service("model_override");
+    let ws = svc.data_dir.join("ws");
+    let store = ava_harness::transcript::SessionStore::new(&svc.data_dir, &ws).unwrap();
+    let transcript = store.session(false).unwrap();
+    let sid = transcript.session_id.clone();
+    let partition = public_partition(&svc);
+
+    // 覆盖为可用模型：生效并写入 deps（工具层/请求基线同源）。
+    let handle = handle_assembly::build_run_handle(
+        &svc,
+        &partition,
+        &ws,
+        &sid,
+        "team_member",
+        transcript,
+        RegistryScope::Session,
+        vec![],
+        /*agent_name*/ None,
+        /*agent_prompt*/ None,
+        /*todo_store_path*/ None,
+        /*approver_override*/ None,
+        /*steering_override*/ None,
+        /*model_override*/ Some("  test:mock  ".into()),
+    )
+    .await
+    .unwrap();
+    assert_eq!(handle.deps.default_model, "test:mock");
+
+    // 覆盖为不可用模型：报「成员模型」专属文案（区别于默认模型错误）。
+    let transcript2 = store.session(false).unwrap();
+    let sid2 = transcript2.session_id.clone();
+    let err = handle_assembly::build_run_handle(
+        &svc,
+        &partition,
+        &ws,
+        &sid2,
+        "team_member",
+        transcript2,
+        RegistryScope::Session,
+        vec![],
+        /*agent_name*/ None,
+        /*agent_prompt*/ None,
+        /*todo_store_path*/ None,
+        /*approver_override*/ None,
+        /*steering_override*/ None,
+        /*model_override*/ Some("ghost:missing".into()),
+    )
+    .await
+    .err()
+    .expect("不可用成员模型应报错");
+    assert!(
+        err.starts_with("成员模型 ghost:missing 不可用"),
+        "unexpected error: {err}"
+    );
+
+    // 缺省覆盖：沿用默认解析链（空串/None 等价）。
+    let transcript3 = store.session(false).unwrap();
+    let sid3 = transcript3.session_id.clone();
+    let handle3 = handle_assembly::build_run_handle(
+        &svc,
+        &partition,
+        &ws,
+        &sid3,
+        "team_member",
+        transcript3,
+        RegistryScope::Session,
+        vec![],
+        /*agent_name*/ None,
+        /*agent_prompt*/ None,
+        /*todo_store_path*/ None,
+        /*approver_override*/ None,
+        /*steering_override*/ None,
+        /*model_override*/ None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(handle3.deps.default_model, "test:mock");
+    let _ = std::fs::remove_dir_all(&svc.data_dir);
 }
 
 /// 构造带 role 消息的 transcript item（branch 元数据测试用）。

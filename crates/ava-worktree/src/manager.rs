@@ -12,8 +12,32 @@ use crate::git;
 use crate::session::WorktreeSession;
 use crate::{WorktreeError, validate_slug};
 
-/// 工作区根下的 worktree 存放目录名。
-pub const WORKTREES_DIR: &str = ".claude/worktrees";
+
+
+/// 工作区根下的 worktree 存放目录名（对齐 dsh 的 `.agents/` 运行态命名空间）。
+pub const WORKTREES_DIR: &str = ".agents/worktrees";
+
+/// 状态目录名（与 worktree 池平级，避免随 worktree 删除而丢失）。
+const STATE_DIR: &str = ".agents/worktree-state";
+
+/// 旧版（claude-code 对齐遗留）worktree 池，仅用于探测告警与清理兜底。
+const LEGACY_WORKTREES_DIR: &str = ".claude/worktrees";
+
+/// 旧版状态目录（仅清理兜底时读取基线）。
+const LEGACY_STATE_DIR: &str = ".claude/worktree-state";
+
+/// 池内自隐藏 `.gitignore` 内容（不改用户仓库根 `.gitignore`）。
+const POOL_GITIGNORE: &str = "*\n";
+
+/// 确保池目录存在并写入自隐藏 `.gitignore`（已存在时不覆盖）。
+fn ensure_pool_dir(dir: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(dir)?;
+    let ignore = dir.join(".gitignore");
+    if !ignore.exists() {
+        std::fs::write(ignore, POOL_GITIGNORE)?;
+    }
+    Ok(())
+}
 
 /// 变更统计。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -61,8 +85,14 @@ impl WorktreeManager {
     }
 
     /// 直接用已知的主仓库根构造。
+    ///
+    /// 构造时尽力初始化池目录（`<repo>/.agents/worktrees` 与
+    /// `<repo>/.agents/worktree-state`，各写自隐藏 `.gitignore "*"`），并探测旧
+    /// `.claude/` 布局（存在则告警，不自动迁移）。
     pub fn new(repo_root: PathBuf) -> Self {
-        Self { repo_root }
+        let manager = Self { repo_root };
+        manager.prepare_layout();
+        manager
     }
 
     /// 主仓库根。
@@ -70,20 +100,51 @@ impl WorktreeManager {
         &self.repo_root
     }
 
-    /// worktree 存放目录：`<repo_root>/.claude/worktrees`。
+    /// worktree 存放目录：`<repo_root>/.agents/worktrees`。
     pub fn worktrees_dir(&self) -> PathBuf {
         self.repo_root.join(WORKTREES_DIR)
     }
 
-    /// 元数据目录（存于 worktrees 之外，避免随 worktree 删除而丢失）。
+    /// 元数据目录：`<repo_root>/.agents/worktree-state`（存于 worktrees 之外，
+    /// 避免随 worktree 删除而丢失）。
     fn state_dir(&self) -> PathBuf {
-        self.repo_root.join(".claude").join("worktree-state")
+        self.repo_root.join(STATE_DIR)
+    }
+
+    /// 初始化池目录（mkdir + `.gitignore "*"`）并探测旧版 `.claude/` 布局。
+    ///
+    /// 非 git 目录（无 `.git`）不做任何落盘，避免污染无关工作区。
+    fn prepare_layout(&self) {
+        if !self.repo_root.join(".git").exists() {
+            return;
+        }
+        let legacy = self.legacy_layout_present();
+        if !legacy.is_empty() {
+            let legacy_dirs: Vec<String> = legacy.iter().map(|p| p.display().to_string()).collect();
+            tracing::warn!(
+                repo = %self.repo_root.display(),
+                legacy = %legacy_dirs.join(", "),
+                "检测到旧版 .claude/ worktree 布局，不会自动迁移；请用 git worktree remove/move 迁至 .agents/"
+            );
+        }
+        // 尽力初始化：失败不阻止管理器构造（首次创建/保存状态时会再试并冒泡错误）。
+        let _ = ensure_pool_dir(&self.worktrees_dir());
+        let _ = ensure_pool_dir(&self.state_dir());
+    }
+
+    /// 返回存在的旧版 `.claude/` 布局目录列表（空表示无旧布局）。
+    fn legacy_layout_present(&self) -> Vec<PathBuf> {
+        [LEGACY_WORKTREES_DIR, LEGACY_STATE_DIR]
+            .iter()
+            .map(|dir| self.repo_root.join(dir))
+            .filter(|p| p.exists())
+            .collect()
     }
 
     /// 持久化一个 worktree 会话状态（供 `--resume` 与 agent 清理使用）。
     fn save_state(&self, session: &WorktreeSession) -> Result<(), WorktreeError> {
         let dir = self.state_dir();
-        std::fs::create_dir_all(&dir)?;
+        ensure_pool_dir(&dir)?;
         let path = dir.join(format!("{}.json", session.worktree_name));
         let bytes = serde_json::to_vec_pretty(session)
             .map_err(|e| WorktreeError::State(e.to_string()))?;
@@ -128,10 +189,22 @@ impl WorktreeManager {
         })
     }
 
-    /// 删除一个 worktree 会话状态。
+    /// 删除一个 worktree 会话状态（同时清理旧版状态文件，兼容存量）。
     fn delete_state(&self, name: &str) {
-        let path = self.state_dir().join(format!("{name}.json"));
-        let _ = std::fs::remove_file(path);
+        let file = format!("{name}.json");
+        let _ = std::fs::remove_file(self.state_dir().join(&file));
+        let _ = std::fs::remove_file(self.repo_root.join(LEGACY_STATE_DIR).join(&file));
+    }
+
+    /// 读取旧版状态目录中的会话状态（仅 cleanup_stale 兜底取基线用）。
+    fn load_legacy_state(&self, name: &str) -> Option<WorktreeSession> {
+        let path = self
+            .repo_root
+            .join(LEGACY_STATE_DIR)
+            .join(format!("{name}.json"));
+        std::fs::read(&path)
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok())
     }
 
     /// 创建（或快速恢复）一个会话级 worktree。
@@ -167,7 +240,7 @@ impl WorktreeManager {
         }
 
         // 新建：确保目录存在 + 基于默认分支创建。
-        std::fs::create_dir_all(self.worktrees_dir())?;
+        ensure_pool_dir(&self.worktrees_dir())?;
         let base = self.default_base().await?;
         git::add_worktree(&self.repo_root, &branch, &worktree_path, &base).await?;
 
@@ -215,7 +288,7 @@ impl WorktreeManager {
             });
         }
 
-        std::fs::create_dir_all(self.worktrees_dir())?;
+        ensure_pool_dir(&self.worktrees_dir())?;
         let base = self.default_base().await?;
         git::add_worktree(&self.repo_root, &branch, &worktree_path, &base).await?;
         // 记录基线 commit，供后续清理判断是否有新提交。
@@ -300,11 +373,27 @@ impl WorktreeManager {
         &self,
         _active_session_id: Option<&str>,
     ) -> Result<Vec<PathBuf>, WorktreeError> {
-        let dir = self.worktrees_dir();
         let mut removed = Vec::new();
-        let entries = match std::fs::read_dir(&dir) {
+        // 主池 + 旧版 `.claude/worktrees` 兜底扫描（存量不迁移，但过期临时池可被清理）。
+        self.cleanup_stale_in(&self.worktrees_dir(), false, &mut removed)
+            .await?;
+        self.cleanup_stale_in(&self.repo_root.join(LEGACY_WORKTREES_DIR), true, &mut removed)
+            .await?;
+        Ok(removed)
+    }
+
+    /// 扫描单个池目录并清理无变更的临时 `agent-*` worktree。
+    ///
+    /// `legacy` 为真时状态基线回退读取旧版 `.claude/worktree-state`。
+    async fn cleanup_stale_in(
+        &self,
+        dir: &Path,
+        legacy: bool,
+        removed: &mut Vec<PathBuf>,
+    ) -> Result<(), WorktreeError> {
+        let entries = match std::fs::read_dir(dir) {
             Ok(e) => e,
-            Err(_) => return Ok(removed), // 目录不存在则无事可做
+            Err(_) => return Ok(()), // 目录不存在则无事可做
         };
 
         for entry in entries.flatten() {
@@ -313,8 +402,18 @@ impl WorktreeManager {
                 continue; // 只清理临时 agent worktree
             }
             let path = entry.path();
+            if !path.is_dir() || name == ".gitignore" {
+                continue;
+            }
             // 用持久化的基线做变更检测；无状态则视为无法确认（fail-closed，跳过）。
-            let baseline = self.load_state(&name).and_then(|s| s.original_head_commit);
+            let state = self.load_state(&name).or_else(|| {
+                if legacy {
+                    self.load_legacy_state(&name)
+                } else {
+                    None
+                }
+            });
+            let baseline = state.and_then(|s| s.original_head_commit);
             let Some(changes) = count_changes(&path, baseline.as_deref()).await? else {
                 continue;
             };
@@ -328,7 +427,7 @@ impl WorktreeManager {
             self.delete_state(&name);
             removed.push(path);
         }
-        Ok(removed)
+        Ok(())
     }
 
     /// 确定创建 worktree 的基线 commit/branch。

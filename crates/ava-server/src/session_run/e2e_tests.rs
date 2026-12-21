@@ -329,6 +329,12 @@ struct Rig {
 }
 
 async fn build_rig(tag: &str, spec: RigSpec) -> Rig {
+    build_rig_with(tag, spec, /*resident*/ true).await
+}
+
+/// `resident=false` 不注入常驻门面依赖，`start_run` 落 per-run spawn 分支
+/// （一次性 run；S3 灰度驱动切换的对拍载体）。
+async fn build_rig_with(tag: &str, spec: RigSpec, resident: bool) -> Rig {
     let ws = std::env::temp_dir().join(format!("ava_e2e_{tag}_ws_{}", std::process::id()));
     let data_dir = std::env::temp_dir().join(format!("ava_e2e_{tag}_data_{}", std::process::id()));
     std::fs::create_dir_all(&ws).unwrap();
@@ -464,10 +470,15 @@ async fn build_rig(tag: &str, spec: RigSpec) -> Rig {
 
     // 路径 A 常驻 driver：注入门面依赖标记，使 `start_run` 走常驻 driver 投递
     // 路径（空闲 run 收敛为投递 inbox + 唤醒常驻 driver），覆盖 per-run spawn
-    // 路径——e2e 场景据此验证常驻语义。
-    let host = Arc::new(
-        SessionRunHost::new(broadcast).with_facade_deps(crate::session_run::resident::FacadeDeps),
-    );
+    // 路径——e2e 场景据此验证常驻语义。`resident=false` 保持未注入，落 per-run
+    // spawn 分支（一次性 run）。
+    let host = SessionRunHost::new(broadcast);
+    let host = if resident {
+        host.with_facade_deps(crate::session_run::resident::FacadeDeps)
+    } else {
+        host
+    };
+    let host = Arc::new(host);
     SessionRunHost::register(&host, Arc::clone(&handle));
     Rig {
         host,
@@ -667,6 +678,79 @@ fn loop_events(events: Vec<SessionEvent>) -> Vec<SessionEvent> {
         .into_iter()
         .filter(|e| !matches!(e, SessionEvent::Message { .. }))
         .collect()
+}
+
+// ---- 场景 0：一次性 run（per-run spawn 分支） ----
+
+#[tokio::test]
+#[serial]
+async fn one_shot_run_completes_and_persists_turn() {
+    // 覆盖 `start_run` 的 per-run spawn 分支（未注入常驻门面依赖）。该分支经
+    // `session_run::driver` 走 harness 门面装配主循环，本用例断言其外部语义
+    // （事件序列 + 落盘 + 模型请求）。
+    let rig = build_rig_with(
+        "one_shot",
+        RigSpec {
+            mode: "full",
+            scripts: vec![text_events("收到", 10, 5)],
+            gate_after: 0,
+            subagent: false,
+            models: Vec::new(),
+            approver: None,
+            compaction: None,
+        },
+        /*resident*/ false,
+    )
+    .await;
+    let outcome = rig
+        .host
+        .start_run(&rig.session_id, rig.run_input("跑起来"))
+        .await
+        .unwrap();
+    assert_eq!(outcome, StartOutcome::Started);
+    let events = loop_events(rig.wait_run_ends(1).await);
+    let t = types(&events);
+    assert_eq!(t[0], "turn_start");
+    let last = serde_json::to_value(events.last().unwrap()).unwrap();
+    assert_eq!(last["outcome"], "completed");
+
+    // 主输入进模型请求且以 user item 落盘（一次性 run 的上下文装配生效）。
+    let requests = rig
+        .provider
+        .requests
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone();
+    assert_eq!(requests.len(), 1);
+    assert!(requests[0].messages.iter().any(|m| {
+        m.content
+            .iter()
+            .any(|b| matches!(b, InputContentBlock::Text { text } if text.contains("跑起来")))
+    }));
+    let user_items = rig
+        .bridge
+        .items()
+        .iter()
+        .filter(|i| {
+            i.item_type == "user"
+                && i.message.as_ref().is_some_and(|m| {
+                    m.content.iter().any(|b| {
+                        matches!(
+                            b,
+                            ava_harness::transcript::TranscriptBlock::Text { text }
+                                if text.contains("跑起来")
+                        )
+                    })
+                })
+        })
+        .count();
+    assert_eq!(user_items, 1, "主输入应以 user item 落盘");
+    // 助手文本进流（run 正常收口，非错误终态）。
+    assert!(
+        t.iter().any(|x| x == "assistant_message"),
+        "应收到助手消息事件: {t:?}"
+    );
+    rig.cleanup();
 }
 
 // ---- 场景 1：审批 Deny ----

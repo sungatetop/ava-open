@@ -713,6 +713,7 @@ impl SessionService {
     /// - `todo_store_path`：成员 TodoWrite 落盘路径（团队工作空间内按成员隔离）。
     ///
     /// 返回已激活的 `SessionRunHandle`（注册进 host + 广播通道就绪，可 subscribe）。
+    #[allow(clippy::too_many_arguments)]
     pub(crate) async fn build_team_member_handle(
         &self,
         partition: &UserPartition,
@@ -721,6 +722,7 @@ impl SessionService {
         additional_tools: Vec<Arc<dyn ava_harness::tool::AgentTool>>,
         todo_store_path: PathBuf,
         briefing: String,
+        model_override: Option<String>,
     ) -> Result<Arc<crate::session_run::SessionRunHandle>, String> {
         let ws = ava_harness::transcript::canonical_workspace_root(workspace_path);
         let sid = transcript.session_id.clone();
@@ -738,12 +740,13 @@ impl SessionService {
             /*todo_store_path*/ Some(todo_store_path),
             /*approver_override*/ None,
             /*steering_override*/ None,
+            model_override,
         )
         .await?;
         // 成员会话独立 trace 根（一会话一 trace）：不属于主会话 trace。
         self.runtime
             .set_session_anchor(&sid, ava_telemetry::SessionTraceAnchor::new_root(&sid));
-        handle_assembly::activate_run_handle(self, partition, &handle, "startup", None).await?;
+        handle_assembly::activate_run_handle(self, &handle, "startup", None).await?;
         Ok(handle)
     }
 
@@ -779,12 +782,13 @@ impl SessionService {
             /*todo_store_path*/ None,
             Some(approver),
             /*steering_override*/ None,
+            /*model_override*/ None,
         )
         .await?;
         // ACP 会话独立 trace 根（一会话一 trace）。
         self.runtime
             .set_session_anchor(&sid, ava_telemetry::SessionTraceAnchor::new_root(&sid));
-        handle_assembly::activate_run_handle(self, partition, &handle, "startup", None).await?;
+        handle_assembly::activate_run_handle(self, &handle, "startup", None).await?;
         Ok(handle)
     }
 
@@ -1067,10 +1071,11 @@ impl SessionService {
             /*todo_store_path*/ None,
             /*approver_override*/ None,
             /*steering_override*/ None,
+            /*model_override*/ None,
         )
         .await?;
         self.runtime.set_session_anchor(&id, trace_anchor);
-        handle_assembly::activate_run_handle(self, partition, &handle, "startup", None).await?;
+        handle_assembly::activate_run_handle(self, &handle, "startup", None).await?;
         let workspace_path = ws.to_string_lossy().to_string();
         let now = now_str();
 
@@ -1618,7 +1623,7 @@ impl SessionService {
                 .busy_sessions
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            if busy.contains_key(id) {
+            if busy.get(id).copied().is_some_and(BusyKind::blocks_manual_action) {
                 return Err("会话运行中，请等待当前回合结束后再创建分支".to_string());
             }
         }

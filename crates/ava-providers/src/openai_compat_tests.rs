@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::transport::STREAM_IDLE_TIMEOUT;
+use crate::types::ReasoningEffort;
 
 fn sample_request() -> MessageRequest {
     MessageRequest {
@@ -270,6 +271,76 @@ fn render_body_falls_back_to_enum_name_without_declaration() {
     assert_eq!(body["reasoning_effort"], "high");
 }
 
+// —— thinking_format per-route 渲染分派（ADR-001）。
+
+#[test]
+fn render_body_dispatches_thinking_format_to_wire_shape() {
+    // 关闭思考：各形态只写自己的字段，不得混入其他形态的键。
+    let mut r = sample_request();
+    r.thinking_format = Some(ThinkingFormat::DeepSeek);
+    r.reasoning_effort = Some(ReasoningEffort::Off);
+    let body = render_compat_body(&r).unwrap();
+    assert_eq!(body["thinking"]["type"], "disabled");
+    assert!(body.get("enable_thinking").is_none());
+    assert!(body.get("chat_template_kwargs").is_none());
+    assert!(body.get("reasoning_effort").is_none());
+
+    let mut r = sample_request();
+    r.thinking_format = Some(ThinkingFormat::Qwen);
+    r.reasoning_effort = Some(ReasoningEffort::Off);
+    let body = render_compat_body(&r).unwrap();
+    assert_eq!(body["enable_thinking"], false);
+    assert!(body.get("thinking").is_none());
+    assert!(body.get("chat_template_kwargs").is_none());
+    assert!(body.get("reasoning_effort").is_none());
+
+    let mut r = sample_request();
+    r.thinking_format = Some(ThinkingFormat::QwenChatTemplate);
+    r.reasoning_effort = Some(ReasoningEffort::Off);
+    let body = render_compat_body(&r).unwrap();
+    assert_eq!(body["chat_template_kwargs"]["enable_thinking"], false);
+    assert!(body.get("thinking").is_none());
+    assert!(body.get("enable_thinking").is_none());
+    assert!(body.get("reasoning_effort").is_none());
+}
+
+#[test]
+fn render_body_thinking_format_enabled_side() {
+    // 开启思考同样按形态分派（thinking.kind=Enabled 与 effort 档位两条来源）。
+    let mut r = sample_request();
+    r.thinking_format = Some(ThinkingFormat::QwenChatTemplate);
+    r.thinking = Some(crate::types::ThinkingConfig { kind: crate::types::ThinkingKind::Enabled });
+    let body = render_compat_body(&r).unwrap();
+    assert_eq!(body["chat_template_kwargs"]["enable_thinking"], true);
+
+    r.thinking = None;
+    r.reasoning_effort = Some(ReasoningEffort::High);
+    let body = render_compat_body(&r).unwrap();
+    assert_eq!(body["chat_template_kwargs"]["enable_thinking"], true);
+    assert_eq!(body["reasoning_effort"], "high");
+}
+
+#[test]
+fn render_body_unsupported_format_emits_no_thinking_field() {
+    // Unsupported：任何思考设置都不下发字段；非硬要求（默认 thinking_required=false）不报错。
+    let mut r = sample_request();
+    r.thinking_format = Some(ThinkingFormat::Unsupported);
+    r.reasoning_effort = Some(ReasoningEffort::Off);
+    let body = render_compat_body(&r).unwrap();
+    assert!(body.get("thinking").is_none());
+    assert!(body.get("enable_thinking").is_none());
+    assert!(body.get("chat_template_kwargs").is_none());
+}
+
+#[test]
+fn render_body_none_format_keeps_deepseek_shape() {
+    // 缺省（None）等价 DeepSeek：回归保护，既有路由行为不变。
+    let mut r = sample_request();
+    r.thinking = Some(crate::types::ThinkingConfig { kind: crate::types::ThinkingKind::Disabled });
+    let body = render_compat_body(&r).unwrap();
+    assert_eq!(body["thinking"]["type"], "disabled");
+}
+
 #[test]
 fn render_body_omits_max_tokens_when_unconfigured() {
     // 事故回归（2026-10-11）：max_tokens=0 下发字段被网关解读为「请求 0 输出
@@ -299,4 +370,89 @@ fn build_request_attaches_compaction_attribution_header() {
     // 普通请求 → 无此头。
     let req = client.build_request(false).body("{}").build().unwrap();
     assert!(req.headers().get("x-ava-compact").is_none());
+}
+
+// —— ADR-002：思考开关形态探测的响应信号解析与探测请求体构造。
+
+#[test]
+fn parse_thinking_signal_detects_thinking_by_reasoning_tokens() {
+    // 实测基线形态（local vLLM / Qwen3.8-27B）：reasoning_tokens=29 且 message.reasoning 非空。
+    let v = json!({
+        "choices": [{ "message": { "role": "assistant", "content": "391", "reasoning": "17*23=391" } }],
+        "usage": { "completion_tokens_details": { "reasoning_tokens": 29 } }
+    });
+    assert_eq!(parse_thinking_signal(&v), Some(ThinkingSignal::Thinking));
+    // 仅 reasoning_tokens > 0（网关不回 message.reasoning）也判思考。
+    let v = json!({
+        "choices": [{ "message": { "content": "391" } }],
+        "usage": { "completion_tokens_details": { "reasoning_tokens": 5 } }
+    });
+    assert_eq!(parse_thinking_signal(&v), Some(ThinkingSignal::Thinking));
+    // 仅 message.reasoning_content 非空（DeepSeek 官方字段名）也判思考。
+    let v = json!({
+        "choices": [{ "message": { "content": "391", "reasoning_content": "ok" } }],
+    });
+    assert_eq!(parse_thinking_signal(&v), Some(ThinkingSignal::Thinking));
+}
+
+#[test]
+fn parse_thinking_signal_detects_idle_when_thinking_off() {
+    // 实测 QwenChatTemplate 关思考生效：reasoning_tokens=0 且 reasoning 字段缺失。
+    let v = json!({
+        "choices": [{ "message": { "role": "assistant", "content": "391" } }],
+        "usage": { "completion_tokens_details": { "reasoning_tokens": 0 } }
+    });
+    assert_eq!(parse_thinking_signal(&v), Some(ThinkingSignal::Idle));
+    // 字段完全缺失（部分网关不返回 usage 明细）也判未思考。
+    let v = json!({ "choices": [{ "message": { "content": "391" } }] });
+    assert_eq!(parse_thinking_signal(&v), Some(ThinkingSignal::Idle));
+    // 只有空白 reasoning 不算思考。
+    let v = json!({
+        "choices": [{ "message": { "content": "391", "reasoning": "  " } }],
+        "usage": { "completion_tokens_details": { "reasoning_tokens": 0 } }
+    });
+    assert_eq!(parse_thinking_signal(&v), Some(ThinkingSignal::Idle));
+}
+
+#[test]
+fn parse_thinking_signal_is_none_for_unrecognized_payload() {
+    // 非 chat completion 响应（无 choices 无 usage）：不可判定，探测不写库。
+    assert_eq!(parse_thinking_signal(&json!({ "error": { "message": "x" } })), None);
+    assert_eq!(parse_thinking_signal(&json!({})), None);
+}
+
+#[test]
+fn thinking_probe_body_baseline_omits_switch_and_candidates_emit_single_field() {
+    // 基线：不下发任何思考开关字段（观察默认是否思考）。
+    let baseline = thinking_probe_body("m", None, None);
+    assert!(baseline.get("thinking").is_none());
+    assert!(baseline.get("enable_thinking").is_none());
+    assert!(baseline.get("chat_template_kwargs").is_none());
+    assert_eq!(baseline["max_tokens"], json!(THINKING_PROBE_MAX_TOKENS));
+    assert_eq!(baseline["stream"], false);
+    // 候选形态：各自只下发自己的关思考字段（ADR-001 单形态约束）。
+    let ds = thinking_probe_body("m", None, Some(ThinkingFormat::DeepSeek));
+    assert_eq!(ds["thinking"], json!({ "type": "disabled" }));
+    assert!(ds.get("enable_thinking").is_none());
+    assert!(ds.get("chat_template_kwargs").is_none());
+    let qw = thinking_probe_body("m", None, Some(ThinkingFormat::Qwen));
+    assert_eq!(qw["enable_thinking"], false);
+    assert!(qw.get("thinking").is_none());
+    let ct = thinking_probe_body("m", None, Some(ThinkingFormat::QwenChatTemplate));
+    assert_eq!(ct["chat_template_kwargs"], json!({ "enable_thinking": false }));
+    assert!(ct.get("thinking").is_none());
+    assert!(ct.get("enable_thinking").is_none());
+}
+
+#[test]
+fn thinking_probe_body_applies_sampling_params() {
+    let sampling = crate::capabilities::SamplingParams {
+        temperature: Some(0.75),
+        top_p: Some(0.5),
+        top_k: None,
+    };
+    let body = thinking_probe_body("m", Some(&sampling), None);
+    assert_eq!(body["temperature"], json!(0.75));
+    assert_eq!(body["top_p"], json!(0.5));
+    assert!(body.get("top_k").is_none());
 }

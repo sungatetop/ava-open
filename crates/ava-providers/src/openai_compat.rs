@@ -18,8 +18,9 @@ use crate::transport::{
 };
 use crate::types::{
     data_url_text, file_attachment_note, sanitize_for_request, ContentBlock, ContentBlockDelta,
-    InputContentBlock, InputMessage, MessageRequest, MessageResponse, ReasoningEffort,
-    ResponseFormat, StreamEvent, Role, ToolResultContentBlock, Usage,
+    InputContentBlock, InputMessage, MessageRequest, MessageResponse,
+    ResponseFormat, StreamEvent, Role, ThinkingConfig, ThinkingFormat, ThinkingKind,
+    ToolResultContentBlock, Usage,
 };
 use crate::capabilities::ModelCapabilities;
 
@@ -300,32 +301,43 @@ fn render_compat_body(request: &MessageRequest) -> Result<Value> {
     if let Some(top_p) = request.top_p {
         body["top_p"] = json!(top_p);
     }
-    // 思考模式开关与思考强度（对齐 DeepSeek V4：thinking + reasoning_effort）。
-    // 强度 Off 即显式关思考（对齐 dsh：off 单档位同时驱动开关）。
-    if let Some(t) = &request.thinking {
-        body["thinking"] = json!({ "type": format!("{:?}", t.kind).to_lowercase() });
-    }
-    match request.reasoning_effort {
-        Some(ReasoningEffort::Off) => body["thinking"] = json!({ "type": "disabled" }),
-        Some(effort) => {
-            // 对齐 dsh dispatch / OpenRouter 归一层：查 per-model 声明取线协议
-            // 拼写（如 Qwen3.8 的 xhigh），枚举名 ≠ 线协议值。
-            let wire = request.reasoning_efforts.as_ref().and_then(|m| m.get(&effort));
-            match wire {
-                Some(w) => body["reasoning_effort"] = json!(w),
-                // 有声明但档位未覆盖 → fail-loud（对齐 dsh UNSUPPORTED_REASONING_EFFORT），
-                // 绝不静默降档或原样透传非法档位。
-                None if request.reasoning_efforts.is_some() => {
-                    return Err(crate::error::ApiError::InvalidConfig(format!(
-                        "模型未声明 reasoning_effort={} 档位（reasoning_efforts 未覆盖）",
-                        effort.as_str()
-                    )));
+    // 思考模式开关：按 per-route 线协议形态分派（ADR-001 D1/D3）。
+    // 同一请求只下发一种形态——严格网关（OpenAI 官方、火山 Ark）对未知字段 400。
+    // 形态决定「字段长什么样」，`thinking_switch()` 决定「开还是关 / 发不发」。
+    let thinking_format = request.thinking_format.unwrap_or(ThinkingFormat::DeepSeek);
+    if thinking_format != ThinkingFormat::Unsupported {
+        if let Some(on) = request.thinking_switch() {
+            match thinking_format {
+                ThinkingFormat::DeepSeek => {
+                    body["thinking"] =
+                        json!({ "type": if on { "enabled" } else { "disabled" } });
                 }
-                // 无声明：枚举名即线协议值（官方 API 命名一致的默认行为）。
-                None => body["reasoning_effort"] = json!(effort.as_str()),
+                ThinkingFormat::Qwen => body["enable_thinking"] = json!(on),
+                ThinkingFormat::QwenChatTemplate => {
+                    body["chat_template_kwargs"] = json!({ "enable_thinking": on });
+                }
+                ThinkingFormat::Unsupported => {}
             }
         }
-        None => {}
+    }
+    // 思考强度：仅非 Off 档位下发 `reasoning_effort`（Off 已由上段驱动为关思考）。
+    if let Some(effort) = request.reasoning_effort.filter(|e| e.requires_thinking()) {
+        // 对齐 dsh dispatch / OpenRouter 归一层：查 per-model 声明取线协议
+        // 拼写（如 Qwen3.8 的 xhigh），枚举名 ≠ 线协议值。
+        let wire = request.reasoning_efforts.as_ref().and_then(|m| m.get(&effort));
+        match wire {
+            Some(w) => body["reasoning_effort"] = json!(w),
+            // 有声明但档位未覆盖 → fail-loud（对齐 dsh UNSUPPORTED_REASONING_EFFORT），
+            // 绝不静默降档或原样透传非法档位。
+            None if request.reasoning_efforts.is_some() => {
+                return Err(crate::error::ApiError::InvalidConfig(format!(
+                    "模型未声明 reasoning_effort={} 档位（reasoning_efforts 未覆盖）",
+                    effort.as_str()
+                )));
+            }
+            // 无声明：枚举名即线协议值（官方 API 命名一致的默认行为）。
+            None => body["reasoning_effort"] = json!(effort.as_str()),
+        }
     }
     // 输出格式约束（对齐 OpenAI `response_format`：json_object / json_schema）。
     if let Some(fmt) = &request.response_format {
@@ -1020,6 +1032,151 @@ async fn probe_once(url: &str, api_key: &str, body: &Value) -> Option<bool> {
         .await
         .ok()?;
     Some(resp.status().is_success())
+}
+
+// ===================================================================================
+// 思考开关形态探测（ADR-002）：模型「测试」时实测哪种线协议形态能真正关掉思考。
+// ===================================================================================
+
+/// 探测请求的输出预算：必须足够模型产出思考 token，否则无法观察 reasoning 信号
+/// （不能复用 `probe_capabilities` 的 `max_tokens: 1`）。
+const THINKING_PROBE_MAX_TOKENS: u32 = 128;
+/// 单个探测请求的超时（基线 + 3 候选，最坏 4 × 15s，受测试链路整体超时兜底）。
+const THINKING_PROBE_TIMEOUT: Duration = Duration::from_secs(15);
+/// 基线探测 prompt：简单算术题，思考模型会先输出 reasoning 再给答案。
+const THINKING_PROBE_PROMPT: &str = "What is 17*23? Reply with the number only.";
+/// 候选形态顺序（ADR-002 D2）：实测 vLLM 只认 `QwenChatTemplate`，优先尝试。
+const THINKING_PROBE_CANDIDATES: [ThinkingFormat; 3] = [
+    ThinkingFormat::QwenChatTemplate,
+    ThinkingFormat::DeepSeek,
+    ThinkingFormat::Qwen,
+];
+
+/// 一次响应的思考观测信号。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ThinkingSignal {
+    /// 模型在思考（`reasoning_tokens > 0` 或 `message.reasoning` 非空）。
+    Thinking,
+    /// 未观测到思考（关思考生效，或模型本身不思考）。
+    Idle,
+}
+
+/// 从原始 chat completion JSON 提取思考信号（ADR-002 D2）。
+///
+/// 判定：`usage.completion_tokens_details.reasoning_tokens > 0` 或
+/// `choices[0].message.reasoning` / `reasoning_content` 非空 → [`ThinkingSignal::Thinking`]；
+/// 否则 [`ThinkingSignal::Idle`]。响应既无 `choices` 也无 `usage` 时视为不可判定（`None`）。
+fn parse_thinking_signal(v: &Value) -> Option<ThinkingSignal> {
+    let choices = v.get("choices").and_then(Value::as_array);
+    let first = choices.and_then(|c| c.first());
+    if first.is_none() && v.get("usage").is_none() {
+        return None;
+    }
+    let reasoning_tokens = v
+        .pointer("/usage/completion_tokens_details/reasoning_tokens")
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    let reasoning_text_nonempty = first
+        .and_then(|c| {
+            c.pointer("/message/reasoning")
+                .or_else(|| c.pointer("/message/reasoning_content"))
+        })
+        .and_then(Value::as_str)
+        .is_some_and(|s| !s.trim().is_empty());
+    if reasoning_tokens > 0 || reasoning_text_nonempty {
+        Some(ThinkingSignal::Thinking)
+    } else {
+        Some(ThinkingSignal::Idle)
+    }
+}
+
+/// 构造一个探测请求体；`format = None` 为基线（不下发任何开关）。
+fn thinking_probe_body(
+    model: &str,
+    sampling: Option<&crate::capabilities::SamplingParams>,
+    format: Option<ThinkingFormat>,
+) -> Value {
+    // 基线（`format = None`）：不带任何思考开关字段，观察默认是否思考；
+    // 候选形态：带「关思考」语义，走与线上完全一致的渲染路径。
+    let req = MessageRequest {
+        model: model.to_string(),
+        max_tokens: THINKING_PROBE_MAX_TOKENS,
+        messages: vec![InputMessage::user_text(THINKING_PROBE_PROMPT)],
+        temperature: sampling.and_then(|s| s.temperature),
+        top_p: sampling.and_then(|s| s.top_p),
+        thinking_format: format,
+        thinking: format.map(|_| ThinkingConfig {
+            kind: ThinkingKind::Disabled,
+        }),
+        ..Default::default()
+    };
+    // `render_compat_body` 只在失败时返回 Err（format 已显式给出且非 Unsupported，不会触发），
+    // 仍兜底回一个带 model/messages 的最小体，避免 panic。
+    render_compat_body(&req).unwrap_or_else(|_| {
+        json!({
+            "model": model,
+            "messages": [{ "role": "user", "content": THINKING_PROBE_PROMPT }],
+            "stream": false,
+        })
+    })
+}
+
+/// 发一次探测请求并提取思考信号；请求层失败（非 2xx / 超时 / 非 JSON）回 `None`。
+async fn probe_thinking_once(
+    client: &reqwest::Client,
+    url: &str,
+    api_key: &str,
+    body: &Value,
+) -> Option<ThinkingSignal> {
+    let resp = client
+        .post(url)
+        .bearer_auth(api_key)
+        .json(body)
+        .send()
+        .await
+        .ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    let raw: Value = resp.json().await.ok()?;
+    parse_thinking_signal(&raw)
+}
+
+/// 自动探测一条路由的思考开关线协议形态（ADR-002 D2）。
+///
+/// 流程：先发基线请求（不下发开关）确认真有思考信号——模型不思考或网关不返回
+/// `reasoning_tokens` / `message.reasoning` 时返回 `None`（调用方不写库，宁缺勿错）；
+/// 有思考信号后依次对候选形态下发「关思考」，第一个观测到 [`ThinkingSignal::Idle`]
+/// 的形态即为结果；全部不生效返回 `Some(ThinkingFormat::Unsupported)`。
+///
+/// 探测自带 HTTP（直接读原始 JSON，不经 `parse_response`），因此无需给 `Usage`
+/// 新增 `reasoning_tokens` 字段。调用方仅在 `capabilities.thinking_format` 为
+/// `None` 时调用（显式配置优先，ADR-002 D1）。
+pub async fn probe_thinking_format(
+    base_url: &str,
+    api_key: &str,
+    model: &str,
+    sampling: Option<&crate::capabilities::SamplingParams>,
+) -> Option<ThinkingFormat> {
+    let url = format!("{}/chat/completions", base_url.trim_end_matches('/'));
+    let client = reqwest::Client::builder()
+        .timeout(THINKING_PROBE_TIMEOUT)
+        .build()
+        .ok()?;
+    // 基线：不下发任何开关。`None`（失败）与 `Idle`（无推理信号）都不写库。
+    let baseline_body = thinking_probe_body(model, sampling, None);
+    if probe_thinking_once(&client, &url, api_key, &baseline_body).await
+        != Some(ThinkingSignal::Thinking)
+    {
+        return None;
+    }
+    for format in THINKING_PROBE_CANDIDATES {
+        let body = thinking_probe_body(model, sampling, Some(format));
+        if probe_thinking_once(&client, &url, api_key, &body).await == Some(ThinkingSignal::Idle) {
+            return Some(format);
+        }
+    }
+    Some(ThinkingFormat::Unsupported)
 }
 
 /// OpenAI 兼容模型源（用户自定义通用入口）。

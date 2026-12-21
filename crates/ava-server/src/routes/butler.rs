@@ -17,10 +17,10 @@ use axum::http::StatusCode;
 use axum::Json;
 use serde_json::{json, Value};
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use ava_server::agent_team::model::{
-    CoordMode, MemberPhase, MemberRole, TeamMember, TeamMode, WorkdirMode,
+    CoordMode, MemberPhase, MemberRole, TeamMember, TeamMode, WorkdirMode, generate_member_ids,
 };
 use ava_server::butler::attention::{AttentionStore, AutoProposal, BudgetConfig, QuietHours};
 use ava_server::butler::conversation::{
@@ -105,7 +105,9 @@ pub async fn post_butler_activate(
     if owner.uid() != identity.uid() {
         return Err((StatusCode::FORBIDDEN, "座位归属与当前登录用户不一致".into()));
     }
-    match ava_server::butler::activation::activate(&state.sessions, &state.channels, owner).await {
+    match ava_server::butler::activation::activate(&state.sessions, &state.channels, &state.agent_teams, owner)
+        .await
+    {
         Ok(()) => Ok(Json(json!({ "ok": true }))),
         Err(error) => Ok(Json(json!({ "ok": false, "error": error }))),
     }
@@ -393,12 +395,29 @@ fn card_member_action(
 }
 
 /// 团队卡操作（update_team / cancel_team）：provided 字段覆盖（合法性先行
-/// 校验；工作空间路径/模式也可改——卡片确认前一切可调），或置 `cancelled`。
+/// 校验；工作目录模式可改，工作空间路径为发卡时绑定只读字段，ADR-017 D1），
+/// 或置 `cancelled`。
 /// 建团生效轮数：`max_turns` 平台语义为正整数、无「无限」（agent_team create
 /// 校验拒 0）——卡片缺省（None）与旧卡片的 0 统一兜底为缺省档 10（与前端
 /// 建团表单一致）。
 fn effective_team_max_turns(max_turns: Option<usize>) -> usize {
     max_turns.filter(|t| *t > 0).unwrap_or(DEFAULT_TEAM_MAX_TURNS)
+}
+
+/// 确认建团的归属工作区解析（ADR-017 D1）：优先团队卡发卡时绑定的路径
+/// （trim 非空），缺省回退当前激活工作区，仍缺省回退主工作区（进程启动目录）。
+/// 抽为纯函数供三档回退单测覆盖。
+fn resolve_confirm_workspace(
+    card_path: Option<&str>,
+    active: Option<&Path>,
+    fallback: &Path,
+) -> PathBuf {
+    card_path
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| active.map(Path::to_path_buf))
+        .unwrap_or_else(|| fallback.to_path_buf())
 }
 
 fn card_team_action(
@@ -523,6 +542,7 @@ async fn confirm_team_start(
         coord_mode,
         max_turns,
         workdir_mode,
+        workspace_path,
         member_entry_ids,
         status,
         team_id,
@@ -552,7 +572,7 @@ async fn confirm_team_start(
         .iter()
         .map(|e| (e.id.clone(), e))
         .collect();
-    let mut members: Vec<TeamMember> = Vec::new();
+    let mut picked: Vec<(String, MemberRole, String, Option<String>, bool)> = Vec::new();
     let mut leader_assigned = false;
     for id in member_entry_ids {
         let Some(card_entry) = cards.get(id) else { continue };
@@ -560,7 +580,7 @@ async fn confirm_team_start(
             name,
             role,
             background,
-            model: _,
+            model,
             removed,
         }) = card_entry.card.as_ref()
         else {
@@ -574,36 +594,57 @@ async fn confirm_team_start(
             && !leader_assigned
             && role == MemberRole::Planner;
         leader_assigned |= is_leader;
-        members.push(TeamMember {
-            member_id: format!("member-{name}"),
-            name: name.clone(),
+        picked.push((
+            name.clone(),
             role,
-            background: background.clone().unwrap_or_default(),
-            agent_id: None,
+            background.clone().unwrap_or_default(),
+            model.clone().filter(|s| !s.trim().is_empty()),
             is_leader,
-            session_id: None,
-            phase: MemberPhase::Active,
-        });
+        ));
     }
-    if members.is_empty() {
+    if picked.is_empty() {
         return Err((
             StatusCode::BAD_REQUEST,
             "团队卡没有可用成员（全部已移除），无法建团".into(),
         ));
     }
+    // 成员 id 清洗去重（ADR-017 D2），与 REST 建团共用同一规则；空名称/纯符号
+    // 名称拒绝建团（400，卡片保持 pending 可修改后重试）。
+    let member_ids = generate_member_ids(picked.iter().map(|(n, ..)| n.as_str()))
+        .map_err(|e| (StatusCode::BAD_REQUEST, e))?;
+    let members: Vec<TeamMember> = picked
+        .into_iter()
+        .zip(member_ids)
+        .map(
+            |((member_name, role, background, model, is_leader), member_id)| TeamMember {
+                member_id,
+                name: member_name,
+                role,
+                background,
+                agent_id: None,
+                model,
+                is_leader,
+                session_id: None,
+                phase: MemberPhase::Active,
+            },
+        )
+        .collect();
     let name = name.clone();
     let topic = topic.clone();
     let total = member_entry_ids.len();
 
-    // 建团 + 启动（工作空间缺省当前激活工作区，与 REST 建团一致；ADR-007
-    // workspace_root 运行互斥由 create/start 内部校验）。
-    let ws = state
-        .active_workspace()
-        .await
-        .map(PathBuf::from)
-        .unwrap_or_else(|| state.workspace_root.clone());
+    // 建团 + 启动：优先卡片发卡时绑定的工作区（ADR-017 D1），缺省回退当前
+    // 激活工作区（旧卡与现状一致）。create 绑定卡片工作区（归属落盘与公共
+    // 工作空间目录）；start/预检以真实激活工作区为回退基准（ADR-007 互斥判定
+    // 对无归属记录的旧团队按激活工作区解析）。
+    let active = state.active_workspace().await.map(PathBuf::from);
+    let ws = resolve_confirm_workspace(
+        workspace_path.as_deref(),
+        active.as_deref(),
+        &state.workspace_root,
+    );
+    let active_ws = active.unwrap_or_else(|| state.workspace_root.clone());
     // 工作目录模式取自团队卡（ADR-013 D3）：缺省/非法值回退 teams_subdir。
-    // workspace_root 的运行互斥由 create/start 内部校验（ADR-007）。
     let workdir_mode = workdir_mode
         .as_deref()
         .map(str::trim)
@@ -611,6 +652,19 @@ async fn confirm_team_start(
         .and_then(|v| serde_json::from_value::<WorkdirMode>(json!(v)).ok())
         .unwrap_or_default();
     let effective_max_turns = effective_team_max_turns(*max_turns);
+    // ADR-017 D1：workspace_root 运行互斥在建团前预检——同工作空间已有存活的
+    // 「工作空间根」团队时拒绝确认（错误上浮、卡片保持 pending，可停止对方
+    // 团队或改用「团队子目录」模式后重试）；权威门仍在 start（拿锁快照，兜底
+    // 并发窗口）。
+    if let Err(err) = state.agent_teams.ensure_workspace_root_available(
+        partition,
+        active_ws.as_path(),
+        &ws,
+        workdir_mode,
+    ) {
+        append_butler_notice(state, partition, format!("团队《{name}》无法创建：{err}"));
+        return Ok(Json(json!({ "ok": false, "error": err })));
+    }
     let team = match state.agent_teams.create(
         partition,
         &ws,
@@ -634,7 +688,7 @@ async fn confirm_team_start(
     };
     let start_result = state
         .agent_teams
-        .start(partition, &ws, &team.team_id, None)
+        .start(partition, active_ws.as_path(), &team.team_id, None)
         .await;
     // 建团已成功：卡片确认回填（team_id）+ 广播；启动失败不回滚（团队已在
     // 列表中，可手动启动）。

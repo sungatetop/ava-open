@@ -2,6 +2,7 @@
 
 use ava_providers::InputContentBlock;
 
+use crate::agent_team::feed::{deliverables_line, member_turn_line, ButlerFeed};
 use crate::agent_team::team_session::TeamSession;
 use crate::session_run::{
     RunInput, SessionEvent, SessionRunHandle, SessionRunHost, StartOutcome, UsageSnapshot,
@@ -42,6 +43,10 @@ pub(crate) fn member_turn_reminder_tip(name: &str, turn: usize, max_turns: usize
 pub(crate) struct MemberTurnCtx<'a> {
     pub(crate) sessions: &'a Arc<crate::sessions::SessionService>,
     pub(crate) host: &'a Arc<SessionRunHost>,
+    /// butler 回流摘要出口（ADR-010 D2）：与 `AgentTeamService` 同一实例。
+    pub(crate) feed: &'a Arc<ButlerFeed>,
+    /// 团队显示名（摘要信件组装用）。
+    pub(crate) team_name: &'a str,
     pub(crate) member_id: &'a str,
     pub(crate) handle: &'a Arc<SessionRunHandle>,
     pub(crate) briefing: &'a str,
@@ -116,6 +121,8 @@ impl TeamRuntime {
         let MemberTurnCtx {
             sessions,
             host,
+            feed,
+            team_name,
             member_id,
             handle,
             briefing,
@@ -197,6 +204,8 @@ impl TeamRuntime {
         // 系统提示进协调日志（成员下一轮黑板可见）、后续仅日志告警，不 cancel run。
         let mut next_remind = tokio::time::Instant::now() + MEMBER_TURN_REMIND_AFTER;
         let mut reminder_injected = false;
+        // 成员本轮最后一条 final 叙述（butler 回流摘要素材，ADR-010 D4）。
+        let mut last_final: Option<String> = None;
         let end_outcome = loop {
             let event = match tokio::time::timeout_at(next_remind, rx.recv()).await {
                 Ok(event) => match event {
@@ -248,6 +257,9 @@ impl TeamRuntime {
             match event {
                 SessionEvent::AssistantMessage { text, tool_calls, .. } => {
                     let phase = if tool_calls.is_empty() { "final" } else { "thinking" };
+                    if phase == "final" && !text.trim().is_empty() {
+                        last_final = Some(text.clone());
+                    }
                     let payload = serde_json::json!({
                         "member_id": member_id,
                         "name": names.get(member_id).map_or(member_id, |v| v.as_str()),
@@ -290,6 +302,15 @@ impl TeamRuntime {
                         .to_string(),
                         usage: None,
                     });
+                    // butler 回流：成员回合终态摘要（ADR-010 D1）。fire-and-forget，
+                    // sink 未注入时静默丢弃；投递细节由 butler 侧 sink 收口。
+                    feed.emit(member_turn_line(
+                        team_name,
+                        names.get(member_id).map_or(member_id, |v| v.as_str()),
+                        turn,
+                        outcome,
+                        last_final.as_deref(),
+                    ));
                     break if failed {
                         MemberTurnOutcome::Failed
                     } else {
@@ -328,6 +349,12 @@ impl TeamRuntime {
                 // Notice 经 tx 广播（前端团队详情实时渲染交付卡片）；持久：追加
                 // 协调日志（kind=team_deliverables），历史回读由投影还原。
                 SessionEvent::DeliverablesPresented { files, .. } => {
+                    let member_name = names.get(member_id).cloned().unwrap_or_else(|| member_id.to_string());
+                    // butler 回流：交付宣告摘要（ADR-010 D1）；先于 payload 组装
+                    // （json! 会 move files）。
+                    let display_names: Vec<String> =
+                        files.iter().map(|file| file.display.clone()).collect();
+                    feed.emit(deliverables_line(team_name, &member_name, turn, &display_names));
                     let payload = serde_json::json!({
                         "member_id": member_id,
                         "name": names.get(member_id).map_or(member_id, |v| v.as_str()),
@@ -337,12 +364,8 @@ impl TeamRuntime {
                     let text = payload.to_string();
                     let mut h = history.lock().await;
                     let _ = h.append(
-                        TeamSessionEntry::team_deliverables(
-                            member_id,
-                            names.get(member_id).cloned().unwrap_or_else(|| member_id.to_string()),
-                            &text,
-                        )
-                        .with_turn(Some(turn)),
+                        TeamSessionEntry::team_deliverables(member_id, member_name, &text)
+                            .with_turn(Some(turn)),
                     );
                     drop(h);
                     let _ = tx.send(SessionEvent::Notice {

@@ -13,7 +13,7 @@
 // 这里按测试文件粒度放行（失败即断言失败）。
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -44,18 +44,62 @@ fn free_port() -> u16 {
     listener.local_addr().expect("local addr").port()
 }
 
-/// 轮询 `GET url` 直到 200（30s 超时）。
-async fn wait_ready(client: &reqwest::Client, url: &str, label: &str) {
-    let deadline = Instant::now() + Duration::from_secs(30);
+/// 服务就绪等待预算（全量并行测试时进程启动 + 建库可能显著变慢）。
+const READY_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// 启动尝试次数：`free_port()` 释放到子进程真正 bind 之间端口可能被抢占，
+/// 子进程随即退出；换端口重启即可自愈，不必让偶发端口竞争变成测试失败。
+const SPAWN_ATTEMPTS: usize = 3;
+
+/// 轮询 `GET url` 直到 200；子进程提前退出（端口被抢占等）或超时返回 false。
+async fn wait_ready(client: &reqwest::Client, url: &str, label: &str, child: &mut Child) -> bool {
+    let deadline = Instant::now() + READY_TIMEOUT;
     loop {
         if let Ok(response) = client.get(url).send().await {
             if response.status().as_u16() == 200 {
-                return;
+                return true;
             }
         }
-        assert!(Instant::now() < deadline, "{label} 未在 30s 内就绪");
+        if let Ok(Some(status)) = child.try_wait() {
+            eprintln!("{label} 提前退出（{status}）：{url}");
+            return false;
+        }
+        if Instant::now() >= deadline {
+            eprintln!("{label} 未在 {}s 内就绪：{url}", READY_TIMEOUT.as_secs());
+            return false;
+        }
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
+}
+
+/// 启动子进程并等 `ready_path` 就绪；未就绪则清理数据目录、换端口重试。
+async fn spawn_ready(
+    label: &str,
+    ready_path: &str,
+    root: &Path,
+    make_cmd: impl Fn(u16, &Path) -> Command,
+) -> ChildServer {
+    let client = reqwest::Client::new();
+    for attempt in 1..=SPAWN_ATTEMPTS {
+        let _ = std::fs::remove_dir_all(root);
+        std::fs::create_dir_all(root).expect("create data root");
+        let port = free_port();
+        let mut child = make_cmd(port, root)
+            .spawn()
+            .unwrap_or_else(|e| panic!("spawn {label}: {e}"));
+        let base = format!("http://127.0.0.1:{port}");
+        if wait_ready(&client, &format!("{base}{ready_path}"), label, &mut child).await {
+            return ChildServer {
+                child,
+                base,
+                root: root.to_path_buf(),
+            };
+        }
+        let _ = child.kill();
+        let _ = child.wait();
+        eprintln!("{label} 第 {attempt}/{SPAWN_ATTEMPTS} 次启动未就绪，换端口重试");
+    }
+    panic!("{label} 连续 {SPAWN_ATTEMPTS} 次启动未就绪（端口抢占或启动超时）");
 }
 
 /// 定位 square 可执行文件；缺失返回 None（测试跳过）。
@@ -86,35 +130,28 @@ fn locate_square_exe() -> Option<PathBuf> {
 
 /// 启动 square（独立临时数据目录，AVA_SQUARE_PORT 注入端口）并等就绪，
 /// 返回实例与默认管理员的访问令牌。
-async fn spawn_square(exe: &PathBuf) -> (ChildServer, String) {
+async fn spawn_square(exe: &Path) -> (ChildServer, String) {
     let root = std::env::temp_dir().join(format!("ava_square_e2e_{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
-    std::fs::create_dir_all(root.join("data")).expect("create square data dir");
-    let port = free_port();
-    let child = Command::new(exe)
-        .current_dir(&root)
-        .env("AVA_SQUARE_PORT", port.to_string())
-        // 空库初始化未设置该变量时 square 改为随机初始口令（生产化加固），
-        // 测试固定引导口令以便断言登录闭环。
-        .env("AVA_SQUARE_ADMIN_PASSWORD", SQUARE_ADMIN_PASSWORD)
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .expect("spawn agent_square");
-    let base = format!("http://127.0.0.1:{port}");
-    let server = ChildServer {
-        child,
-        base: base.clone(),
-        root,
-    };
-
-    let client = reqwest::Client::new();
-    wait_ready(
-        &client,
-        &format!("{base}/square/v1/auth/server-info"),
+    let server = spawn_ready(
         "agent_square",
+        "/square/v1/auth/server-info",
+        &root,
+        |port, root| {
+            std::fs::create_dir_all(root.join("data")).expect("create square data dir");
+            let mut cmd = Command::new(exe);
+            cmd.current_dir(root)
+                .env("AVA_SQUARE_PORT", port.to_string())
+                // 空库初始化未设置该变量时 square 改为随机初始口令（生产化加固），
+                // 测试固定引导口令以便断言登录闭环。
+                .env("AVA_SQUARE_ADMIN_PASSWORD", SQUARE_ADMIN_PASSWORD)
+                .stdout(Stdio::null())
+                .stderr(Stdio::null());
+            cmd
+        },
     )
     .await;
+    let base = server.base.clone();
+    let client = reqwest::Client::new();
 
     // 默认管理员登录（引导账号）。
     let login = client
@@ -132,29 +169,16 @@ async fn spawn_square(exe: &PathBuf) -> (ChildServer, String) {
 /// 启动 ava-server（独立 AVA_HOME）并等 `/v1/health` 就绪。
 async fn spawn_ava() -> ChildServer {
     let root = std::env::temp_dir().join(format!("ava_server_e2e_{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
-    std::fs::create_dir_all(&root).expect("create ava home");
-    let port = free_port();
-    let child = Command::new(env!("CARGO_BIN_EXE_ava-server"))
-        .env("AVA_HOME", &root)
-        .env("AVA_SERVER_HOST", "127.0.0.1")
-        .env("AVA_SERVER_PORT", port.to_string())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .expect("spawn ava-server");
-    let server = ChildServer {
-        child,
-        base: format!("http://127.0.0.1:{port}"),
-        root,
-    };
-    wait_ready(
-        &reqwest::Client::new(),
-        &format!("{}/v1/health", server.base),
-        "ava-server",
-    )
-    .await;
-    server
+    spawn_ready("ava-server", "/v1/health", &root, |port, root| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_ava-server"));
+        cmd.env("AVA_HOME", root)
+            .env("AVA_SERVER_HOST", "127.0.0.1")
+            .env("AVA_SERVER_PORT", port.to_string())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        cmd
+    })
+    .await
 }
 
 #[tokio::test]

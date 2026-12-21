@@ -180,6 +180,14 @@ export function ButlerTeamSummaryCard({ entry }: { entry: ButlerStreamEntry }) {
       {/* 工作目录两态（ADR-013 D3）：pending 时可切换，确认后只读展示 */}
       <div className="mt-2 border-t border-[var(--color-border-subtle)] pt-2">
         <div className="text-11 text-[var(--color-text-tertiary)]">工作目录</div>
+        {card.workspace_path && (
+          <div
+            className="mt-1 break-all font-mono text-11 text-[var(--color-text-tertiary)]"
+            title="发卡时绑定的工作区路径（只读）"
+          >
+            {card.workspace_path}
+          </div>
+        )}
         {card.status === "pending" ? (
           <div className="mt-1 space-y-1">
             {WORKDIR_MODES.map((m) => {

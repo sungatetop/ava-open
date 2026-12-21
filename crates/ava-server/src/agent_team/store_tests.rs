@@ -31,6 +31,7 @@ fn sample_team(team_id: &str) -> TeamDef {
                 role: MemberRole::Participant,
                 background: "背景".into(),
                 agent_id: None,
+                model: None,
                 is_leader: false,
                 session_id: None,
                 phase: MemberPhase::Active,
@@ -41,6 +42,7 @@ fn sample_team(team_id: &str) -> TeamDef {
                 role: MemberRole::Participant,
                 background: "背景".into(),
                 agent_id: None,
+                model: None,
                 is_leader: false,
                 session_id: None,
                 phase: MemberPhase::Active,
@@ -545,5 +547,46 @@ fn team_members_without_phase_field_default_to_active() {
     let reloaded = store.load_team("team-1").unwrap();
     assert_eq!(reloaded.members[0].phase, MemberPhase::Active);
     assert_eq!(reloaded.members[1].phase, MemberPhase::Inactive);
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+#[serial]
+fn team_member_model_roundtrips_and_legacy_defaults_to_none() {
+    let root = temp_dir("team-member-model");
+    let store = AgentTeamStore::new(root.clone(), root.join("ws"), root.join("ws"));
+    store.ensure_team_dirs("team-1").unwrap();
+
+    // 旧格式 team.json：成员无 model 字段 → None（沿用默认模型解析链）。
+    let legacy = r#"{
+        "team_id": "team-1",
+        "name": "旧团队",
+        "topic": "主题",
+        "mode": "brainstorm",
+        "coord_mode": "flat",
+        "members": [
+            { "member_id": "a", "name": "成员A", "role": "participant", "background": "" },
+            { "member_id": "b", "name": "成员B", "role": "participant", "background": "" }
+        ],
+        "max_turns": 3,
+        "created_at": "1"
+    }"#;
+    fs::write(store.team_def_path("team-1"), legacy).unwrap();
+    let mut team = store.load_team("team-1").unwrap();
+    assert_eq!(team.members[0].model, None);
+    assert_eq!(team.members[1].model, None);
+
+    // 含成员级模型覆盖：持久化 → 重载保持（ADR-013 D2）。
+    team.members[0].model = Some("local:Qwen3.8-27B".into());
+    store.save_team(&team).unwrap();
+    let reloaded = store.load_team("team-1").unwrap();
+    assert_eq!(reloaded.members[0].model, Some("local:Qwen3.8-27B".into()));
+    assert_eq!(reloaded.members[1].model, None);
+
+    // 未配置覆盖的成员不落盘 model 字段（skip_serializing_if）。
+    let raw = fs::read_to_string(store.team_def_path("team-1")).unwrap();
+    let parsed: serde_json::Value = serde_json::from_str(&raw).unwrap();
+    assert!(parsed["members"][0].get("model").is_some());
+    assert!(parsed["members"][1].get("model").is_none());
     let _ = fs::remove_dir_all(&root);
 }

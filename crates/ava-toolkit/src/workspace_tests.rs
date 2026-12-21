@@ -61,11 +61,19 @@ fn not_yet_existing_absolute_file_within_root_resolves() {
 #[test]
 fn sibling_directory_with_matching_prefix_escapes() {
     // 组件边界：`Ava3x` 不是 `Ava3` 的子路径，前缀相似必须仍然拒绝。
-    let root = tmpdir("boundary");
+    // 宿主取 OS temp 的父目录——temp 整体已默认授权，temp 内的「兄弟目录」
+    // 仍在授权根内，逃逸前提不成立。
+    let host = canonicalize_or(std::env::temp_dir())
+        .parent()
+        .map(std::path::Path::to_path_buf)
+        .expect("temp root must have a parent");
+    let root = host.join(format!("ava_ws_boundary_{}", std::process::id()));
+    std::fs::create_dir_all(&root).unwrap();
     let ws = Workspace::new(&root);
     let sibling = root.with_file_name(format!("{}x", root.file_name().unwrap().to_string_lossy()));
     let target = sibling.join("f.md");
     assert!(matches!(ws.resolve(&target.to_string_lossy()), Resolved::Escaped));
+    let _ = std::fs::remove_dir_all(&root);
 }
 
 #[cfg(windows)]
@@ -127,4 +135,38 @@ fn resolve_any_parent_traversal_resolves_without_error() {
     assert!(abs.is_absolute());
     assert_eq!(abs.file_name().unwrap().to_string_lossy(), "outside.md");
     assert_eq!(display, abs.to_string_lossy());
+}
+
+#[test]
+fn os_temp_root_and_any_subdir_is_granted_by_default() {
+    // OS 临时目录整体是「临时工作目录」：一次性脚本/探针/中间产物可能落在其
+    // 任意子目录（含其它工具创建的、尚不存在的目录）。工具侧边界校验须与 OS
+    // 沙箱的「workspace + OS temp」写根同口径，写 temp 任意子目录不应被判逃逸
+    // （回归：WriteFile 写 temp\ava-scratch 被拒后扩大为整个 temp）。
+    let ws = Workspace::new(tmpdir("temp_primary"));
+    // temp 根按 Workspace::new 同样方式规范化，目标路径从其派生，避免 CI 上
+    // 8.3 短名与规范名前缀不一致误判。
+    let temp_root = canonicalize_or(std::env::temp_dir());
+    // 已存在的子目录（专用 scratch 根仍在 temp 内）。
+    let existing = temp_root.join("ava-scratch").join(format!("smoke_{}.mjs", std::process::id()));
+    match ws.resolve(&existing.to_string_lossy()) {
+        Resolved::Within { abs, rel } => {
+            assert_eq!(abs, canonicalize_or(existing));
+            assert_eq!(rel, format!("ava-scratch/smoke_{}.mjs", std::process::id()));
+        }
+        other => panic!("expected temp subdir within workspace, got {other:?}"),
+    }
+    // 尚不存在的一层/多层新子目录同样必须在根内（未存在目标不做规范化，
+    // 字面回传）。
+    let fresh = temp_root
+        .join(format!("ava_ws_probe_{}", std::process::id()))
+        .join("nested")
+        .join("probe.mjs");
+    match ws.resolve(&fresh.to_string_lossy()) {
+        Resolved::Within { abs, rel } => {
+            assert_eq!(abs, fresh);
+            assert_eq!(rel, format!("ava_ws_probe_{}/nested/probe.mjs", std::process::id()));
+        }
+        other => panic!("expected not-yet-existing temp subdir within workspace, got {other:?}"),
+    }
 }

@@ -158,9 +158,18 @@ describe("审批卡事件流（permission_required / approval_resolved）", () =
     expect(next.pendingApprovals).toEqual([{ event: permission }]);
   });
 
-  it("同一请求重复到达即重复入栈（收口由 approval_resolved 负责）", () => {
+  it("同一请求（同 tool_call_id）重复到达去重不叠加（ADR-018 D5）", () => {
     const next = reduceAll(emptyRuntime(), [permission, permission]);
-    expect(next.pendingApprovals).toEqual([{ event: permission }, { event: permission }]);
+    expect(next.pendingApprovals).toEqual([{ event: permission }]);
+  });
+
+  it("缺失 tool_call_id 的请求不做去重（仍逐次入栈）", () => {
+    const noId: EngineEvent = {
+      type: "permission_required",
+      request: { tool_name: "Bash", arguments: {}, reason: "r" },
+    };
+    const next = reduceAll(emptyRuntime(), [noId, noId]);
+    expect(next.pendingApprovals).toEqual([{ event: noId }, { event: noId }]);
   });
 
   it("多个请求并存时全部保留", () => {

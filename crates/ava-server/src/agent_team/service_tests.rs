@@ -11,6 +11,7 @@ fn member(name: &str, role: MemberRole) -> TeamMember {
         role,
         background: String::new(),
         agent_id: None,
+        model: None,
         is_leader: false,
         session_id: None,
         phase: MemberPhase::Active,
@@ -247,4 +248,110 @@ fn teams_subdir_team_never_blocked() {
         &["team-a"]
     )
     .is_ok());
+}
+
+// —— ADR-017 D1：确认建团链路的 workspace_root 互斥预检 ——
+
+/// 构造预检用服务（临时目录；只读预检路径不触引擎能力）。
+fn precheck_service(tag: &str) -> (AgentTeamService, std::path::PathBuf) {
+    let dir = std::env::temp_dir().join(format!(
+        "ava_agent_team_precheck_{tag}_{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let service = AgentTeamService::new(
+        dir.join("ws"),
+        Arc::new(crate::agents::AgentManager::new(&dir)),
+        crate::sessions::tests::test_service(tag),
+        Arc::new(crate::tasks::TaskManager::new(&dir)),
+    );
+    (service, dir)
+}
+
+/// 把团队定义写入 `teams.json` 索引（`conflict_with_snapshot` 经索引取候选）。
+fn index_summary(store: &AgentTeamStore, team: &TeamDef) {
+    store
+        .upsert_summary(&TeamSummary {
+            team_id: team.team_id.clone(),
+            name: team.name.clone(),
+            topic: team.topic.clone(),
+            mode: team.mode,
+            status: crate::agent_team::model::TeamStatus::Idle,
+            member_count: team.members.len(),
+            created_at: team.created_at.clone(),
+        })
+        .unwrap();
+}
+
+#[test]
+#[serial]
+fn ensure_workspace_root_available_allows_subdir_mode() {
+    let (service, dir) = precheck_service("subdir");
+    let partition = ava_harness::transcript::UserPartition::public(&dir);
+    let ws = dir.join("ws");
+    // teams_subdir 不受限：不经 store 读取直接放行。
+    assert!(service
+        .ensure_workspace_root_available(
+            &partition,
+            &ws,
+            &ws,
+            WorkdirMode::TeamsSubdir
+        )
+        .is_ok());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+#[serial]
+fn ensure_workspace_root_available_allows_when_no_live_team() {
+    let (service, dir) = precheck_service("no_live");
+    let partition = ava_harness::transcript::UserPartition::public(&dir);
+    let ws = dir.join("ws");
+    // 预置一支同工作空间、workspace_root 的停止态团队（无存活运行时）：
+    // 残留 running 状态不拦截（ADR-007 D3），预检放行。
+    let store = AgentTeamStore::new(partition.root().to_path_buf(), ws.clone(), ws.clone());
+    let other = conflict_team(
+        "team-a",
+        "停止态团队",
+        &ws.to_string_lossy(),
+        WorkdirMode::WorkspaceRoot,
+    );
+    store.save_team(&other).unwrap();
+    index_summary(&store, &other);
+    assert!(service
+        .ensure_workspace_root_available(
+            &partition,
+            &ws,
+            &ws,
+            WorkdirMode::WorkspaceRoot
+        )
+        .is_ok());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+#[serial]
+fn conflict_with_snapshot_wires_store_index_to_judgment() {
+    // 预检判定接线：从 store 索引取候选团队 + 传入存活集合判定。
+    let dir = std::env::temp_dir().join(format!(
+        "ava_agent_team_snapshot_{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let ws = dir.join("ws");
+    let store = AgentTeamStore::new(dir.join("data"), ws.clone(), ws.clone());
+    let ws_str = ws.to_string_lossy().to_string();
+    let in_run = conflict_team("team-a", "在跑的团队", &ws_str, WorkdirMode::WorkspaceRoot);
+    store.save_team(&in_run).unwrap();
+    index_summary(&store, &in_run);
+    let me = conflict_team("team-b", "新团队", &ws_str, WorkdirMode::WorkspaceRoot);
+    // team-a 存活：team-b 被拒（错误上浮，团队卡保持 pending 可调整后重试）。
+    let err = AgentTeamService::conflict_with_snapshot(&store, &ws, &me, &["team-a".to_string()])
+        .unwrap_err();
+    assert!(err.contains("在跑的团队"), "错误应含对方团队名: {err}");
+    // team-a 已停止：放行。
+    assert!(AgentTeamService::conflict_with_snapshot(&store, &ws, &me, &[]).is_ok());
+    let _ = std::fs::remove_dir_all(&dir);
 }

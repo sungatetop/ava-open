@@ -29,9 +29,10 @@ export interface Message {
   branch?: { index: number; count: number; root: string };
   /** 工具结束原因 */
   toolReason?: string;
-  /** AI 审核标记（Auto 档 Critical 调用，approval_auto_reviewed 按 call_id 回填；
-   *  live-only 随行展示「AI审核」小标记，reason 供悬停提示，不持久化） */
-  aiReviewed?: { decision: "approve" | "deny"; reason?: string };
+  /** AI 审核标记（Auto 档需审批调用，ADR-020 闸门语义；approval_auto_reviewed
+   *  按 call_id 回填：allow=静默放行 / deny=建议拒绝弹卡 / failed=审核未完成弹卡；
+   *  live-only 随行展示小标记，reason 供悬停提示，不持久化） */
+  aiReviewed?: { decision: "allow" | "deny" | "failed"; risk?: string; reason?: string };
   /** 思考过程（reasoning_delta 累积） */
   thinking?: string;
   /** 团队成员轮次编号（按「成员 × 轮次」分组独立时间轴） */

@@ -85,6 +85,12 @@ impl AgentTool for TeamSummaryCardTool {
                                         workspace_root=operate directly on the workspace root \
                                         (only one such team may run at a time)"
                     },
+                    "workspace_path": {
+                        "type": "string",
+                        "description": "Workspace path the team belongs to (optional; defaults \
+                                        to the current active workspace). Bound at card issuance \
+                                        and read-only on the card (ADR-017)."
+                    },
                     "member_entry_ids": {
                         "type": "array",
                         "items": { "type": "string" },
@@ -236,6 +242,15 @@ impl AgentTool for TeamSummaryCardTool {
                 )));
             }
 
+            // 工作区绑定（ADR-017 D1）：发卡时固定当前激活工作区（缺省回退
+            // 默认工作区），也可由调用方显式指定；落盘去掉 Windows verbatim 前缀。
+            let workspace_path = {
+                let raw = arg_str(args, "workspace_path")
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty());
+                let resolved = super::resolve_workspace_in(&self.partition, raw);
+                Some(ava_harness::transcript::strip_verbatim_prefix(&resolved))
+            };
             let card = TeamCardMeta::Team {
                 name,
                 topic,
@@ -243,6 +258,7 @@ impl AgentTool for TeamSummaryCardTool {
                 coord_mode,
                 max_turns,
                 workdir_mode,
+                workspace_path,
                 member_entry_ids: member_entry_ids.clone(),
                 status: "pending".to_string(),
                 team_id: None,

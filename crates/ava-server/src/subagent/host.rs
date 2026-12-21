@@ -573,7 +573,7 @@ impl SubAgentHostImpl {
         }
         let mut runtime = AgentRuntime::new(AgentDeps {
             provider: Arc::new(resolver),
-            tools: Arc::new(tool_source),
+            tools: Some(Arc::new(tool_source)),
         });
         if let Some(d) = &def {
             runtime = runtime.with_definition(d.clone());
@@ -581,6 +581,9 @@ impl SubAgentHostImpl {
         let out = runtime
             .run(AgentInput {
                 prompt: prompt.to_string(),
+                opening: Vec::new(),
+                resume: false,
+                tools: None,
                 history,
                 system_prompt: Some(system_prompt),
                 model: Some(model.clone()),
@@ -588,6 +591,7 @@ impl SubAgentHostImpl {
                 max_turns: opts
                     .max_turns
                     .or_else(|| def.as_ref().and_then(|d| d.max_turns)),
+                config_overrides: None,
                 structured_output: opts.structured_output,
                 hooks,
                 cancel: cancel.clone(),

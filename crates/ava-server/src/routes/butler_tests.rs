@@ -1,8 +1,8 @@
 //! `butler` 路由模块单元测试（经 `#[path]` 挂载为兄弟测试模块）。
 
 use super::{
-    card_member_action, card_team_action, parse_budget, parse_card_enum, validate_hhmm,
-    CardActionBody,
+    card_member_action, card_team_action, parse_budget, parse_card_enum, resolve_confirm_workspace,
+    validate_hhmm, CardActionBody,
 };
 use ava_server::agent_team::model::{CoordMode, MemberRole, TeamMode};
 use ava_server::butler::conversation::{append_in, load_in, ConversationEntry, TeamCardMeta};
@@ -152,6 +152,7 @@ fn team_entry(id: &str, member_ids: &[&str]) -> ConversationEntry {
             coord_mode: None,
             max_turns: None,
             workdir_mode: None,
+            workspace_path: None,
             member_entry_ids: member_ids.iter().map(|s| (*s).to_string()).collect(),
             status: "pending".to_string(),
             team_id: None,
@@ -279,6 +280,7 @@ fn card_team_action_updates_fields_then_cancels() {
         coord_mode,
         max_turns,
         workdir_mode,
+        workspace_path,
         member_entry_ids,
         status,
         team_id,
@@ -292,10 +294,67 @@ fn card_team_action_updates_fields_then_cancels() {
     assert_eq!(coord_mode.as_deref(), Some("leader_driven"));
     assert_eq!(max_turns, Some(8));
     assert_eq!(workdir_mode.as_deref(), Some("workspace_root"));
+    assert_eq!(workspace_path, None, "update/cancel 不改只读绑定字段");
     assert_eq!(member_entry_ids, vec!["m1".to_string()]);
     assert_eq!(status, "cancelled");
     assert_eq!(team_id, None);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn card_team_action_preserves_readonly_workspace_path() {
+    // ADR-017 D1：workspace_path 为发卡时绑定只读字段，update_team 不覆盖。
+    let dir = card_temp_dir("team_ws_readonly");
+    let partition = UserPartition::public(&dir);
+    let mut entry = team_entry("t1", &["m1"]);
+    if let Some(TeamCardMeta::Team { workspace_path, .. }) = entry.card.as_mut() {
+        *workspace_path = Some("C:/ws/card".to_string());
+    }
+    append_in(&partition, &entry).unwrap();
+
+    let body = CardActionBody {
+        workdir_mode: Some("workspace_root".to_string()),
+        ..card_body("t1", "update_team")
+    };
+    let updated = card_team_action(&partition, &body, entry).unwrap();
+    let Some(TeamCardMeta::Team { workspace_path, .. }) = updated.card.clone() else {
+        panic!("团队卡元信息应保留");
+    };
+    assert_eq!(
+        workspace_path.as_deref(),
+        Some("C:/ws/card"),
+        "update_team 不改 workspace_path"
+    );
+    let persisted = load_in(&partition).into_iter().find(|e| e.id == "t1").unwrap();
+    assert_eq!(persisted, updated, "落盘条目应与返回一致");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn resolve_confirm_workspace_prefers_card_then_active_then_fallback() {
+    // ADR-017 D1 确认链路三档回退：卡片路径（trim）→ 激活工作区 → 主工作区。
+    let active = std::path::Path::new("C:/ws/active");
+    let fallback = std::path::Path::new("C:/ws/root");
+    assert_eq!(
+        resolve_confirm_workspace(Some("  C:/ws/card  "), Some(active), fallback),
+        std::path::PathBuf::from("C:/ws/card"),
+        "卡片路径优先且去空白"
+    );
+    assert_eq!(
+        resolve_confirm_workspace(Some("   "), Some(active), fallback),
+        active.to_path_buf(),
+        "卡片空白串视同缺省，回退激活工作区"
+    );
+    assert_eq!(
+        resolve_confirm_workspace(None, Some(active), fallback),
+        active.to_path_buf(),
+        "无卡片路径回退激活工作区"
+    );
+    assert_eq!(
+        resolve_confirm_workspace(None, None, fallback),
+        fallback.to_path_buf(),
+        "激活工作区缺省回退主工作区"
+    );
 }
 
 #[test]

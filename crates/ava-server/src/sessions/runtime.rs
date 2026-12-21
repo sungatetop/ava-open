@@ -531,7 +531,7 @@ impl SessionRuntime {
         ))
     }
 
-    /// 把 mention 列表收集为本轮内部上下文注入文本。
+    /// 把 mention 列表收集为本轮内部上下文注入文本（对齐 Qbot 的 MANDATORY ROUTING RULE）。
     ///
     /// - `@agent_id`：强制主 agent 用 `DelegateToExpert` 委派给被 @ 的专家。
     /// - `#skill`：提示主 agent 优先使用该技能（技能本身已通过 `skill_tools` 注入）。
@@ -645,7 +645,7 @@ impl SessionRuntime {
                 .busy_sessions
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            if busy.contains_key(id) {
+            if busy.get(id).copied().is_some_and(BusyKind::blocks_manual_action) {
                 return Err("会话正忙，请等待当前回合结束后再压缩".to_string());
             }
         }
@@ -705,7 +705,7 @@ impl SessionRuntime {
                 .busy_sessions
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            if busy.contains_key(id) {
+            if busy.get(id).copied().is_some_and(BusyKind::blocks_manual_action) {
                 return Err("会话正忙，无法重试".to_string());
             }
         }

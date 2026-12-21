@@ -138,6 +138,8 @@ export interface ButlerTeamCardData {
   max_turns?: number;
   /** 工作目录两态（teams_subdir/workspace_root；确认建团时透传给 agent_team）。 */
   workdir_mode?: string;
+  /** 发卡时绑定的工作区路径（ADR-017 D1；只读，空/缺省=确认时回退当前激活工作区）。 */
+  workspace_path?: string;
   /** 引用的成员卡条目 id（确认时服务端按此收集未移除成员）。 */
   member_entry_ids: string[];
   /** 生命周期：待确认 → 已确认 → 已取消。 */

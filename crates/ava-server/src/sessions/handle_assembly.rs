@@ -82,15 +82,26 @@ pub(super) async fn build_run_handle(
     // 队列——忙时入队、run 装配 hooks、收尾 pull-up 消费三者同源，旧队列
     // 未消费条目不因重建分离滞留。`None` = 全新队列（journal 重放恢复）。
     steering_override: Option<Arc<crate::steering::SteeringQueue>>,
+    // 成员级模型覆盖（ADR-013 D2 / ADR-014）：`Some` 且非空时替代默认模型解析
+    // 全程（provider 解析、`deps.default_model`、窗口/压缩/摘要/auto_review）。
+    model_override: Option<String>,
 ) -> Result<Arc<SessionRunHandle>, String> {
     // 默认模型读取链（P2-a-2）：会话内选择 → 策略表 conversation → 分区首个
     // 启用模型 → 装配期兜底。链路全空说明该账号从未配置模型，直接给可行动提示
     // （不要落到 provider 解析报笼统的「未找到 Provider」）。
     let resolved_default = svc.resolve_default_model(partition, Some(session_id));
-    if resolved_default.trim().is_empty() {
+    let override_model = model_override
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    if resolved_default.trim().is_empty() && override_model.is_none() {
         return Err("未配置对话模型：请先在「设置 → 模型」中添加模型".to_string());
     }
-    let bare_default = crate::utils::bare_model(&resolved_default);
+    let effective_model = override_model
+        .clone()
+        .unwrap_or_else(|| resolved_default.clone());
+    let bare_default = crate::utils::bare_model(&effective_model);
     let provider = {
         let mut router = svc.router.lock().unwrap_or_else(PoisonError::into_inner);
         // 请求分区与索引分区不一致（启动期活跃身份 ≠ 本请求身份）时懒重建，
@@ -98,9 +109,13 @@ pub(super) async fn build_run_handle(
         router.ensure_index_for(Some(&crate::providers::router::ProviderRouter::partition_key(
             partition,
         )));
-        router
-            .resolve_arc_checked(&resolved_default)
-            .map_err(|e| format!("默认模型 {resolved_default} 不可用：{e}"))
+        router.resolve_arc_checked(&effective_model).map_err(|e| {
+            if override_model.is_some() {
+                format!("成员模型 {effective_model} 不可用：{e}")
+            } else {
+                format!("默认模型 {effective_model} 不可用：{e}")
+            }
+        })
     }?;
     // 权限模式状态：plan 门禁 / 决策层 / 交互 session_context / 子代理父级审批
     // 共用同一 Arc（会话级 `session_permissions` 状态共享语义）。缺记录时先
@@ -109,6 +124,11 @@ pub(super) async fn build_run_handle(
     // 装配依赖快照 + 会话级附加工具合并（群聊工具集等按会话注入的工具集；
     // 原生 Arc 共享直通，G8）。
     let mut deps = svc.assembly_deps(partition, Some(session_id));
+    if override_model.is_some() {
+        // 工具层与 `prepare_request` 基线比对读 `deps.default_model`：覆盖模型
+        // 须在此同步，否则成员仍按全局默认模型运行。
+        deps.default_model = effective_model.clone();
+    }
     deps.extra_tools.extend(additional_tools);
     let mut agent_prompt = agent_prompt;
     // butler 会话注入总管家系统提示词（§5.1 角色与职责 + §5.6 安全纪律章节，
@@ -533,9 +553,26 @@ pub(super) async fn build_run_handle(
                 .resolve_arc(&model)
                 .unwrap_or_else(|| Arc::clone(&provider))
         };
+        // 思考开关形态取自审核路由自己的能力声明（ADR-001 D6）：与审核
+        // provider/model 同源，避免主模型是 vLLM、审核模型是 DeepSeek 时用错形态。
+        let reviewer_caps = svc
+            .router
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .model_capabilities(crate::utils::bare_model(&model));
+        if reviewer_caps.is_none() {
+            // 无模型条目时退回缺省 DeepSeek 形态（ADR-001 D6「取不到退回并 warn」）。
+            tracing::warn!(
+                session_id = %session_id,
+                model = %model,
+                "AI 审核路由未登记能力声明，思考形态退回缺省 DeepSeek（可能无法真正关思考）"
+            );
+        }
+        let reviewer_thinking_format = reviewer_caps.and_then(|c| c.thinking_format);
         let reviewer: Arc<dyn AutoReviewer> = Arc::new(
             LlmAutoReviewer::new(reviewer_provider, model)
-                .with_timeout(Duration::from_millis(config.timeout_ms)),
+                .with_timeout(Duration::from_millis(config.timeout_ms))
+                .with_thinking_format(reviewer_thinking_format),
         );
         // 意图快照来源：装配期捕获会话 transcript，锁争用时不阻塞（空快照 →
         // 审核倾向 escalate）。
@@ -694,6 +731,7 @@ pub(super) async fn get_or_load_handle(
         /*todo_store_path*/ None,
         /*approver_override*/ None,
         steering_override,
+        /*model_override*/ None,
     )
     .await?;
     restore_compaction_state(&handle);
@@ -701,7 +739,7 @@ pub(super) async fn get_or_load_handle(
     // 恢复路径独立 trace 根：进程重启后原锚点丢失，会话作为新 trace 的根。
     svc.runtime
         .set_session_anchor(id, ava_telemetry::SessionTraceAnchor::new_root(id));
-    activate_run_handle(svc, partition, &handle, "resume", agent_type.as_deref()).await?;
+    activate_run_handle(svc, &handle, "resume", agent_type.as_deref()).await?;
     Ok(handle)
 }
 
@@ -710,7 +748,6 @@ pub(super) async fn get_or_load_handle(
 /// `pending_meta` 槽；预填输入广播 `session_initial_message`，单次消费语义）。
 pub(super) async fn activate_run_handle(
     svc: &SessionService,
-    partition: &UserPartition,
     handle: &Arc<SessionRunHandle>,
     source: &str,
     agent_type: Option<&str>,
@@ -734,8 +771,9 @@ pub(super) async fn activate_run_handle(
         .await
         .entry(id.clone())
         .or_insert_with(|| broadcast::channel(256).0);
-    let resolved_default = svc.resolve_default_model(partition, Some(&id));
-    let bare_default = crate::utils::bare_model(&resolved_default);
+    // 成员级模型覆盖（ADR-013 D2）：句柄装配时已将有效模型写入
+    // `deps.default_model`，session_start 钩子同源取用（不再回读默认解析链）。
+    let bare_default = crate::utils::bare_model(&handle.deps.default_model);
     let emit_broadcast = svc.runtime.session_broadcast();
     let emit_sid = id.clone();
     let emit: SessionEventEmitter = Arc::new(move |event| emit_broadcast(&emit_sid, event));

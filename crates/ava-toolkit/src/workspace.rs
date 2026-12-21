@@ -30,8 +30,21 @@ pub struct Workspace {
 impl Workspace {
     pub fn new(primary: impl Into<PathBuf>) -> Self {
         let primary = canonicalize_or(primary.into());
-        let roots = Arc::new(Mutex::new(vec![primary.clone()]));
-        Self { primary, roots }
+        // OS 临时目录（`std::env::temp_dir()`）整体默认列为授权根：temp 就是
+        // 「临时工作目录」，一次性脚本/探针/中间产物可能落在其任意子目录（含
+        // 其它工具创建的、尚不存在的目录）。OS 沙箱 workspace-write 模式同样以
+        // temp 根为第二写根，工具侧边界校验须与之同口径，否则写 temp 任意子目录
+        // 都会被误判逃逸（`path escapes the workspace`）。先建目录再规范化：
+        // `temp_dir()` 在受限账号/CI 下可能是 8.3 短名或软链，对不存在路径做
+        // 规范化会保留字面短名，与真实落盘文件的规范化前缀不一致，会再次误判逃逸。
+        let temp = std::env::temp_dir();
+        let _ = std::fs::create_dir_all(&temp);
+        let temp = canonicalize_or(temp);
+        let mut roots = vec![primary.clone()];
+        if temp != primary {
+            roots.push(temp);
+        }
+        Self { primary, roots: Arc::new(Mutex::new(roots)) }
     }
 
     /// 主根。

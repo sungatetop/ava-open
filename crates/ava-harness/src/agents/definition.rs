@@ -1,4 +1,4 @@
-//! 智能体定义 — 数据驱动描述一个 Agent。
+﻿//! 智能体定义 — 数据驱动描述一个 Agent。
 //!
 //! 一个智能体 = 系统提示词 + 工具集 + 模型 + 权限模式 + 运行选项。来源可内置 / 用户 / 项目，
 //! 优先级：内置 < 用户 < 项目（后者覆盖前者）。
@@ -389,8 +389,8 @@ pub fn builtin_agents() -> Vec<AgentDefinition> {
             "BuiltinBrowserExec".to_string(),
             "ReadFile".to_string(),
             "ListDir".to_string(),
-            "grep".to_string(),
-            "glob".to_string(),
+            "Grep".to_string(),
+            "Glob".to_string(),
         ])
         .with_max_turns(30),
     ]

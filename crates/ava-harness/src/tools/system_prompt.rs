@@ -253,7 +253,7 @@ pub fn default_system_prompt() -> String {
         // 工作区卫生纪律：临时产物污染用户工作区是高频投诉（多个工作区遗留大量
         // _tmp_* / test_* 脚本）。三类处理：临时产物放系统临时目录、留在工作区的
         // 及时删除、确有复用价值的升级为正式脚本（命名 + 常规位置 + 用法说明）。
-        "- Keep the user's workspace clean. Do scratch work (one-off scripts, probes, intermediate data) in the scratch directory listed in the Environment section, not in the workspace — the workspace should only hold deliverables and durable project files. Delete any temporary files you did create in the workspace as soon as the task is done. If a script is genuinely worth reusing in later tasks, promote it to a proper reusable script instead — a clear name, a conventional location (e.g. `scripts/`), and a brief usage note — never leave `_tmp_*` / `test_*` / `probe_*` clutter behind.",
+        "- Keep the user's workspace clean. Do scratch work (one-off scripts, probes, intermediate data) in the system temp directory listed in the Environment section, not in the workspace — the workspace should only hold deliverables and durable project files. Delete any temporary files you did create in the workspace as soon as the task is done. If a script is genuinely worth reusing in later tasks, promote it to a proper reusable script instead — a clear name, a conventional location (e.g. `scripts/`), and a brief usage note — never leave `_tmp_*` / `test_*` / `probe_*` clutter behind.",
         "- Avoid giving time estimates or predictions for how long tasks will take, whether for your own work or for users planning projects. Focus on what needs to be done, not how long it might take.",
         "- Don't add features, refactor code, or make \"improvements\" beyond what was asked. A bug fix doesn't need surrounding code cleaned up. A simple feature doesn't need extra configurability.",
         "- Don't add error handling, fallbacks, or validation for scenarios that can't happen. Trust internal code and framework guarantees. Only validate at system boundaries (user input, external APIs).",
@@ -298,7 +298,7 @@ const ENVIRONMENT_TEMPLATE: &str = "# Environment\n\
      - Primary working directory: {{cwd}}\n\
      - Is a git repository: {{is_git_repo}}\n\
      - Platform: {{platform}}\n\
-     - Scratch directory (sandbox-writable, for one-off scripts and intermediate files): {{scratch_dir}}\n\
+     - System temp directory (sandbox-writable, for one-off scripts and intermediate files): {{scratch_dir}}\n\
      - You are powered by the model {{model}}.";
 
 /// 剥离 Windows verbatim 前缀（`canonicalize` 产物）：`\\?\UNC\server\share`
@@ -334,9 +334,11 @@ pub fn environment_vars(cwd: &str, model: &str) -> Result<prompt_vars::Vars, pro
         "is_git_repo",
         if is_git_repo(std::path::Path::new(&cwd)) { "Yes" } else { "No" },
     )?;
-    // 专用 scratch 根：权威定义在 ava-sandbox::scratch_root()（workspace-write
-    // 沙箱的第二写根）；harness 不依赖 sandbox crate，此处按同一约定内联计算。
-    vars.set("scratch_dir", std::env::temp_dir().join("ava-scratch").to_string_lossy())?;
+    // OS 临时目录整体是 workspace-write 沙箱的第二写根（「临时工作目录」豁免，
+    // 一次性脚本/探针/中间产物可落其任意子目录）；harness 不依赖 sandbox crate，
+    // 此处内联取 std::env::temp_dir()。变量名保留 scratch_dir：自定义 agent 模板
+    // 可引用该变量，改名会在装配期报错。
+    vars.set("scratch_dir", std::env::temp_dir().to_string_lossy())?;
     Ok(vars)
 }
 
@@ -473,13 +475,17 @@ pub fn using_tools_section(core_tools: &[String], deferred_active: bool) -> Opti
                 .to_string(),
         );
     }
-    // 委派分级纪律（工具面级）：补「什么时候该分工」的门槛判定——逐工具 guidelines
-    // 只讲怎么派、怎么等、怎么收口，不覆盖「要不要派」。仅在有编排工具时注入。
+    // 委派分级纪律（工具面级）：补「什么时候该分工」的门槛判定与「按任务性质选型」——
+    // 逐工具 guidelines 讲怎么派、怎么等、怎么收口，这里补「要不要派」与「派谁」。
+    // 仅在有编排工具时注入。
     if has("SpawnAgent") || has("Worker") {
         items.push(
             "Scale the workforce to the job: do small tasks yourself; delegate when the work splits \
              into two or more independent subtasks, or when a subtask would flood this conversation \
-             with context (large file sweeps, long searches, iterative debugging). Never serialize \
+             with context (large file sweeps, long searches, iterative debugging). Pick the \
+             sub-agent type by the work — read-only investigation → `explore`, planning → `plan`, \
+             changes that write files or run commands → `worker`/`general-purpose`, desktop or \
+             embedded-browser automation → `computer-use`/`builtin-browser`. Never serialize \
              independent work into a single delegation."
                 .to_string(),
         );

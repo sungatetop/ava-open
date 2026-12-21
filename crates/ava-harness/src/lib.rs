@@ -86,8 +86,8 @@ mod tools_exec;
 
 pub use agent_runtime::{
     basic_convert_to_llm, AgentDeps, AgentInput, AgentOutput, AgentRunError, AgentRuntime,
-    InboxError, Partition, ProviderResolver, ResolvedModel, StatefulInbox, ToolSource,
-    INBOX_CAPACITY,
+    ConfigOverrides, InboxError, Partition, ProviderResolver, ResolvedModel, StatefulInbox,
+    ToolSource, INBOX_CAPACITY,
 };
 pub use config::{LoopConfig, ToolExecutionMode};
 pub use context::AgentContext;

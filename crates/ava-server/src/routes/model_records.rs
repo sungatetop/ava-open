@@ -374,9 +374,10 @@ pub(crate) fn spawn_butler_activation_after_model_update(state: &SharedState, ui
     rebuild_model_index(state, owner.partition());
     let sessions = std::sync::Arc::clone(&state.sessions);
     let channels = std::sync::Arc::clone(&state.channels);
+    let agent_teams = std::sync::Arc::clone(&state.agent_teams);
     tokio::spawn(async move {
         if let Err(error) =
-            ava_server::butler::activation::activate(&sessions, &channels, owner).await
+            ava_server::butler::activation::activate(&sessions, &channels, &agent_teams, owner).await
         {
             tracing::warn!(%error, "默认模型配置后重试 butler 激活失败");
         }
@@ -534,12 +535,13 @@ async fn test_model_inner(state: &SharedState, partition: &UserPartition, id: &s
     Json(out)
 }
 
-/// openai 协议测试通过后的顺带能力探测（P2-④）：tools / vision 各发一个最小
-/// 请求，仅 **2xx 正例**写入 capabilities（ModelPatch 整体替换），返回探测
-/// 通过的维度名列表（透出到测试响应 `probed`，前端 toast 提示）。
+/// openai 协议测试通过后的顺带能力探测（P2-④ + ADR-002）：tools / vision 各发一个最小
+/// 请求，thinking_format 则实测哪种关思考形态生效；仅 **2xx 正例**写入 capabilities
+/// （ModelPatch 整体替换），返回探测通过的维度名列表（透出到测试响应 `probed`，前端 toast 提示）。
 ///
-/// 已为 true 的维度跳过（不重复探测）；失败不写 false——网关兼容性差异大，
-/// 误标「不支持」比不标更糟。
+/// 按维度独立判断是否跳过：tools/vision 已为 true 跳过该项；thinking_format 已有
+/// 显式配置（`Some`）时跳过探测（显式优先，ADR-002 D1），为 `None` 才探测并写入。
+/// 失败不写 false——网关兼容性差异大，误标「不支持」比不标更糟。
 async fn probe_capabilities_persist(
     state: &SharedState,
     partition: &UserPartition,
@@ -549,25 +551,43 @@ async fn probe_capabilities_persist(
     api_key: &str,
 ) -> Vec<String> {
     let mut patched = rec.entry.capabilities.clone().unwrap_or_default();
-    if patched.tools && patched.vision {
+    let need_bools = !(patched.tools && patched.vision);
+    let need_thinking = patched.thinking_format.is_none();
+    if !need_bools && !need_thinking {
         return Vec::new();
     }
     let sampling = patched.sampling;
-    let (tools_ok, vision_ok) = ava_providers::openai_compat::probe_capabilities(
-        base_url,
-        api_key,
-        &rec.model_id,
-        sampling.as_ref(),
-    )
-    .await;
     let mut probed = Vec::new();
-    if !patched.tools && tools_ok == Some(true) {
-        patched.tools = true;
-        probed.push("工具调用".to_string());
+    if need_bools {
+        let (tools_ok, vision_ok) = ava_providers::openai_compat::probe_capabilities(
+            base_url,
+            api_key,
+            &rec.model_id,
+            sampling.as_ref(),
+        )
+        .await;
+        if !patched.tools && tools_ok == Some(true) {
+            patched.tools = true;
+            probed.push("工具调用".to_string());
+        }
+        if !patched.vision && vision_ok == Some(true) {
+            patched.vision = true;
+            probed.push("视觉输入".to_string());
+        }
     }
-    if !patched.vision && vision_ok == Some(true) {
-        patched.vision = true;
-        probed.push("视觉输入".to_string());
+    if need_thinking {
+        if let Some(format) =
+            ava_providers::openai_compat::probe_thinking_format(
+                base_url,
+                api_key,
+                &rec.model_id,
+                sampling.as_ref(),
+            )
+            .await
+        {
+            patched.thinking_format = Some(format);
+            probed.push("思考开关协议".to_string());
+        }
     }
     if probed.is_empty() {
         return Vec::new();
@@ -578,6 +598,10 @@ async fn probe_capabilities_persist(
     };
     if let Err(e) = state.models.update(partition, id, patch) {
         tracing::warn!(id, error = %e, "能力探测结果落库失败");
+        return Vec::new();
     }
+    // 探测写入后重建路由内存索引：否则审核器等运行期调用方仍读到旧能力
+    // （thinking_format=None 退回 DeepSeek 形态），新值要等下次 CRUD 才生效。
+    rebuild_model_index(state, partition);
     probed
 }

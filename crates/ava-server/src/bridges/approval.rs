@@ -12,8 +12,7 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use ava_computer::{CuaApprovalTargets, CuaAskTarget};
 use ava_harness::hooks::{BeforeToolCall, BeforeToolCallInput, BeforeToolCallResult};
 use ava_harness::tools::{
-    ApprovalOutcome, ApprovalSubject, Approver, PermissionEngine, PermissionRequest, RiskClass,
-    ToolMetadata,
+    ApprovalOutcome, ApprovalSubject, Approver, PermissionEngine, PermissionRequest, ToolMetadata,
 };
 use ava_providers::ToolCall;
 use ava_toolkit::{SandboxEscalationDecision, SandboxEscalationRequest, SandboxEscalator};
@@ -309,15 +308,12 @@ impl ApprovalBridge {
         metadata
     }
 
-    /// Auto 档 + Exec/External 风险类时返回审核器（其余档位/风险类不走审核：
-    /// WriteLocal 等仍直接下发人工审批卡）。
-    fn review_candidate(&self, metadata: &ToolMetadata) -> Option<&Arc<AutoReview>> {
+    /// Auto 档下所有需审批调用均过 AI 闸门（ADR-020 D4：不再限定 Exec/External，
+    /// CUA `UiAction` / WriteLocal 等同样受审；`Manual` 档用户显式要求逐次确认，
+    /// 不走审核）。
+    fn review_candidate(&self) -> Option<&Arc<AutoReview>> {
         let auto_review = self.auto_review.as_ref()?;
-        if self.permissions.state.tier() != ApprovalTier::Auto {
-            return None;
-        }
-        matches!(metadata.risk_class(), RiskClass::Exec | RiskClass::External)
-            .then_some(auto_review)
+        (self.permissions.state.tier() == ApprovalTier::Auto).then_some(auto_review)
     }
 
     /// 钩子管线（分支映射表见设计 §5）。listener 路径（`ApprovalListener`）与
@@ -366,11 +362,11 @@ impl ApprovalBridge {
         if self.session_trusted(call) {
             return None;
         }
-        // AI 审核（ADR-019 D1）：仅在**确定要弹卡**之后运行——此处已越过常驻授权与
-        // 会话托管两道免批，说明卡片必然下发；已授权调用不承担审核延迟。
-        // 审核结论不改变判定（D2）：`Approve` / `Deny` 只写入卡片建议默认项与理由，
-        // 放行或拒绝都由用户在同一次点击里决定。
-        if let Some(auto_review) = self.review_candidate(&metadata) {
+        // AI 审核（ADR-020 D1）：授权闸门，在弹卡之前运行——`allow` 静默放行
+        // （不弹审批卡，审计 `auto-approved`）；`deny` 弹卡并附建议拒绝（用户终审）；
+        // 失败 / 超时 / 输出无法解析弹卡转人工（fail-safe）。预授权与会话托管已在
+        // 此前免批，不承担审核延迟（D4）。
+        if let Some(auto_review) = self.review_candidate() {
             let started = std::time::Instant::now();
             let input = ReviewInput {
                 tool_name: call.name.clone(),
@@ -385,36 +381,52 @@ impl ApprovalBridge {
                 review = auto_review.reviewer.review(input) => Some(review),
             };
             let review = reviewed?;
-            let record = ReviewRecord::new(
-                call.id.clone(),
-                call.name.clone(),
-                &review,
-                started.elapsed().as_millis() as u64,
-            );
-            if let Some(emit) = &self.review_emit {
-                emit(&record);
-            }
+            let latency = started.elapsed().as_millis() as u64;
             let review_id = ava_harness::transcript::next_uuid();
             match review {
-                ReviewDecision::Approve { reason } => {
-                    self.audit_decided(&review_id, "suggested-approve", Some(&reason));
-                    request.suggest = Some("approve".into());
-                    request.reason = format!("{} · AI 建议放行：{}", decision.reason, reason);
+                // 闸门放行：立即执行，不下发审批卡。
+                Ok(ReviewDecision::Allow { risk }) => {
+                    let record = ReviewRecord::allowed(
+                        call.id.clone(),
+                        call.name.clone(),
+                        risk,
+                        latency,
+                    );
+                    if let Some(emit) = &self.review_emit {
+                        emit(&record);
+                    }
+                    self.audit_decided(&review_id, "auto-approved", Some("AI 审核放行"));
+                    return None;
                 }
-                ReviewDecision::Deny { reason } => {
+                // 建议拒绝：卡片默认项指向「拒绝」，由用户终审。
+                Ok(ReviewDecision::Deny { risk, reason }) => {
+                    let record = ReviewRecord::denied(
+                        call.id.clone(),
+                        call.name.clone(),
+                        risk,
+                        reason.clone(),
+                        latency,
+                    );
+                    if let Some(emit) = &self.review_emit {
+                        emit(&record);
+                    }
                     self.audit_decided(&review_id, "suggested-deny", Some(&reason));
                     request.suggest = Some("deny".into());
                     request.reason = format!("{} · AI 建议拒绝：{}", decision.reason, reason);
                 }
-                ReviewDecision::Escalate { reason } => {
-                    self.audit_decided(&review_id, "escalated", Some(&reason));
-                    // 失败/超时/无法解析自带「AI 审核未完成：」前缀（ADR-019 D3），
-                    // 直接呈现；真正的存疑结论加「AI 审核：」标签。
-                    request.reason = if reason.starts_with("AI 审核") {
-                        format!("{} · {reason}", decision.reason)
-                    } else {
-                        format!("{} · AI 审核：{reason}", decision.reason)
-                    };
+                // 审核未完成：卡片照弹、无建议项，reason 前缀标注。
+                Err(failure) => {
+                    let record = ReviewRecord::failed(
+                        call.id.clone(),
+                        call.name.clone(),
+                        failure.clone(),
+                        latency,
+                    );
+                    if let Some(emit) = &self.review_emit {
+                        emit(&record);
+                    }
+                    self.audit_decided(&review_id, "review-failed", Some(&failure));
+                    request.reason = format!("{} · AI 审核未完成：{}", decision.reason, failure);
                 }
             }
         }

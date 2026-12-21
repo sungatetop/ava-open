@@ -63,6 +63,13 @@ export interface AgentTeam {
   updated_at?: number;
 }
 
+/**
+ * 团队工作目录模式（镜像后端 WorkdirMode，snake_case wire 值）：
+ * - teams_subdir（缺省）：产物落 `<workspace>/.teams/<teamId>/`，与项目文件隔离；
+ * - workspace_root：不建子目录，团队直接读写工作区根（同一工作区同时仅允许一个运行，ADR-007）。
+ */
+export type AgentTeamWorkdirMode = "teams_subdir" | "workspace_root";
+
 // 创建团队输入
 export interface CreateAgentTeamInput {
   name: string;
@@ -74,6 +81,8 @@ export interface CreateAgentTeamInput {
   leader_agent_id?: string;
   /** 团队归属工作区路径（缺省 = 当前激活工作区）；决定 `<workspace>/.teams/` 产物位置。 */
   workspace_path?: string;
+  /** 工作目录模式（缺省 teams_subdir）；workspace_root 受 ADR-007 运行互斥约束。 */
+  workdir_mode?: AgentTeamWorkdirMode;
 }
 
 // 任务板（tasks.json 的 UI 镜像；状态机对齐后端 TeamTaskStatus）

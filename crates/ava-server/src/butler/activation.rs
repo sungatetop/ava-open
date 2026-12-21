@@ -8,6 +8,7 @@
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
+use crate::agent_team::AgentTeamService;
 use crate::channels::ChannelService;
 use crate::seat::SeatOwner;
 use crate::sessions::SessionService;
@@ -44,6 +45,7 @@ fn report_failure(channels: &ChannelService, seat: &SeatOwner, reason: String) {
 pub async fn activate(
     sessions: &Arc<SessionService>,
     channels: &Arc<ChannelService>,
+    agent_teams: &Arc<AgentTeamService>,
     seat: Arc<SeatOwner>,
 ) -> Result<(), String> {
     if !seat.is_active() || seat.butler_activated.load(Ordering::Acquire) {
@@ -84,6 +86,13 @@ pub async fn activate(
         Arc::clone(&seat),
     );
     super::file_watch::spawn(Arc::clone(sessions), id.clone(), Arc::clone(&seat));
+    // 团队运行摘要回流（ADR-010 D2）：sink 注入 agent_team 摘要出口，信件文本
+    // 由 agent_team 组装，投递细节（座位校验 / kill switch / letter 通道）在此收口。
+    agent_teams.set_feed_sink(super::team_feed::sink(
+        Arc::clone(sessions),
+        id.clone(),
+        Arc::clone(&seat),
+    ));
     super::im_inbound::spawn(
         Arc::clone(sessions),
         id,

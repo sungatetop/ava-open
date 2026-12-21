@@ -292,7 +292,7 @@ async fn agent_runtime_facade_context_and_compaction() {
 
     let runtime = AgentRuntime::new(AgentDeps {
         provider: Arc::new(LocalResolver(Arc::clone(&provider))),
-        tools: Arc::new(NoTools),
+        tools: Some(Arc::new(NoTools)),
     })
     .with_compaction(Box::new(move |input: CompactionInput<'_>| {
         Arc::new(CompactionStrategy::new(
@@ -317,6 +317,10 @@ async fn agent_runtime_facade_context_and_compaction() {
     // 统一输入构造：history 恒空 —— 跨 run 记忆只能来自实例持有的上下文。
     let input = |prompt: &str| AgentInput {
         prompt: prompt.into(),
+        opening: Vec::new(),
+        resume: false,
+        tools: None,
+        config_overrides: None,
         history: Vec::new(),
         system_prompt: Some("你是简洁的助手，回答不超过两句话。".into()),
         model: None,

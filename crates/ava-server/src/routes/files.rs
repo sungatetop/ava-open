@@ -14,7 +14,7 @@ use crate::SharedState;
 use ava_server::middleware::Identity;
 
 /// 文件访问的允许根目录集合：已注册工作区 + 会话绑定工作区 + 活动工作区下的团队工作空间。
-async fn allowed_roots(
+pub(crate) async fn allowed_roots(
     state: &SharedState,
     partition: &ava_harness::transcript::UserPartition,
 ) -> Vec<std::path::PathBuf> {

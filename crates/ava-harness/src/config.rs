@@ -56,6 +56,9 @@ pub struct LoopConfig {
     /// 模型级推理档位声明（档位 → 线协议拼写，见 `MessageRequest::reasoning_efforts`）；
     /// `None` = 枚举名透传。由模型 caps 经装配层填充。
     pub reasoning_efforts: Option<BTreeMap<ReasoningEffort, String>>,
+    /// 思考开关的线协议形态（per-route，ADR-001，透传至
+    /// `MessageRequest::thinking_format`）；`None` → 渲染层按 DeepSeek 形态。
+    pub thinking_format: Option<ava_providers::ThinkingFormat>,
     /// 请求级重试预算：`request_error` 瀑布判 `Retry` 时的重试上限（对齐 onion
     /// `max_retries`）。默认 0 = 错误进流直接收口（流级重试由 [`crate::stream::
     /// LlmStream`] 内部承担，见 `AgentEvent::ProviderRetrying`）。
@@ -87,6 +90,7 @@ impl LoopConfig {
             thinking: None,
             reasoning_effort: None,
             reasoning_efforts: None,
+            thinking_format: None,
             max_retries: 0,
             listeners: Vec::new(),
             hooks: LoopHooks::new(convert_to_llm),

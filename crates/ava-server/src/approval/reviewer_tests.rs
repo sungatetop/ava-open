@@ -47,7 +47,7 @@ impl Provider for StubProvider {
             StubBehavior::Fail => Err(ApiError::MissingField("stub".into())),
             StubBehavior::Slow(delay) => {
                 tokio::time::sleep(*delay).await;
-                Ok(response("approve"))
+                Ok(response("慢响应"))
             }
         }
     }
@@ -85,24 +85,33 @@ fn input() -> ReviewInput {
 
 #[test]
 #[serial]
-fn parse_decision_reads_json_three_states() {
+fn parse_decision_accepts_four_legal_shapes() {
+    // 封闭协议（ADR-020 D3）：仅 4 种合法形状；allow 无 reason。
     assert_eq!(
-        LlmAutoReviewer::parse_decision(r#"{"decision":"approve","reason":"与任务一致"}"#),
-        ReviewDecision::Approve {
-            reason: "与任务一致".into()
-        }
+        LlmAutoReviewer::parse_decision(r#"{"risk":"low","decision":"allow"}"#),
+        Ok(ReviewDecision::Allow {
+            risk: ReviewRisk::Low
+        })
     );
     assert_eq!(
-        LlmAutoReviewer::parse_decision(r#"{"decision":"escalate","reason":"影响范围不明"}"#),
-        ReviewDecision::Escalate {
-            reason: "影响范围不明".into()
-        }
+        LlmAutoReviewer::parse_decision(r#"{"risk":"medium","decision":"allow"}"#),
+        Ok(ReviewDecision::Allow {
+            risk: ReviewRisk::Medium
+        })
     );
     assert_eq!(
-        LlmAutoReviewer::parse_decision(r#"{"decision":"deny","reason":"读取凭据"}"#),
-        ReviewDecision::Deny {
-            reason: "读取凭据".into()
-        }
+        LlmAutoReviewer::parse_decision(r#"{"risk":"medium","decision":"deny","reason":"需授权"}"#),
+        Ok(ReviewDecision::Deny {
+            risk: ReviewRisk::Medium,
+            reason: "需授权".into()
+        })
+    );
+    assert_eq!(
+        LlmAutoReviewer::parse_decision(r#"{"risk":"high","decision":"deny","reason":"外发凭据"}"#),
+        Ok(ReviewDecision::Deny {
+            risk: ReviewRisk::High,
+            reason: "外发凭据".into()
+        })
     );
 }
 
@@ -110,54 +119,60 @@ fn parse_decision_reads_json_three_states() {
 #[serial]
 fn parse_decision_tolerates_fenced_json() {
     // 模型常把 JSON 包在解释文字 / 代码块里：提取首个对象即可。
-    let text = "判定如下：\n```json\n{\"decision\":\"approve\",\"reason\":\"ok\"}\n```";
+    let text = "判定如下：\n```json\n{\"risk\":\"low\",\"decision\":\"allow\"}\n```";
     assert_eq!(
         LlmAutoReviewer::parse_decision(text),
-        ReviewDecision::Approve {
-            reason: "ok".into()
-        }
+        Ok(ReviewDecision::Allow {
+            risk: ReviewRisk::Low
+        })
     );
 }
 
 #[test]
 #[serial]
-fn parse_decision_falls_back_to_prefix() {
-    assert!(matches!(
-        LlmAutoReviewer::parse_decision("allow 该命令只读"),
-        ReviewDecision::Approve { .. }
-    ));
-    assert!(matches!(
-        LlmAutoReviewer::parse_decision("deny 越权操作"),
-        ReviewDecision::Deny { .. }
-    ));
-    assert!(matches!(
-        LlmAutoReviewer::parse_decision("escalate 需要人工"),
-        ReviewDecision::Escalate { .. }
-    ));
+fn parse_decision_rejects_forbidden_combinations() {
+    // low+deny / high+allow 为协议硬禁止（ADR-020 D3）。
+    assert!(LlmAutoReviewer::parse_decision(r#"{"risk":"low","decision":"deny","reason":"x"}"#)
+        .unwrap_err()
+        .contains("low 不得 deny"));
+    assert!(LlmAutoReviewer::parse_decision(r#"{"risk":"high","decision":"allow"}"#)
+        .unwrap_err()
+        .contains("high 不得 allow"));
 }
 
 #[test]
 #[serial]
-fn parse_decision_escalates_when_unparseable() {
-    // 空回复 / 无法判定：fail-closed 到人工，而不是直接放行。
-    assert!(matches!(
-        LlmAutoReviewer::parse_decision("嗯嗯"),
-        ReviewDecision::Escalate { .. }
-    ));
-    assert!(matches!(
-        LlmAutoReviewer::parse_decision(""),
-        ReviewDecision::Escalate { .. }
-    ));
+fn parse_decision_rejects_protocol_violations() {
+    // allow 必须恰好两成员（不允许偷塞 reason）。
+    assert!(LlmAutoReviewer::parse_decision(
+        r#"{"risk":"low","decision":"allow","reason":"偷偷带理由"}"#
+    )
+    .is_err());
+    // 缺字段 / 未知值 / 非 JSON / 空文本一律 Err（fail-safe → 弹卡）。
+    assert!(LlmAutoReviewer::parse_decision(r#"{"decision":"allow"}"#).is_err());
+    assert!(LlmAutoReviewer::parse_decision(r#"{"risk":"critical","decision":"allow"}"#).is_err());
+    assert!(LlmAutoReviewer::parse_decision("allow 该命令只读").is_err());
+    assert!(LlmAutoReviewer::parse_decision("嗯嗯").is_err());
+    assert!(LlmAutoReviewer::parse_decision("").is_err());
 }
 
 #[test]
 #[serial]
-fn parse_decision_fills_empty_reason() {
+fn parse_decision_fills_empty_deny_reason() {
+    // deny 缺 reason 字段（两成员）或空理由 → 默认文案。
     assert_eq!(
-        LlmAutoReviewer::parse_decision(r#"{"decision":"approve"}"#),
-        ReviewDecision::Approve {
-            reason: "AI 审核通过".into()
-        }
+        LlmAutoReviewer::parse_decision(r#"{"risk":"medium","decision":"deny"}"#),
+        Ok(ReviewDecision::Deny {
+            risk: ReviewRisk::Medium,
+            reason: "AI 建议拒绝".into()
+        })
+    );
+    assert_eq!(
+        LlmAutoReviewer::parse_decision(r#"{"risk":"high","decision":"deny","reason":"  "}"#),
+        Ok(ReviewDecision::Deny {
+            risk: ReviewRisk::High,
+            reason: "AI 建议拒绝".into()
+        })
     );
 }
 
@@ -165,45 +180,58 @@ fn parse_decision_fills_empty_reason() {
 #[serial]
 async fn provider_reply_maps_to_decision() {
     let decision = reviewer(StubBehavior::Reply(
-        r#"{"decision":"deny","reason":"与用户意图无关"}"#.into(),
+        r#"{"risk":"medium","decision":"deny","reason":"与用户意图无关"}"#.into(),
     ))
     .review(input())
     .await;
     assert_eq!(
         decision,
-        ReviewDecision::Deny {
+        Ok(ReviewDecision::Deny {
+            risk: ReviewRisk::Medium,
             reason: "与用户意图无关".into()
-        }
+        })
     );
 }
 
 #[tokio::test]
 #[serial]
-async fn provider_error_escalates_with_incomplete_prefix() {
-    // ADR-019 D3：失败不拒绝，卡片照弹，理由前缀标注「AI 审核未完成：」。
-    let decision = reviewer(StubBehavior::Fail).review(input()).await;
-    match decision {
-        ReviewDecision::Escalate { reason } => {
-            assert!(reason.starts_with("AI 审核未完成："), "reason={reason}");
-        }
-        other => panic!("期望 Escalate：{other:?}"),
-    }
+async fn provider_error_fails_without_prefix() {
+    // 失败返回 Err（不带「AI 审核未完成」前缀——前缀由 approval.rs 统一拼接）。
+    let err = reviewer(StubBehavior::Fail).review(input()).await.unwrap_err();
+    assert!(err.contains("调用失败"), "err={err}");
 }
 
 #[tokio::test]
 #[serial]
-async fn timeout_escalates_with_incomplete_prefix() {
-    let decision = reviewer(StubBehavior::Slow(Duration::from_millis(200)))
+async fn timeout_fails_with_timeout_reason() {
+    let err = reviewer(StubBehavior::Slow(Duration::from_millis(200)))
         .with_timeout(Duration::from_millis(10))
         .review(input())
-        .await;
-    match decision {
-        ReviewDecision::Escalate { reason } => {
-            assert!(reason.starts_with("AI 审核未完成："), "reason={reason}");
-            assert!(reason.contains("审核超时"), "reason={reason}");
-        }
-        other => panic!("期望 Escalate：{other:?}"),
-    }
+        .await
+        .unwrap_err();
+    assert!(err.contains("审核超时"), "err={err}");
+}
+
+#[test]
+#[serial]
+fn review_record_labels_match_decisions() {
+    let allow = ReviewRecord::allowed("c1".into(), "PowerShell".into(), ReviewRisk::Low, 12);
+    assert_eq!(allow.decision, "allow");
+    assert_eq!(allow.risk.as_deref(), Some("low"));
+    assert_eq!(allow.reason, "");
+    let deny = ReviewRecord::denied(
+        "c2".into(),
+        "PowerShell".into(),
+        ReviewRisk::High,
+        "外发凭据",
+        34,
+    );
+    assert_eq!(deny.decision, "deny");
+    assert_eq!(deny.risk.as_deref(), Some("high"));
+    assert_eq!(deny.reason, "外发凭据");
+    let failed = ReviewRecord::failed("c3".into(), "PowerShell".into(), "审核超时（5000ms）", 56);
+    assert_eq!(failed.decision, "failed");
+    assert_eq!(failed.risk, None);
 }
 
 #[test]
@@ -223,8 +251,8 @@ fn config_defaults_apply_when_section_missing() {
     let config = ReviewerConfig::from_settings(&json!({}));
     // 配置缺省时启用（环境逃生舱可能关闭，此处只断言结构与默认值口径）。
     assert_eq!(config.model, None);
-    // ADR-019 D4：审核在弹卡前运行，默认 5s 硬超时（超时即「照弹 + 未完成」）。
-    assert_eq!(config.timeout_ms, 5_000);
+    // ADR-020 D6：闸门挡在调用前，默认 10s 硬超时（超时即「弹卡 + 未完成」）。
+    assert_eq!(config.timeout_ms, 10_000);
     assert_eq!(config.intent_messages, 6);
     assert_eq!(config.intent_tool_calls, 8);
     assert_eq!(config.intent_max_bytes, 6144);

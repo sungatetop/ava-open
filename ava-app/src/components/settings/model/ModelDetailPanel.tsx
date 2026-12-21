@@ -68,6 +68,14 @@ const BOOL_CAPS: Array<[string, string]> = [
   ["streaming", "流式输出"],
 ];
 
+/** 思考开关线协议形态的中文说明（ADR-002：只读展示，不做手选下拉）。 */
+const THINKING_FORMAT_LABEL: Record<string, string> = {
+  deepseek: "deepseek（thinking.type）",
+  qwen: "qwen（enable_thinking）",
+  qwen_chat_template: "qwen_chat_template（chat_template_kwargs）",
+  unsupported: "unsupported（不下发开关）",
+};
+
 export function ModelDetailPanel({ record, providerRow, onClose }: ModelDetailPanelProps) {
   const [rawOpen, setRawOpen] = useState(false);
 
@@ -174,6 +182,20 @@ export function ModelDetailPanel({ record, providerRow, onClose }: ModelDetailPa
             {caps?.reasoning_efforts && Object.keys(caps.reasoning_efforts).length > 0 && (
               <Field label="思考档位">{Object.entries(caps.reasoning_efforts).map(([k, v]) => (k === v ? k : `${k}→${v}`)).join("、")}</Field>
             )}
+            <Field label="思考开关协议">
+              {caps?.thinking_format ? (
+                <>
+                  <span className="font-mono text-11">{THINKING_FORMAT_LABEL[caps.thinking_format] ?? caps.thinking_format}</span>
+                  <span className="ml-1.5 text-11 text-[var(--color-text-tertiary)]">
+                    点击模型行「测试」自动探测 · 可在模型配置 JSON 手写覆盖
+                  </span>
+                </>
+              ) : (
+                <span className="text-[var(--color-text-tertiary)]">
+                  缺省按 DeepSeek 形态（thinking.type）；点击模型行「测试」可自动探测
+                </span>
+              )}
+            </Field>
             {(record.taskAbilities?.length ?? 0) > 0 ? (
               <Field label="创作任务">
                 <div className="flex flex-wrap gap-1.5">

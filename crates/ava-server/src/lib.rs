@@ -59,6 +59,7 @@ pub mod notifications;
 pub mod orchestration;
 pub mod plugins;
 pub mod providers;
+pub mod publish;
 pub mod quick_commands;
 pub mod runtimes;
 pub mod seat;

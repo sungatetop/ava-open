@@ -103,9 +103,11 @@ export type EngineEvent =
   | { type: "projection_delta"; key: ProjectionKey; as_of_seq: number; value: unknown }
   | { type: "assistant_message"; uuid?: string; text: string; tool_calls: string[] }
   | { type: "permission_required"; request: PermissionRequest }
-  /** Auto 档 Critical 调用的 AI 审核结果（live-only）：decision = approve / escalate / deny；
-   *  approve/deny 已在桥内落定（不阻塞审批流），escalate 的审核意见并入随后下发的审批卡理由。 */
-  | { type: "approval_auto_reviewed"; tool_call_id: string; tool_name: string; decision: "approve" | "escalate" | "deny"; reason: string; latency_ms: number }
+  /** Auto 档需审批调用的 AI 审核结果（live-only，ADR-020 闸门语义）：
+   *  decision = allow（闸门静默放行，不弹卡）/ deny（弹卡建议拒绝，审核意见并入
+   *  审批卡理由）/ failed（审核失败/超时弹卡转人工，reason 为失败原因）；
+   *  risk = low / medium / high（failed 时为 null）。 */
+  | { type: "approval_auto_reviewed"; tool_call_id: string; tool_name: string; decision: "allow" | "deny" | "failed"; risk?: string | null; reason: string; latency_ms: number }
   | { type: "directory_requested"; reason: string; path: string; writable: boolean }
   | { type: "question_requested"; message: string; schema: Record<string, unknown>; tool_call_id: string }
   | { type: "plan_proposed"; plan: string }

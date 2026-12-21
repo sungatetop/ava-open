@@ -32,13 +32,12 @@ export function applyApprovalEvent(
 
   switch (event.type) {
     case "approval_auto_reviewed": {
-      // Auto 档 Critical 调用的 AI 审核标记（live-only，非阻塞）：approve / deny 已
-      // 由后端桥落定，按 call_id 回填到对应工具行的 aiReviewed 字段（行尾「AI审核」
-      // 小标记，reason 供悬停提示），不再另建留痕行；escalate 不标记（审核意见已
-      // 并入随后下发的审批卡 `request.reason`）。后端 Phase 1 先发全部 ToolStart
-      // 再执行 before_tool_call，行必已存在。
-      if (event.decision === "escalate") return prev;
-      const decision: "approve" | "deny" = event.decision;
+      // Auto 档需审批调用的 AI 审核闸门结果（ADR-020，live-only，非阻塞）：
+      // allow = 闸门静默放行（本就不弹卡，行上留「AI放行」标记）；deny = 弹卡
+      // 建议拒绝（审核意见已并入随后审批卡 `request.reason`，行上留「AI拒绝」
+      // 标记）；failed = 审核失败/超时弹卡转人工（行上留「AI未完成」标记）。
+      // 后端先发 ToolStart 再执行 before_tool_call，行必已存在。
+      const decision = event.decision;
       return {
         ...prev,
         messages: updateMessage(
@@ -49,7 +48,11 @@ export function applyApprovalEvent(
             (m.toolCallId === event.tool_call_id || m.toolName === event.tool_name),
           (m) => ({
             ...m,
-            aiReviewed: { decision, reason: event.reason || undefined },
+            aiReviewed: {
+              decision,
+              risk: event.risk || undefined,
+              reason: event.reason || undefined,
+            },
           }),
         ),
       };

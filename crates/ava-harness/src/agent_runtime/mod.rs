@@ -17,6 +17,7 @@
 pub mod inbox;
 pub mod sink;
 
+use std::collections::BTreeMap;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -25,13 +26,14 @@ use serde_json::Value;
 use thiserror::Error;
 use tokio_util::sync::CancellationToken;
 
-use ava_providers::ModelCapabilities;
+use ava_providers::{ModelCapabilities, ReasoningEffort, ThinkingConfig, ThinkingFormat};
 
 use crate::agents::{extract_structured_output, AgentDefinition};
-use crate::config::LoopConfig;
+use crate::config::{LoopConfig, ToolExecutionMode};
 use crate::context::AgentContext;
 use crate::error::LoopError;
 use crate::hooks::{ConvertToLlm, LoopHooks, default_convert_to_llm};
+use crate::listener::Listener;
 use crate::message::AgentMessage;
 use crate::runner::run_agent_loop;
 use crate::stream::LlmStream;
@@ -46,6 +48,7 @@ pub use sink::{
 /// 已解析模型产物（[`ProviderResolver`] 端口产物）：门面运行所需的最小集。
 /// server 侧扩展产物（Provider 实例、provider 名等）留在 `ResolvedProvider`，
 /// 由宿主在预装配时另行取用。
+#[derive(Clone)]
 pub struct ResolvedModel {
     /// LLM 流端口（请求内不变，`prepare_next_turn` 亦不换流）。
     pub llm: Arc<dyn LlmStream>,
@@ -79,15 +82,30 @@ pub trait ToolSource: Send + Sync {
 }
 
 /// 门面依赖端口集合（D2）。
+///
+/// `tools` 可选：宿主若经 [`AgentInput::tools`] 直传工具面（主会话按会话态构建
+/// 的 registry 等），无需实现 [`ToolSource`]；二者皆缺时 `run`/`drive` 返回
+/// [`AgentRunError::Tools`]。
 pub struct AgentDeps {
     pub provider: Arc<dyn ProviderResolver>,
-    pub tools: Arc<dyn ToolSource>,
+    pub tools: Option<Arc<dyn ToolSource>>,
 }
 
 /// 运行输入。
 pub struct AgentInput {
     /// 用户输入（单条 prompt，内核包装为首轮 user 消息）。
     pub prompt: String,
+    /// 宿主预构造的首轮消息（meta 注入段 + 主输入 + 附件引用等）。非空时
+    /// **替代** `prompt` 分支（有状态 inbox 的 `claim_open` 仍优先）。
+    pub opening: Vec<AgentMessage>,
+    /// 续跑模式（对齐 `run_agent_loop_continue`）：`true` 时不注入任何新输入
+    /// （`opening` / `prompt` 均忽略），直接以 `history`（或实例持有上下文）
+    /// 的末条非 assistant 消息续跑一轮；末条为 assistant 或历史为空由内核
+    /// 违约报错（`AgentRunError::Loop`）。
+    pub resume: bool,
+    /// 直传工具面（C2）：`Some` 时跳过 [`ToolSource`] 端口装配，以此为准；
+    /// `None` 时经 `AgentDeps.tools` 装配。
+    pub tools: Option<Vec<Arc<dyn AgentTool>>>,
     /// 起始历史（resume 水合；空 = fresh）。
     pub history: Vec<AgentMessage>,
     /// 系统提示词完整覆盖（宿主已拼装 environment/汇报要求等分节）；
@@ -100,6 +118,8 @@ pub struct AgentInput {
     pub max_tokens: Option<u32>,
     /// agent 层 `max_turns` 语义 → 内核生效步上限（`max_tool_steps`）。
     pub max_turns: Option<u32>,
+    /// 装配后逐项覆盖 [`LoopConfig`]（C3；`hooks` 除外，走 [`AgentInput::hooks`]）。
+    pub config_overrides: Option<ConfigOverrides>,
     /// 是否提取结构化（JSON）输出（`AgentOutput::structured`）。
     pub structured_output: bool,
     /// 宿主钩子（审批桥/压缩/请求快照等；`LoopHooks::new` 构造后按需覆盖）。
@@ -120,11 +140,15 @@ impl Default for AgentInput {
     fn default() -> Self {
         Self {
             prompt: String::new(),
+            opening: Vec::new(),
+            resume: false,
+            tools: None,
             history: Vec::new(),
             system_prompt: None,
             model: None,
             max_tokens: None,
             max_turns: None,
+            config_overrides: None,
             structured_output: false,
             // `convert_to_llm` 由门面默认提供（[`LoopHooks::default`] 用
             // `default_convert_to_llm`）；调用者仅在需要自定义 AgentMessage→LLM
@@ -134,6 +158,81 @@ impl Default for AgentInput {
             sinks: Vec::new(),
             progress: None,
             resolved: None,
+        }
+    }
+}
+
+/// 配置覆盖（C3）：门面装配 [`LoopConfig`] 后的逐项覆盖，`None` 字段保留门面
+/// 定型值。`hooks` 不在覆盖范围（由 [`AgentInput::hooks`] 承载）。
+///
+/// 用途：宿主在门面输入上无法表达的定制（采样参数、思考档位、`listeners` 等）
+/// 经此注入，避免相关字段回落 [`LoopConfig`] 默认值造成行为漂移。
+#[derive(Clone, Default)]
+pub struct ConfigOverrides {
+    pub model: Option<String>,
+    pub vision: Option<bool>,
+    pub max_tokens: Option<u32>,
+    pub stream_usage: Option<bool>,
+    pub temperature: Option<f32>,
+    pub top_p: Option<f32>,
+    pub top_k: Option<u32>,
+    pub tool_execution: Option<ToolExecutionMode>,
+    pub max_tool_steps: Option<u32>,
+    pub thinking: Option<ThinkingConfig>,
+    pub reasoning_effort: Option<ReasoningEffort>,
+    pub reasoning_efforts: Option<BTreeMap<ReasoningEffort, String>>,
+    pub thinking_format: Option<ThinkingFormat>,
+    pub max_retries: Option<u32>,
+    pub listeners: Option<Vec<Arc<dyn Listener>>>,
+}
+
+impl ConfigOverrides {
+    /// 逐项应用（`Some` 覆盖，`None` 保留）。
+    pub fn apply(self, config: &mut LoopConfig) {
+        if let Some(v) = self.model {
+            config.model = v;
+        }
+        if let Some(v) = self.vision {
+            config.vision = v;
+        }
+        if let Some(v) = self.max_tokens {
+            config.max_tokens = v;
+        }
+        if let Some(v) = self.stream_usage {
+            config.stream_usage = v;
+        }
+        if let Some(v) = self.temperature {
+            config.temperature = Some(v);
+        }
+        if let Some(v) = self.top_p {
+            config.top_p = Some(v);
+        }
+        if let Some(v) = self.top_k {
+            config.top_k = Some(v);
+        }
+        if let Some(v) = self.tool_execution {
+            config.tool_execution = v;
+        }
+        if let Some(v) = self.max_tool_steps {
+            config.max_tool_steps = Some(v);
+        }
+        if let Some(v) = self.thinking {
+            config.thinking = Some(v);
+        }
+        if let Some(v) = self.reasoning_effort {
+            config.reasoning_effort = Some(v);
+        }
+        if let Some(v) = self.reasoning_efforts {
+            config.reasoning_efforts = Some(v);
+        }
+        if let Some(v) = self.thinking_format {
+            config.thinking_format = Some(v);
+        }
+        if let Some(v) = self.max_retries {
+            config.max_retries = v;
+        }
+        if let Some(v) = self.listeners {
+            config.listeners = v;
         }
     }
 }
@@ -411,11 +510,15 @@ impl AgentRuntime {
     pub async fn run(&self, input: AgentInput) -> Result<AgentOutput, AgentRunError> {
         let AgentInput {
             prompt,
+            opening: input_opening,
+            resume,
+            tools: input_tools,
             history,
             system_prompt,
             model,
             max_tokens,
             max_turns,
+            config_overrides,
             structured_output,
             hooks,
             cancel,
@@ -433,13 +536,9 @@ impl AgentRuntime {
             }
         };
 
-        // 2. 工具面（定义门控）。
-        let tools = self
-            .deps
-            .tools
-            .tools_for(self.def.as_ref(), &resolved)
-            .await
-            .map_err(AgentRunError::Tools)?;
+        // 2. 工具面：直传优先（C2，宿主按会话态构建的 registry），否则经
+        //    `ToolSource` 端口装配；二者皆缺为装配错误。
+        let tools = resolve_tools(input_tools, &self.deps, self.def.as_ref(), &resolved).await?;
 
         // 3. 上下文 + 配置（指南 §3.2–§3.3 装配样板成为唯一实现）。
         //    实例持有上下文（对齐 coworker self.messages）：首次 run 从 history
@@ -468,6 +567,10 @@ impl AgentRuntime {
             .or_else(|| resolved.capabilities.as_ref().and_then(|c| c.context_window_output))
             .unwrap_or(config.max_tokens);
         config.max_tool_steps = max_turns;
+        // 配置覆盖（C3）：宿主显式定制优先于上述推断值。
+        if let Some(overrides) = config_overrides {
+            overrides.apply(&mut config);
+        }
         // 有状态驱动：宿主未显式提供 inbox 端口时，挂上 driver 持有的
         // StatefulInbox（实现 `Inbox` 端口，runner 消费零改动）。
         let hooks_inbox = hooks.inbox.clone();
@@ -480,7 +583,8 @@ impl AgentRuntime {
 
         // 3.5 压缩装配：门面启用压缩时，首次 run 调用宿主工厂构造
         // CompactionStrategy 并缓存，后续 run 复用（压缩边界跨 run 存活）；
-        // 每次 run 将其 hook() 挂 transform_context（§6.3，覆盖宿主手挂同名钩子）。
+        // 每次 run 将其 hook() 挂 transform_context（§6.3，与宿主已挂的注入钩子
+        // **组合**：策略在内层，宿主注入在外层）。
         if let Some(state) = &self.compaction {
             let mut guard = state.strategy.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             if guard.is_none() {
@@ -491,7 +595,7 @@ impl AgentRuntime {
                 }));
             }
             if let Some(strategy) = guard.as_ref() {
-                config.hooks.transform_context = Some(strategy.hook());
+                mount_compaction_context(&mut config, strategy.hook());
             }
             drop(guard);
         }
@@ -502,23 +606,41 @@ impl AgentRuntime {
 
         // 5. 空闲唤醒开轮（对齐 dsh kick / onion Kernel::run）：prompt 为空时，
         //    若 inbox 有 next-turn 或唤醒标志置位，则从有状态 inbox 拉取首轮
-        //    批次；皆空则不开轮（driver 保持 Idle）。
+        //    批次；皆空则不开轮（driver 保持 Idle）。宿主预构造的首轮消息
+        //    （`input.opening`）优先于 `prompt`（C1）。续跑模式（`resume`）不
+        //    注入任何新输入，开轮判断整体跳过。
         let mut opening: Vec<AgentMessage> = Vec::new();
-        if let Some(stateful) = &self.inbox {
-            if let Some(message) = stateful.claim_open() {
-                opening.push(message);
+        if !resume {
+            if let Some(stateful) = &self.inbox {
+                if let Some(message) = stateful.claim_open() {
+                    opening.push(message);
+                }
+                let wakeup = stateful.take_wakeup();
+                if opening.is_empty() && wakeup {
+                    opening.extend(stateful.drain_next_step());
+                }
+                if opening.is_empty() && !input_opening.is_empty() {
+                    opening = input_opening;
+                } else if opening.is_empty() && !prompt.is_empty() {
+                    opening.push(AgentMessage::user_text(prompt));
+                }
+            } else {
+                // 无 inbox：`opening` 输入非空时替代 `prompt` 分支（C1），否则沿用单
+                // prompt 语义。两者皆空表示本轮无新输入（续跑由 `resume` 显式表达、
+                // 常驻由 [`AgentRuntime::drive`] 表达），不注入空用户消息。
+                opening = if !input_opening.is_empty() {
+                    input_opening
+                } else if prompt.is_empty() {
+                    Vec::new()
+                } else {
+                    vec![AgentMessage::user_text(prompt)]
+                };
             }
-            let wakeup = stateful.take_wakeup();
-            if opening.is_empty() && wakeup {
-                opening.extend(stateful.drain_next_step());
-            }
-            if opening.is_empty() && !prompt.is_empty() {
-                opening.push(AgentMessage::user_text(prompt));
-            }
-        } else {
-            opening.push(AgentMessage::user_text(prompt));
         }
-        if opening.is_empty() {
+        if opening.is_empty() && !resume {
+            // 无新输入：不开轮，但已水合的上下文照常写回（宿主 history 不能因
+            // 提前收口而丢失，压缩策略已在步骤 3.5 构造并缓存）。
+            self.write_back_context(held);
             return Ok(AgentOutput {
                 output: String::new(),
                 structured: None,
@@ -533,17 +655,28 @@ impl AgentRuntime {
 
         // 6. 运行（在局部 `held` 上执行，run 收口后写回实例持有上下文——供
         //    续跑/压缩/查询）。错误路径同样写回（`?` 提前返回会丢掉 take 出的
-        //    上下文，导致后续 run 丢失历史）。
-        let mut run = match run_agent_loop(
-            opening,
-            &mut held,
-            &config,
-            &cancel,
-            Arc::clone(&resolved.llm),
-            sink.clone(),
-        )
-        .await
-        {
+        //    上下文，导致后续 run 丢失历史）。续跑模式走 `run_agent_loop_continue`
+        //    （由内核校验末条非 assistant、历史非空）。
+        let mut run = match if resume {
+            crate::run_agent_loop_continue(
+                &mut held,
+                &config,
+                &cancel,
+                Arc::clone(&resolved.llm),
+                sink.clone(),
+            )
+            .await
+        } else {
+            run_agent_loop(
+                opening,
+                &mut held,
+                &config,
+                &cancel,
+                Arc::clone(&resolved.llm),
+                sink.clone(),
+            )
+            .await
+        } {
             Ok(run) => run,
             Err(e) => {
                 self.write_back_context(held);
@@ -620,20 +753,27 @@ impl AgentRuntime {
 
     /// 常驻驱动：装配同 [`AgentRuntime::run`]，但以常驻模式驱动——inbox 空时
     /// 不散场，挂起等待下一次投递（`followup`/`steer`/`inject`）自动续轮/续步，
-    /// 直至 `cancel`。事件经 sink 流式下发，不返回聚合结果（宿主经事件流消费）。
-    /// 对齐 dsh `ReactLoopAgent` / `SessionService`：内核处理 + 钩子，inbox 控制
-    /// 续轮/续步；`run_agent_loop_continue` 由此不再必要。
+    /// 直至 `cancel`。事件经 sink 流式下发；返回的 [`AgentOutput`] 携带本次常驻
+    /// 段的聚合结果（`messages` = 本段新增消息，`reason` = 收口原因），宿主据此
+    /// 判断是否需要自愈续跑。对齐 dsh `ReactLoopAgent` / `SessionService`：内核
+    /// 处理 + 钩子，inbox 控制续轮/续步。
     ///
-    /// 返回 `Err` 仅当装配（解析/工具面）失败；运行期错误以事件收尾呈现。
+    /// 返回 `Err` 仅当装配（解析/工具面）失败或内核前置条件违约；运行期错误以
+    /// 事件收尾呈现。
     #[tracing::instrument(name = "agent_runtime_drive", skip_all, fields(bare_model = %resolved_model_bare(&input)))]
-    pub async fn drive(&self, input: AgentInput) -> Result<(), AgentRunError> {
+    pub async fn drive(&self, input: AgentInput) -> Result<AgentOutput, AgentRunError> {
         let AgentInput {
             prompt,
+            opening: input_opening,
+            // 常驻路径的开轮由 inbox（`claim_open` / 唤醒）驱动，续跑模式不参与。
+            resume: _,
+            tools: input_tools,
             history,
             system_prompt,
             model,
             max_tokens,
             max_turns,
+            config_overrides,
             structured_output: _,
             hooks,
             cancel,
@@ -651,13 +791,8 @@ impl AgentRuntime {
             }
         };
 
-        // 2. 工具面（定义门控）。
-        let tools = self
-            .deps
-            .tools
-            .tools_for(self.def.as_ref(), &resolved)
-            .await
-            .map_err(AgentRunError::Tools)?;
+        // 2. 工具面（同 run：直传优先，否则端口装配）。
+        let tools = resolve_tools(input_tools, &self.deps, self.def.as_ref(), &resolved).await?;
 
         // 3. 上下文 + 配置（同 run：短临界区 take，常驻收口后写回）。
         let mut held = {
@@ -680,6 +815,10 @@ impl AgentRuntime {
             .or_else(|| resolved.capabilities.as_ref().and_then(|c| c.context_window_output))
             .unwrap_or(config.max_tokens);
         config.max_tool_steps = max_turns;
+        // 配置覆盖（C3，同 run）。
+        if let Some(overrides) = config_overrides {
+            overrides.apply(&mut config);
+        }
         let hooks_inbox = hooks.inbox.clone();
         config.hooks = hooks;
         if hooks_inbox.is_none() {
@@ -699,7 +838,7 @@ impl AgentRuntime {
                 }));
             }
             if let Some(strategy) = guard.as_ref() {
-                config.hooks.transform_context = Some(strategy.hook());
+                mount_compaction_context(&mut config, strategy.hook());
             }
             drop(guard);
         }
@@ -718,11 +857,21 @@ impl AgentRuntime {
             if opening.is_empty() && wakeup {
                 opening.extend(stateful.drain_next_step());
             }
-            if opening.is_empty() && !prompt.is_empty() {
+            if opening.is_empty() && !input_opening.is_empty() {
+                opening = input_opening;
+            } else if opening.is_empty() && !prompt.is_empty() {
                 opening.push(AgentMessage::user_text(prompt));
             }
         } else {
-            opening.push(AgentMessage::user_text(prompt));
+            // 无 inbox：`opening` 输入非空时替代 `prompt` 分支（C1）；两者皆空
+            // 表示本次常驻段无新输入（自愈续跑等），不注入空用户消息。
+            opening = if !input_opening.is_empty() {
+                input_opening
+            } else if prompt.is_empty() {
+                Vec::new()
+            } else {
+                vec![AgentMessage::user_text(prompt)]
+            };
         }
 
         // 6. 常驻运行：inbox 空挂起等待，直至取消（driver 不散场）。
@@ -737,12 +886,40 @@ impl AgentRuntime {
         .await;
         self.write_back_context(held);
         match result {
-            Ok(_run) => {
+            Ok(run) => {
                 emit_progress(&state, progress.as_ref(), None, true);
-                Ok(())
+                let snap = snapshot(&state);
+                Ok(AgentOutput {
+                    output: snap.output,
+                    structured: None,
+                    reason: run.reason,
+                    messages: run.messages,
+                    tool_count: snap.tool_count,
+                    input_tokens: snap.input_tokens,
+                    output_tokens: snap.output_tokens,
+                    overflow_recovered: false,
+                })
             }
             Err(e) => Err(e.into()),
         }
+    }
+}
+
+/// 工具面装配（C2）：直传优先，否则经 [`ToolSource`] 端口装配；二者皆缺报错。
+async fn resolve_tools(
+    direct: Option<Vec<Arc<dyn AgentTool>>>,
+    deps: &AgentDeps,
+    def: Option<&AgentDefinition>,
+    resolved: &ResolvedModel,
+) -> Result<Vec<Arc<dyn AgentTool>>, AgentRunError> {
+    if let Some(tools) = direct {
+        return Ok(tools);
+    }
+    match &deps.tools {
+        Some(source) => source.tools_for(def, resolved).await.map_err(AgentRunError::Tools),
+        None => Err(AgentRunError::Tools(
+            "no tool surface: neither AgentInput.tools nor AgentDeps.tools is set".into(),
+        )),
     }
 }
 
@@ -754,6 +931,15 @@ fn resolved_model_bare(input: &AgentInput) -> String {
         .map(|r| r.bare_model.clone())
         .or_else(|| input.model.clone())
         .unwrap_or_else(|| "default".into())
+}
+
+/// 把门面压缩策略挂到 `transform_context`：宿主已挂同名钩子时**组合**而非覆盖
+/// （策略在内层先变换，宿主注入在外层继续），保留宿主的注入组合。
+fn mount_compaction_context(config: &mut LoopConfig, policy: crate::hooks::TransformContext) {
+    config.hooks.transform_context = Some(match config.hooks.transform_context.take() {
+        Some(host) => crate::hooks::compose_transform_context(policy, host),
+        None => policy,
+    });
 }
 
 /// 基础 `convert_to_llm`（兼容别名）：统一口径见 [`crate::hooks::default_convert_to_llm`]。

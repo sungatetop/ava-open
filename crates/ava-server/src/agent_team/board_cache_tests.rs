@@ -16,6 +16,7 @@ fn member(id: &str) -> TeamMember {
         role: MemberRole::Participant,
         background: "执行".into(),
         agent_id: None,
+        model: None,
         is_leader: false,
         session_id: None,
         phase: MemberPhase::Active,

@@ -96,6 +96,19 @@ impl AgentTool for DelegateTaskTool {
                 "Use `subagentType` to choose the sub-agent flavor (default general-purpose).".to_string()
             }
         };
+        // 目录非空时为 `subagentType` 提供 enum 约束（schema 层拦截未知类型，
+        // 宿主 catalog 硬失败仍保留作兜底）。
+        let subagent_type_schema = match &self.catalog {
+            Some(catalog) if !catalog.is_empty() => json!({
+                "type": "string",
+                "enum": catalog.list().iter().map(|d| d.agent_type.clone()).collect::<Vec<_>>(),
+                "description": "Sub-agent type; controls which tools the sub-agent can use. Pick by the task per the Available types list in this tool's description."
+            }),
+            _ => json!({
+                "type": "string",
+                "description": "Sub-agent type from the list in this tool's description; controls which tools the sub-agent can use."
+            }),
+        };
         ToolDefinition {
             name: "SpawnAgent".into(),
             description: Some(format!(
@@ -110,10 +123,10 @@ impl AgentTool for DelegateTaskTool {
                 "type": "object",
                 "properties": {
                     "prompt": { "type": "string", "description": "Self-contained instruction for the sub-agent." },
-                    "subagentType": { "type": "string", "description": "Sub-agent type from the list in this tool's description; controls which tools the sub-agent can use." },
+                    "subagentType": subagent_type_schema,
                     "maxTokens": { "type": "integer", "description": "Max output tokens for the sub-agent." },
                     "resume_history": { "type": "boolean", "description": "Reuse this sub-agent identity's prior sidechain history (including compaction boundary) as the starting context. Use for similar follow-up tasks where the context of the sub-agent's previous tasks helps; omit for isolated fresh runs." },
-                    "agent_key": { "type": "string", "description": "Explicit identity key naming the reusable history namespace; defaults to the sub-agent type." }
+                    "agent_key": { "type": "string", "description": "Explicit identity key naming the reusable history namespace. Built-in types are ephemeral (fresh at each spawn); pass `agent_key` (or use a user/project custom agent type) to get a reusable named history." }
                 },
                 "required": ["prompt"]
             }),
@@ -129,9 +142,17 @@ impl AgentTool for DelegateTaskTool {
         Some("Delegate one self-contained task to a sub-agent in an isolated context".into())
     }
 
-    /// 委派生命周期纪律：发起（同批并行）/ 等待（只剩等待就结束本轮）/ 收口（收齐再答）。
+    /// 委派生命周期纪律：选型（按任务性质）/ 发起（同批并行）/ 等待（只剩等待就
+    /// 结束本轮）/ 收口（收齐再答）。
     fn prompt_guidelines(&self) -> Vec<String> {
         vec![
+            "Pick `subagentType` from the task, not from habit: read-only exploration or \
+             research across files → `explore`; designing an implementation plan → `plan`; \
+             delegated implementation that writes files or runs commands → `worker` (or \
+             `general-purpose`); desktop / embedded-browser automation → `computer-use` / \
+             `builtin-browser`. Only pick types listed in this tool's description; when \
+             truly unsure, `general-purpose` is the safe default."
+                .to_string(),
             "Delegate focused, self-contained subtasks (research, a scoped implementation, an \
              analysis, a review) instead of doing everything inline: the sub-agent works in an \
              isolated context and returns only its final output."

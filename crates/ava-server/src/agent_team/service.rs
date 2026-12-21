@@ -50,6 +50,18 @@ pub struct AgentTeamService {
     /// 每团队启动互斥：跨越 `TeamRuntime::start` 全程（含成员句柄异步装配），
     /// 防止并发 `start` 均通过幂等检查后产生两个 drive 循环并行驱动同一团队。
     start_locks: Mutex<HashMap<String, Arc<Mutex<()>>>>,
+    /// butler 回流摘要出口（ADR-010 D2）：sink 由 butler 座位装配期注入；
+    /// 未注入（butler 未激活 / 测试环境）时 emit 静默丢弃。
+    feed: Arc<super::feed::ButlerFeed>,
+}
+
+/// 运行时表中**存活运行中**的 team_id 集合（互斥判定的 live 组装，ADR-007 D3）。
+fn live_runtime_ids(runtimes: &HashMap<String, Arc<TeamRuntime>>) -> Vec<String> {
+    runtimes
+        .iter()
+        .filter(|(_, rt)| rt.is_running())
+        .map(|(id, _)| id.clone())
+        .collect()
 }
 
 impl AgentTeamService {
@@ -67,7 +79,13 @@ impl AgentTeamService {
             team_broadcast: RwLock::new(HashMap::new()),
             runtimes: Arc::new(RwLock::new(HashMap::new())),
             start_locks: Mutex::new(HashMap::new()),
+            feed: Arc::new(super::feed::ButlerFeed::default()),
         }
+    }
+
+    /// 注入 butler 摘要投递 sink（座位装配期调用，ADR-010 D2；后注覆盖前注）。
+    pub fn set_feed_sink(&self, sink: super::feed::FeedSink) {
+        self.feed.set_sink(sink);
     }
 
     /// 构造存储（`partition` 为请求归属用户分区，`active_workspace` 为当前激活工作区）。
@@ -432,7 +450,8 @@ impl AgentTeamService {
         }
         let store = self.store(partition, active_workspace);
         let runtimes = self.runtimes.read().await;
-        Self::conflict_with_snapshot(&store, active_workspace, team, &runtimes)
+        let live_ids = live_runtime_ids(&runtimes);
+        Self::conflict_with_snapshot(&store, active_workspace, team, &live_ids)
     }
 
     /// 同步预检版（ADR-007 D4）：与权威门共用同一判定实现；运行表读锁被占用
@@ -449,32 +468,68 @@ impl AgentTeamService {
         let Ok(runtimes) = self.runtimes.try_read() else {
             return Ok(());
         };
+        let live_ids = live_runtime_ids(&runtimes);
         let store = self.store(partition, active_workspace);
-        Self::conflict_with_snapshot(&store, active_workspace, team, &runtimes)
+        Self::conflict_with_snapshot(&store, active_workspace, team, &live_ids)
     }
 
-    /// 按给定运行时快照判定冲突（`start` 与 `ensure_startable` 的唯一实现）。
+    /// 按给定存活集合判定冲突（`start` 权威门 / `ensure_startable` / 确认链路
+    /// 预检的唯一实现）；`live_ids` 为其中**存活运行中**的 team_id，由调用方从
+    /// 运行时表组装（见 [`live_runtime_ids`]）。
     fn conflict_with_snapshot(
         store: &AgentTeamStore,
         active_workspace: &Path,
         team: &TeamDef,
-        runtimes: &HashMap<String, Arc<TeamRuntime>>,
+        live_ids: &[String],
     ) -> Result<(), String> {
         let Ok(teams) = store.list_teams() else {
             return Ok(());
         };
-        // 收集候选（同分区其它团队），存活判定基于传入快照。
+        // 收集候选（同分区其它团队）。
         let candidates: Vec<TeamDef> = teams
             .iter()
             .filter(|s| s.team_id != team.team_id)
             .filter_map(|s| store.load_team(&s.team_id).ok())
             .collect();
-        let live_ids: Vec<&str> = candidates
-            .iter()
-            .filter(|other| runtimes.get(&other.team_id).is_some_and(|rt| rt.is_running()))
-            .map(|other| other.team_id.as_str())
-            .collect();
-        Self::workspace_root_conflict(active_workspace, team, &candidates, &live_ids)
+        let live_refs: Vec<&str> = live_ids.iter().map(String::as_str).collect();
+        Self::workspace_root_conflict(active_workspace, team, &candidates, &live_refs)
+    }
+
+    /// `workspace_root` 互斥预检（确认建团链路，ADR-017 D1）：以拟建团队的工作
+    /// 区与工作目录模式判定同工作空间是否已有存活的「工作空间根」团队。
+    ///
+    /// 管家确认建团前调用可提前拒绝（错误上浮、团队卡保持 pending 可调整后重试）；
+    /// 权威门仍在 `start`（拿锁快照）兜底并发窗口。运行表读锁被占用时跳过预检
+    /// （同 [`Self::check_workspace_root_conflict_sync`] 策略）。`teams_subdir`
+    /// 不受限。
+    pub fn ensure_workspace_root_available(
+        &self,
+        partition: &UserPartition,
+        active_workspace: &Path,
+        workspace: &Path,
+        workdir_mode: WorkdirMode,
+    ) -> Result<(), String> {
+        if workdir_mode != WorkdirMode::WorkspaceRoot {
+            return Ok(());
+        }
+        // 拟建团队以空 `team_id` 构造（尚无真实 id）：候选过滤 `team_id != ""`
+        // 不排除任何既有团队；`workspace_of` 取传入 workspace。
+        let pending = TeamDef {
+            team_id: String::new(),
+            name: String::new(),
+            topic: String::new(),
+            mode: TeamMode::Collaboration,
+            coord_mode: CoordMode::Flat,
+            members: Vec::new(),
+            max_turns: 1,
+            created_at: String::new(),
+            workspace_path: Some(ava_harness::transcript::strip_verbatim_prefix(
+                &workspace.to_string_lossy(),
+            )),
+            owner_uid: partition.uid().map(str::to_string),
+            workdir_mode,
+        };
+        self.check_workspace_root_conflict_sync(partition, active_workspace, &pending)
     }
 
     /// 互斥判定纯函数（供 `check_workspace_root_conflict` 与单测共用）。
@@ -640,6 +695,7 @@ impl AgentTeamService {
             &team,
             store,
             Arc::clone(&self.sessions),
+            Arc::clone(&self.feed),
             partition.clone(),
             tx,
             running,
@@ -647,13 +703,17 @@ impl AgentTeamService {
         )
         .await?;
         // 运行结束清理：drive 收尾 notify 后从 runtimes 表移除自身（幂等：仅当
-        // 表中仍是本次 runtime 时移除，避免误删重启后的新 runtime）。
+        // 表中仍是本次 runtime 时移除，避免误删重启后的新 runtime）；收尾时
+        // 同步发「运行结束」摘要信件（ADR-010 D1）。
         let runtimes = Arc::clone(&self.runtimes);
         let finished = runtime.finished_signal();
         let cleanup_team_id = team_id.to_string();
         let cleanup_runtime = Arc::clone(&runtime);
+        let cleanup_feed = Arc::clone(&self.feed);
+        let cleanup_name = team.name.clone();
         tokio::spawn(async move {
             finished.notified().await;
+            cleanup_feed.emit(super::feed::team_finished_line(&cleanup_name, &cleanup_team_id));
             let mut map = runtimes.write().await;
             if map
                 .get(&cleanup_team_id)
@@ -665,7 +725,13 @@ impl AgentTeamService {
         self.runtimes
             .write()
             .await
-            .insert(team_id.to_string(), runtime);
+            .insert(team_id.to_string(), Arc::clone(&runtime));
+        // butler 回流：团队启动摘要（ADR-010 D1）。
+        self.feed.emit(super::feed::team_started_line(
+            &team.name,
+            team_id,
+            team.members.len(),
+        ));
         Ok(())
     }
 

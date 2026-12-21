@@ -14,23 +14,13 @@ pub mod platform;
 
 use std::path::PathBuf;
 
-/// 专用 scratch 根（跨平台约定）：`<OS 临时目录>/ava-scratch`。
-///
-/// workspace-write 模式的第二个写根（对齐 dsh 的 workspace + /tmp 口径）——
-/// Agent 的一次性脚本/探针/中间产物统一放这里，写/删不触发沙箱拒绝；系统
-/// 提示词环境段引用同一路径，保证「提示词纪律」与「沙箱影响面」口径一致。
-/// 不直接授权整个 OS 临时目录：Windows 下 SetNamedSecurityInfoW 会把 ACE 传播
-/// 到全部既有后代，temp 树大且具侵入性。
-pub fn scratch_root() -> PathBuf {
-    std::env::temp_dir().join("ava-scratch")
-}
-
 /// 沙箱模式（对齐 dsh `SandboxMode` 三档）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SandboxMode {
-    /// 只读：禁止一切文件写（OS 层强制）。
+    /// 只读：OS temp 之外禁止文件写（OS 层强制；temp 按「临时工作目录」豁免
+    /// ——workspace-write 授其写 ACL 且持久生效，只读模式不回收）。
     ReadOnly,
-    /// 工作区可写：仅允许在 `cwd` 下写，禁止越界写。
+    /// 工作区可写：仅允许在 `cwd` 与 OS 临时目录下写，其余越界写禁止。
     WorkspaceWrite,
     /// 全权限：无文件写限制（危险，仅受信任场景）。
     DangerFullAccess,
@@ -42,7 +32,7 @@ pub struct SandboxExecRequest {
     pub mode: SandboxMode,
     /// 方言可执行名（`bash` / `pwsh`）。
     pub program: String,
-    /// 可写根（workspace-write 模式下的允许写目录）。
+    /// 工作区可写根（workspace-write 模式的第一写根；第二写根为 OS 临时目录）。
     pub cwd: PathBuf,
     /// 待执行的命令文本。
     pub command: String,

@@ -219,6 +219,8 @@ impl Compactor for ProviderSummarizer {
                     thinking: Some(ThinkingConfig { kind: ThinkingKind::Disabled }),
                     reasoning_effort: None,
                     reasoning_efforts: None,
+                    thinking_format: None,
+                    thinking_required: false,
                     response_format: None,
                     // E3 归因：压缩影子请求（provider 层附带 `x-ava-compact: 1` 头）。
                     compaction: true,

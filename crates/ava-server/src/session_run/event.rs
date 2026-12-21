@@ -213,13 +213,16 @@ pub enum SessionEvent {
     PermissionRequired {
         request: ava_harness::tools::PermissionRequest,
     },
-    /// Auto 档 Critical 调用的 AI 审核结果（锚点 `ApprovalAutoReviewed`；
-    /// live-only，仅展示：`decision` ∈ `approve` / `escalate` / `deny`，
-    /// `reason` 为审核意见，`latency_ms` 为审核耗时）。
+    /// Auto 档需审批调用的 AI 审核结果（锚点 `ApprovalAutoReviewed`；
+    /// live-only，仅展示：ADR-020 闸门语义下 `decision` ∈ `allow`（静默放行，
+    /// 不弹卡）/ `deny`（弹卡建议拒绝）/ `failed`（审核失败弹卡转人工），
+    /// `risk` ∈ `low` / `medium` / `high`（失败时 None），`reason` 为审核意见
+    /// 或失败原因，`latency_ms` 为审核耗时）。
     ApprovalAutoReviewed {
         tool_call_id: String,
         tool_name: String,
         decision: String,
+        risk: Option<String>,
         reason: String,
         latency_ms: u64,
     },

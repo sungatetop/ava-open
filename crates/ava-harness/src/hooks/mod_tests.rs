@@ -112,3 +112,31 @@ fn default_convert_extracts_media_json_from_tool_result() {
     assert_eq!(value["type"], "image");
     assert!(!tr.content.contains("local_path"), "正文不应携带路径引用");
 }
+
+#[test]
+fn compose_transform_context_runs_inner_before_outer() {
+    let inner: TransformContext = Arc::new(|mut messages: Vec<AgentMessage>| {
+        Box::pin(async move {
+            messages.push(AgentMessage::user_text("inner"));
+            messages
+        })
+    });
+    let outer: TransformContext = Arc::new(|mut messages: Vec<AgentMessage>| {
+        Box::pin(async move {
+            messages.push(AgentMessage::user_text("outer"));
+            messages
+        })
+    });
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .expect("runtime");
+    let out = runtime.block_on(compose_transform_context(inner, outer)(Vec::new()));
+    assert_eq!(
+        out,
+        vec![
+            AgentMessage::user_text("inner"),
+            AgentMessage::user_text("outer")
+        ],
+        "内层先变换、外层后追加"
+    );
+}

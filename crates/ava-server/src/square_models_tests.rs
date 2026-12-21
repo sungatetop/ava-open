@@ -299,10 +299,16 @@ async fn rewrites_provider_base_url_on_port_change() {
 
 #[tokio::test]
 async fn fetch_failure_maps_to_err() {
-    // base 指向不监听的端口 → 客户端连接失败 → Err（调用方降级）。
+    // 起一个「接受即断连」的本地监听：请求必然以传输错误失败，且不像
+    // 「bind 后释放端口」那样存在端口被并行测试抢占的窗口（抢占会让连接成功、
+    // 用例偶发失败）。
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let dead_base = format!("http://{}", listener.local_addr().unwrap());
-    drop(listener);
+    let refuse = tokio::spawn(async move {
+        while let Ok((socket, _)) = listener.accept().await {
+            drop(socket);
+        }
+    });
     let fx = fixture("deadbase");
     let err = sync_builtin_models(
         &fx.partition,
@@ -316,6 +322,7 @@ async fn fetch_failure_maps_to_err() {
     )
     .await
     .unwrap_err();
+    refuse.abort();
     assert!(
         err.contains("清单拉取失败"),
         "错误应归一为清单拉取失败: {err}"

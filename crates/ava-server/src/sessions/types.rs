@@ -275,6 +275,14 @@ pub(crate) enum BusyKind {
 }
 
 impl BusyKind {
+    /// 是否阻塞用户手动操作（压缩 / 重试 / 分支）：权威运行态只认 turn /
+    /// compacting，常驻空闲（run 存活但无进行中回合）不阻塞——与
+    /// `SessionRuntime::running_sessions` 的导出过滤同口径，避免常驻会话在
+    /// 任何一轮收口后恒定 400（缺陷：压缩/重试/分支被误判「会话正忙」）。
+    pub(crate) fn blocks_manual_action(self) -> bool {
+        !matches!(self, BusyKind::ResidentIdle)
+    }
+
     pub(crate) fn as_str(self) -> &'static str {
         match self {
             BusyKind::Turn => "turn",

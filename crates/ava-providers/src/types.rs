@@ -287,6 +287,16 @@ pub struct MessageRequest {
     /// 值下发，未声明档位渲染期 fail-loud。off 不进映射（`Off` 特判关思考）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reasoning_efforts: Option<BTreeMap<ReasoningEffort, String>>,
+    /// 思考开关的线协议形态（per-route 声明，ADR-001）：同一语义（开/关思考）
+    /// 在不同网关要写成不同 JSON。`None` 等价 [`ThinkingFormat::DeepSeek`]
+    /// （改动前行为，零回归）。一个请求只下发一种形态。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thinking_format: Option<ThinkingFormat>,
+    /// 思考设置是否为调用方硬要求：`true` 表示路由不支持时必须 fail-loud
+    /// （用户显式选择档位）；`false` 表示「能关则关，关不掉不报错」（内部调用方
+    /// 如 AI 审核器——审核失败转人工卡，与「减少打扰」初衷相悖）。
+    #[serde(default)]
+    pub thinking_required: bool,
     /// 输出格式约束（对齐 OpenAI `response_format`，用于 JSON schema 硬约束）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub response_format: Option<ResponseFormat>,
@@ -322,6 +332,32 @@ pub struct ThinkingConfig {
 pub enum ThinkingKind {
     Enabled,
     Disabled,
+}
+
+/// 思考开关的线协议形态（per-route 声明，ADR-001）。
+///
+/// 同一语义（开/关思考）在不同网关要写成不同 JSON，实测（vllm-0.30 /
+/// Qwen3.8-27B）：`chat_template_kwargs.enable_thinking=false` 生效（551ms），
+/// 而 `thinking.type=disabled` 与顶层 `enable_thinking=false` 均被忽略（~2.9s
+/// 仍在思考）。渲染层按本枚举分派，**不允许一个请求同时下发多种形态**：
+/// 严格网关（OpenAI 官方、火山 Ark）对未知字段直接 400。
+///
+/// 缺省 [`ThinkingFormat::DeepSeek`] 保持既有行为（零回归）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum ThinkingFormat {
+    /// `thinking: {"type": "enabled" | "disabled"}`（DeepSeek 官方、zai 家族）
+    #[default]
+    #[serde(rename = "deepseek")]
+    DeepSeek,
+    /// 顶层 `enable_thinking: bool`（DashScope 兼容模式）
+    #[serde(rename = "qwen")]
+    Qwen,
+    /// `chat_template_kwargs: {"enable_thinking": bool}`（vLLM / 自托管）
+    #[serde(rename = "qwen_chat_template")]
+    QwenChatTemplate,
+    /// 不下发任何开关字段；显式要求关思考时 fail-loud
+    #[serde(rename = "unsupported")]
+    Unsupported,
 }
 
 /// 思考强度（对齐 DeepSeek/OpenAI `reasoning_effort` 与 dsh 档位枚举）。
@@ -379,6 +415,8 @@ impl Default for MessageRequest {
             thinking: None,
             reasoning_effort: None,
             reasoning_efforts: None,
+            thinking_format: None,
+            thinking_required: false,
             response_format: None,
             compaction: false,
         }
@@ -411,6 +449,10 @@ impl MessageRequest {
 
     /// 思考配置一致性校验（对齐 dsh fail-loud 契约）：显式关闭思考时不得
     /// 同时要求思考档位。渲染请求体前由各 adapter 调用。
+    ///
+    /// 另有 ADR-001 D5：路由声明 [`ThinkingFormat::Unsupported`] 时，若调用方
+    /// 硬要求思考设置（`thinking_required`）且确实带上了思考字段/档位 → fail-loud；
+    /// `thinking_required=false`（内部调用方）则静默放弃，不阻断请求。
     pub fn validate_thinking(&self) -> Result<(), String> {
         if matches!(self.thinking, Some(ThinkingConfig { kind: ThinkingKind::Disabled }))
             && self.reasoning_effort.is_some_and(ReasoningEffort::requires_thinking)
@@ -420,7 +462,34 @@ impl MessageRequest {
                 self.reasoning_effort.unwrap_or(ReasoningEffort::Off).as_str()
             ));
         }
+        let has_thinking_setting = self.thinking.is_some() || self.reasoning_effort.is_some();
+        if self.thinking_required
+            && has_thinking_setting
+            && matches!(self.thinking_format, Some(ThinkingFormat::Unsupported))
+        {
+            return Err(
+                "该路由不支持下发思考开关（thinking_format=unsupported）：\
+                 请改用其他模型或移除思考设置"
+                    .to_string(),
+            );
+        }
         Ok(())
+    }
+
+    /// 本请求是否要下发思考开关字段，以及开关取值：`None` 不下发。
+    ///
+    /// 取值来源优先级（对齐 dsh：off 单档位同时驱动开关）：`reasoning_effort`
+    /// 的 `Off` → 关闭、非 `Off` 档位 → 开启；否则取 `thinking.kind`。
+    /// 仅在 `thinking_format != Unsupported` 时有意义（调用方先判形态）。
+    pub fn thinking_switch(&self) -> Option<bool> {
+        match self.reasoning_effort {
+            Some(ReasoningEffort::Off) => Some(false),
+            Some(_) => Some(true),
+            None => self
+                .thinking
+                .as_ref()
+                .map(|t| t.kind == ThinkingKind::Enabled),
+        }
     }
 }
 

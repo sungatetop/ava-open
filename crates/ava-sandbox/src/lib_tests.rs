@@ -34,15 +34,22 @@ fn read_only_executes_read_command() {
 
 #[cfg(windows)]
 #[test]
-fn read_only_denies_file_write() {
+fn read_only_denies_file_write_outside_temp() {
+    // OS 临时目录整体按「临时工作目录」豁免：workspace-write 授其写 ACL 且持久
+    // 生效，ReadOnly 模式下 temp 内写不再被 OS 拒绝。只读拒绝测试目标取用户
+    // 主目录根（temp 之外）。
     let dir = temp_dir();
+    let home = std::env::var("USERPROFILE").expect("USERPROFILE");
+    let target = std::path::PathBuf::from(home).join(format!("ava_lib_ro_denied_{}.txt", std::process::id()));
     let request = SandboxExecRequest {
         mode: SandboxMode::ReadOnly,
         program: "powershell".to_string(),
         cwd: dir.clone(),
-        command: "Set-Content -Path ./denied.txt -Value x".to_string(),
+        command: format!("Set-Content -Path '{}' -Value x", target.display()),
     };
     let result = run_sandboxed(&request).expect("run_sandboxed should succeed");
     assert!(result.sandbox_denied, "expected write denial, got: {result:?}");
+    assert!(!target.exists(), "temp 外文件不应被创建");
     let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_file(&target);
 }

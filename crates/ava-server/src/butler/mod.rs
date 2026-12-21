@@ -25,6 +25,7 @@ pub mod im_inbound;
 pub(crate) mod letter;
 pub(crate) mod memory_brief;
 pub(crate) mod prompt;
+pub(crate) mod team_feed;
 
 mod host;
 pub(crate) mod roster;

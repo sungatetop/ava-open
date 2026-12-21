@@ -31,6 +31,7 @@ fn ctx(cancel: CancellationToken) -> LlmRequestContext {
         thinking: None,
         reasoning_effort: None,
         reasoning_efforts: None,
+        thinking_format: None,
         cancel,
     }
 }

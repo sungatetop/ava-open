@@ -1,6 +1,6 @@
 //! slug 校验与拍平 — 安全关键。
 //!
-//! slug 会拼进 `<repo-root>/.claude/worktrees/<slug>` 与 git 分支名
+//! slug 会拼进 `<repo-root>/.agents/worktrees/<slug>` 与 git 分支名
 //! `worktree/<slug>`。恶意 slug 可能造成目录穿越或 git ref D/F 冲突，故此处
 //! 做白名单校验，并把 `/` 拍平为 `+`。
 

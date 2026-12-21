@@ -4,7 +4,7 @@
 //! 传输层失败由实现方编码为流内 [`LlmStreamItem::Done`]，以
 //! `AssistantMessage { stop_reason: Error|Aborted, error_message }` 收尾。
 
-use ava_providers::{InputMessage, ReasoningEffort, ToolDefinition, ThinkingConfig};
+use ava_providers::{InputMessage, ReasoningEffort, ThinkingFormat, ThinkingConfig, ToolDefinition};
 use futures_util::future::BoxFuture;
 use futures_util::Stream;
 use std::collections::BTreeMap;
@@ -35,6 +35,8 @@ pub struct LlmRequestContext {
     pub reasoning_effort: Option<ReasoningEffort>,
     /// 模型级推理档位声明（档位 → 线协议拼写）；`None` = 枚举名透传。
     pub reasoning_efforts: Option<BTreeMap<ReasoningEffort, String>>,
+    /// 思考开关的线协议形态（per-route，ADR-001）；`None` → DeepSeek 形态。
+    pub thinking_format: Option<ThinkingFormat>,
     /// 取消令牌：实现方应在流式期间协作式响应——取消时停止消费上游并以
     /// `Aborted` 收尾消息落定（run 层在请求前另有取消检查点）。
     pub cancel: CancellationToken,

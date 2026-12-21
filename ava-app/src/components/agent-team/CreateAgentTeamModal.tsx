@@ -25,9 +25,14 @@ import { agentTeamsApi } from "../../api/agentTeams";
 import { apiErrorMessage } from "../../api/client";
 import { useToastStore } from "../../store/toastStore";
 import { useChatStore } from "../../store/chatStore";
+import {
+  useChatModels,
+  useModelCatalogStore,
+} from "../../store/modelCatalogStore";
 import type {
   AgentTeamAgentConfig,
   AgentTeamType,
+  AgentTeamWorkdirMode,
   AgentType,
   CoordinationMode,
 } from "../../types/agentTeam";
@@ -49,8 +54,15 @@ export function CreateAgentTeamModal({ isOpen, onClose, onCreated }: Props) {
   const [teamType, setTeamType] = useState<AgentTeamType>("collaboration");
   // 团队归属工作区路径（默认当前工作区；空串 = 跟随当前激活工作区）。
   const [workspacePath, setWorkspacePath] = useState("");
+  // 工作目录模式（ADR-007/013）：teams_subdir 缺省隔离；workspace_root 直连项目根，受运行互斥约束。
+  const [workdirMode, setWorkdirMode] = useState<AgentTeamWorkdirMode>("teams_subdir");
   const workspaces = useChatStore((s) => s.workspaces);
   const currentWorkspaceId = useChatStore((s) => s.currentWorkspaceId);
+  // 成员级模型覆盖下拉（ADR-013 D2）：chat 类模型目录，空 = 跟随默认。
+  const chatModels = useChatModels();
+  useEffect(() => {
+    void useModelCatalogStore.getState().ensured().catch(() => {});
+  }, []);
 
   // Step 2
   const [agentConfigs, setAgentConfigs] = useState<AgentTeamAgentConfig[]>([]);
@@ -82,6 +94,7 @@ export function CreateAgentTeamModal({ isOpen, onClose, onCreated }: Props) {
       setTopic("");
       setTeamType("collaboration");
       setWorkspacePath("");
+      setWorkdirMode("teams_subdir");
       setAgentConfigs([]);
       setCompositionTouched(false);
       setAgentSearch("");
@@ -189,6 +202,7 @@ export function CreateAgentTeamModal({ isOpen, onClose, onCreated }: Props) {
         agent_configs: agentConfigs,
         max_turns: maxTurns,
         workspace_path: workspacePath || undefined,
+        workdir_mode: workdirMode,
         leader_agent_id:
           coordinationMode === "leader_driven" && leaderAgentId
             ? leaderAgentId
@@ -321,12 +335,66 @@ export function CreateAgentTeamModal({ isOpen, onClose, onCreated }: Props) {
                   ))}
                 </select>
                 <p className="mt-1 text-11 text-[var(--color-text-quaternary)]">
-                  团队产物写入该工作区下的{" "}
-                  <span className="font-mono">
-                    {(workspacePath || "当前工作区").replace(/[\\/]+$/, "")}
-                    {"/.teams/<团队ID>/"}
-                  </span>
+                  {workdirMode === "workspace_root" ? (
+                    <>
+                      团队直接读写{" "}
+                      <span className="font-mono">
+                        {(workspacePath || "当前工作区").replace(/[\\/]+$/, "")}
+                      </span>{" "}
+                      工作区根（不建子目录）；同一工作区同时仅允许一个此类团队运行。
+                    </>
+                  ) : (
+                    <>
+                      团队产物写入该工作区下的{" "}
+                      <span className="font-mono">
+                        {(workspacePath || "当前工作区").replace(/[\\/]+$/, "")}
+                        {"/.teams/<团队ID>/"}
+                      </span>
+                    </>
+                  )}
                 </p>
+              </div>
+              <div>
+                <div className="block text-xs font-semibold text-[var(--color-text-secondary)] mb-1.5">
+                  工作目录模式
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {(
+                    [
+                      {
+                        value: "teams_subdir",
+                        label: "独立团队目录",
+                        desc: "产物落 <工作区>/.teams/<团队>/，与项目文件隔离",
+                      },
+                      {
+                        value: "workspace_root",
+                        label: "直接工作空间",
+                        desc: "不建子目录，直接读写项目工作区（同时仅允许一个运行）",
+                      },
+                    ] as { value: AgentTeamWorkdirMode; label: string; desc: string }[]
+                  ).map((m) => {
+                    const active = workdirMode === m.value;
+                    return (
+                      <button
+                        key={m.value}
+                        type="button"
+                        onClick={() => setWorkdirMode(m.value)}
+                        className={`p-3 rounded-md border text-left transition-colors ${
+                          active
+                            ? "border-[var(--color-accent)] bg-[var(--color-accent-subtle)]"
+                            : "border-[var(--color-border-default)] bg-[var(--color-bg-input)] hover:bg-[var(--color-accent-subtle)]"
+                        }`}
+                      >
+                        <div className="text-sm font-semibold text-[var(--color-text-primary)]">
+                          {m.label}
+                        </div>
+                        <div className="text-xs text-[var(--color-text-secondary)] leading-snug">
+                          {m.desc}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
               <div>
                 <label
@@ -479,6 +547,24 @@ export function CreateAgentTeamModal({ isOpen, onClose, onCreated }: Props) {
                           </option>
                         ))}
                       </select>
+                      <select
+                        value={c.model ?? ""}
+                        onChange={(e) =>
+                          updateConfig(c.agent_id, {
+                            model: e.target.value || undefined,
+                          })
+                        }
+                        aria-label="成员模型"
+                        title="成员级模型覆盖（跟随默认模型时留空）"
+                        className="px-2 py-1 text-xs field-sm text-[var(--color-text-primary)] focus:outline-none max-w-32"
+                      >
+                        <option value="">跟随默认模型</option>
+                        {chatModels.map((m) => (
+                          <option key={m.id} value={m.id}>
+                            {m.displayName}
+                          </option>
+                        ))}
+                      </select>
                       <button
                         onClick={() => removeConfig(c.agent_id)}
                         aria-label="移除成员"
@@ -599,6 +685,12 @@ export function CreateAgentTeamModal({ isOpen, onClose, onCreated }: Props) {
                 <p className="text-xs text-[var(--color-text-secondary)] line-clamp-2 mb-2">
                   {topic.trim() || "（未填写任务主题）"}
                 </p>
+                <p className="text-11 text-[var(--color-text-tertiary)] mb-2">
+                  工作目录：{" "}
+                  {workdirMode === "workspace_root"
+                    ? `直接工作空间 · ${(workspacePath || "当前工作区").replace(/[\\/]+$/, "")}`
+                    : `独立团队目录 · ${(workspacePath || "当前工作区").replace(/[\\/]+$/, "")}/.teams/<团队ID>/`}
+                </p>
                 <div className="flex flex-wrap gap-1">
                   {agentConfigs.map((c) => (
                     <span
@@ -609,6 +701,7 @@ export function CreateAgentTeamModal({ isOpen, onClose, onCreated }: Props) {
                       <span className="text-[var(--color-text-tertiary)]">
                         {" "}
                         · {AGENT_TYPES.find((a) => a.type === c.agent_type)?.label}
+                        {c.model ? ` · ${c.model}` : ""}
                       </span>
                     </span>
                   ))}

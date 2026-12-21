@@ -1,4 +1,4 @@
-//! 智能体团队数据模型。
+﻿//! 智能体团队数据模型。
 //!
 //! 团队模块是面向用户的「多智能体仿真」舞台：用户自由组建团队（选择/生成成员、
 //! 配置协作模式），由团队调度器驱动多个**对等的主智能体**围绕主题协作，最终产出
@@ -9,7 +9,7 @@
 //!   以 JSON 落盘到数据目录 `projects/<project-dir>/teams/`。
 //! - 团队/成员消息流以 JSONL 落盘（复用 `ava_harness::transcript::Session`）。
 //! - 团队**公共工作空间**（文件产物）落在当前激活工作区 `.teams/<teamId>/`，
-//!   全体成员共享。
+//!   全体成员共享（对齐 Qbot）。
 
 use serde::{Deserialize, Serialize};
 
@@ -151,6 +151,10 @@ pub struct TeamMember {
     /// 关联的智能体定义 id（来自 AgentRegistry，可选）。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub agent_id: Option<String>,
+    /// 成员级模型覆盖（ADR-013 D2 / ADR-014；形如 `provider:model` 或裸模型名，
+    /// `None` 时沿用会话默认模型解析链。旧 team.json 缺省 None）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
     /// 是否团队负责人（仅 `LeaderDriven` 下有意义）。
     #[serde(default)]
     pub is_leader: bool,
@@ -433,3 +437,56 @@ pub struct TeamSummary {
 pub struct TeamIndex {
     pub teams: Vec<TeamSummary>,
 }
+
+/// 清洗成员名称（ADR-017 D2）：保留字母（含 CJK）、数字、`_`、`-`，其余字符
+/// 折叠为 `-`，并去除首尾 `-`。
+fn sanitize_member_name(name: &str) -> String {
+    let mut out = String::new();
+    let mut last_dash = false;
+    for ch in name.trim().chars() {
+        if ch.is_alphanumeric() || ch == '_' {
+            out.push(ch);
+            last_dash = false;
+        } else if !last_dash {
+            out.push('-');
+            last_dash = true;
+        }
+    }
+    out.trim_matches('-').to_string()
+}
+
+/// 批量生成唯一成员 id（ADR-017 D2）。
+///
+/// 按输入顺序清洗名称，基础 id 为 `member-<清洗后名称>`；与同队列已有 id 碰撞时
+/// 依次追加 `-2`、`-3`… 取首个未占用值（一次性生成，稳定可复现）。任一名称
+/// 清洗后为空（空名称/纯符号）即返回错误，不做自动编号。
+///
+/// 同一规则用于 `create_agent_team`（REST）与 `confirm_team_start`（卡片确认）；
+/// 成员名称字段原样保留，不做清洗改写。
+pub fn generate_member_ids<'a, I>(names: I) -> Result<Vec<String>, String>
+where
+    I: IntoIterator<Item = &'a str>,
+{
+    let mut used = std::collections::HashSet::new();
+    let mut ids = Vec::new();
+    for name in names {
+        let clean = sanitize_member_name(name);
+        if clean.is_empty() {
+            return Err(format!("成员名称不能为空或仅含符号: {name:?}"));
+        }
+        let base = format!("member-{clean}");
+        let mut candidate = base.clone();
+        let mut suffix = 1usize;
+        while used.contains(&candidate) {
+            suffix += 1;
+            candidate = format!("{base}-{suffix}");
+        }
+        used.insert(candidate.clone());
+        ids.push(candidate);
+    }
+    Ok(ids)
+}
+
+#[cfg(test)]
+#[path = "model_tests.rs"]
+mod tests;

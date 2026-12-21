@@ -37,6 +37,8 @@ interface TeamMemberDto {
   role: MemberRoleDto;
   background?: string;
   agent_id?: string;
+  /** 成员级模型覆盖（ADR-013 D2；`provider:model` 或裸模型名，缺省沿用默认模型）。 */
+  model?: string;
   is_leader?: boolean;
   phase?: "active" | "inactive";
 }
@@ -149,6 +151,7 @@ function toAgentTeam(def: TeamDefDto, state?: TeamStateDto, workspacePath?: stri
       agent_name: m.name,
       agent_type: m.role,
       background: m.background,
+      model: m.model,
       phase: m.phase,
     })),
     member_count: def.members.length,
@@ -187,10 +190,14 @@ function toCreateBody(input: CreateAgentTeamInput) {
     coord_mode: input.coordination_mode as CoordModeDto,
     // 归属工作区：缺省（undefined）由后端取当前激活工作区。
     workspace_path: input.workspace_path || undefined,
+    // 工作目录模式：缺省（undefined）由后端 serde default 取 teams_subdir（ADR-018 D2）。
+    workdir_mode: input.workdir_mode,
     members: input.agent_configs.map((c) => ({
       name: c.agent_name,
       role: c.agent_type as MemberRoleDto,
       background: c.background ?? "",
+      // 空串按未指定处理（后端同规则过滤）。
+      model: c.model?.trim() || undefined,
       agent_id:
         c.agent_id &&
         !c.agent_id.startsWith("member-") &&

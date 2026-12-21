@@ -18,6 +18,7 @@ use super::create_workspace::CreateWorkspaceTool;
 use super::list_sessions::ListSessionsTool;
 use super::list_teams::ListTeamsTool;
 use super::list_workspaces::ListWorkspacesTool;
+use super::read_team_messages::ReadTeamMessagesTool;
 use super::resolve_approval::ResolveApprovalTool;
 use super::send_message::SendMessageTool;
 use super::send_message_to_user::SendMessageToUserTool;
@@ -66,6 +67,7 @@ fn temp_partition() -> Arc<ava_harness::transcript::UserPartition> {
     let seq = SEQ.fetch_add(1, Ordering::Relaxed);
     let dir =
         std::env::temp_dir().join(format!("ava_butler_tool_part_{}_{seq}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
     partition(&dir)
 }
 
@@ -1010,6 +1012,79 @@ async fn team_summary_card_issues_pending_card_with_member_refs() {
 }
 
 #[tokio::test]
+async fn team_summary_card_binds_workspace_path_from_argument() {
+    // ADR-017 D1：显式 workspace_path 原样绑定（trim 非空），只读随卡下发。
+    let (tx, mut rx) = tokio::sync::broadcast::channel::<Value>(8);
+    let partition = temp_partition();
+    let member_tool = TeamMemberCardTool::new(notifier(tx.clone()), Arc::clone(&partition));
+    let ids = seed_member_cards(&member_tool, &mut rx).await;
+    let tool = TeamSummaryCardTool::new(notifier(tx), Arc::clone(&partition));
+    tool.execute(
+        &call(
+            "team_summary_card",
+            json!({
+                "name": "路径队",
+                "topic": "修复登录",
+                "mode": "collaboration",
+                "workspace_path": "  C:/ws/card-bound  ",
+                "member_entry_ids": ids,
+            }),
+        ),
+        &CancellationToken::new(),
+        update(),
+    )
+    .await
+    .unwrap();
+    let msg = rx.try_recv().unwrap();
+    assert_eq!(
+        msg["entry"]["card"]["workspace_path"],
+        json!("C:/ws/card-bound"),
+        "显式路径 trim 后绑定"
+    );
+    // 落盘一致。
+    let stored = load_in(&partition);
+    let Some(TeamCardMeta::Team { workspace_path, .. }) = stored.last().unwrap().card.clone()
+    else {
+        panic!("团队卡元信息应保留");
+    };
+    assert_eq!(workspace_path.as_deref(), Some("C:/ws/card-bound"));
+}
+
+#[tokio::test]
+async fn team_summary_card_defaults_workspace_path_to_active_workspace() {
+    // 缺省（不传 workspace_path）→ 注入当前激活工作区（ADR-017 D1）。
+    let dir = team_fixture("ws_default");
+    let partition = partition(&dir);
+    let (tx, mut rx) = tokio::sync::broadcast::channel::<Value>(8);
+    let member_tool = TeamMemberCardTool::new(notifier(tx.clone()), Arc::clone(&partition));
+    let ids = seed_member_cards(&member_tool, &mut rx).await;
+    let tool = TeamSummaryCardTool::new(notifier(tx), Arc::clone(&partition));
+    tool.execute(
+        &call(
+            "team_summary_card",
+            json!({
+                "name": "缺省路径队",
+                "topic": "修复登录",
+                "mode": "collaboration",
+                "member_entry_ids": ids,
+            }),
+        ),
+        &CancellationToken::new(),
+        update(),
+    )
+    .await
+    .unwrap();
+    let msg = rx.try_recv().unwrap();
+    let expected = dir.join("ws").to_string_lossy().to_string();
+    assert_eq!(
+        msg["entry"]["card"]["workspace_path"],
+        json!(expected),
+        "缺省应绑定激活工作区"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
 async fn team_summary_card_normalizes_max_turns_to_default() {
     // 平台语义：max_turns 为正整数、无「无限」（agent_team create 拒 0）——
     // 缺省与 0 归一为缺省档 10，正整数原样保留。
@@ -1315,6 +1390,7 @@ fn seed_team(dir: &std::path::Path, team_id: &str, name: &str, status: TeamStatu
         role,
         background: String::new(),
         agent_id: None,
+        model: None,
         is_leader,
         session_id: None,
         phase: MemberPhase::Active,
@@ -1536,6 +1612,104 @@ async fn list_teams_unknown_team_id_reports_error() {
         .await
         .unwrap_err();
     assert!(err.message.contains("list_teams"), "{err:?}");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// —— read_team_messages ——
+
+#[tokio::test]
+async fn read_team_messages_missing_team_errors() {
+    let dir = team_fixture("rtm_missing");
+    let tool = ReadTeamMessagesTool::new(teams_service(&dir, "rtm_missing"), partition(&dir));
+
+    let err = tool
+        .execute(
+            &call("read_team_messages", json!({"team_id": "no-such"})),
+            &CancellationToken::new(),
+            update(),
+        )
+        .await
+        .unwrap_err();
+    assert!(err.message.contains("no-such"), "{err:?}");
+
+    let err = tool
+        .execute(
+            &call("read_team_messages", json!({})),
+            &CancellationToken::new(),
+            update(),
+        )
+        .await
+        .unwrap_err();
+    assert!(err.message.contains("team_id is required"), "{err:?}");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn read_team_messages_empty_flow_reports_no_messages() {
+    let dir = team_fixture("rtm_empty");
+    seed_team(&dir, "team-a", "攻坚队", TeamStatus::Idle);
+    let tool = ReadTeamMessagesTool::new(teams_service(&dir, "rtm_empty"), partition(&dir));
+
+    let out = tool
+        .execute(
+            &call("read_team_messages", json!({"team_id": "team-a"})),
+            &CancellationToken::new(),
+            update(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(out.details["team_id"], json!("team-a"));
+    assert_eq!(out.details["total"], json!(0));
+    assert_eq!(out.details["returned"], json!(0));
+    assert!(out_text(&out).contains("(no messages yet)"), "{}", out_text(&out));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn read_team_messages_tail_window_chronological() {
+    let dir = team_fixture("rtm_tail");
+    seed_team(&dir, "team-a", "攻坚队", TeamStatus::Idle);
+    // 经协调日志预置 4 条团队消息，limit=2 只回尾部 2 条（时间升序）。
+    let store = AgentTeamStore::new(dir.to_path_buf(), dir.join("ws"), dir.join("ws"));
+    let mut session = store.team_session("team-a").unwrap();
+    for (turn, text) in [(1usize, "第一条"), (1, "第二条"), (2, "第三条"), (2, "第四条")] {
+        let _ = session.append(
+            crate::agent_team::team_session::TeamSessionEntry::member_message(
+                "member-1",
+                "小张",
+                None,
+                None,
+                text,
+            )
+            .with_turn(Some(turn)),
+        );
+    }
+    let tool = ReadTeamMessagesTool::new(teams_service(&dir, "rtm_tail"), partition(&dir));
+
+    let out = tool
+        .execute(
+            &call("read_team_messages", json!({"team_id": "team-a", "limit": 2})),
+            &CancellationToken::new(),
+            update(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(out.details["total"], json!(4));
+    assert_eq!(out.details["returned"], json!(2));
+    let msgs = out.details["messages"].as_array().unwrap();
+    assert_eq!(msgs[0]["sender"], json!("小张"));
+    assert_eq!(msgs[0]["team_turn"], json!(2));
+    // member_message 投影为 notice 角色，content 为 JSON 载荷（含正文）。
+    assert!(msgs[0]["content"].as_str().unwrap().contains("第三条"));
+    assert!(msgs[1]["content"].as_str().unwrap().contains("第四条"));
+    let text = out_text(&out);
+    assert!(text.contains("4 total, showing last 2"), "{text}");
+    assert!(text.contains("小张 (notice)"), "{text}");
+    assert!(text.contains("第三条") && text.contains("第四条"), "{text}");
+    assert!(!text.contains("第一条"), "窗口外消息不应出现在文本面");
 
     let _ = std::fs::remove_dir_all(&dir);
 }

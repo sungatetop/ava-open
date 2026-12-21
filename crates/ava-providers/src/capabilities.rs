@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 use crate::models::ModelEntry;
-use crate::types::ReasoningEffort;
+use crate::types::{ReasoningEffort, ThinkingFormat};
 
 /// 模型类型 / 输出品类。
 ///
@@ -140,6 +140,11 @@ pub struct ModelCapabilities {
     /// 用户显式配置永远优先于探测预填。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reasoning_efforts: Option<BTreeMap<ReasoningEffort, String>>,
+    /// 思考开关的线协议形态（per-route，ADR-001）：`None`（缺省）→ 渲染层按
+    /// [`ThinkingFormat::DeepSeek`] 处理，即改动前行为。写错的表现是「请求成功
+    /// 但仍在思考」，只能从延迟观测发现。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thinking_format: Option<ThinkingFormat>,
 }
 
 /// `stream_usage` 的 serde 缺省值（缺省开启，usage 末端帧驱动账准门控）。
@@ -168,6 +173,7 @@ impl Default for ModelCapabilities {
             reasoning: None,
             reasoning_effort: None,
             reasoning_efforts: None,
+            thinking_format: None,
         }
     }
 }
@@ -207,6 +213,7 @@ impl ModelCapabilities {
 
             reasoning_effort: None,
             reasoning_efforts: None,
+            thinking_format: None,
             sampling: None,
             family: None,
             kind: None,
@@ -229,6 +236,7 @@ impl ModelCapabilities {
 
             reasoning_effort: None,
             reasoning_efforts: None,
+            thinking_format: None,
             sampling: None,
             family: None,
             kind: Some(ModelKind::Embedding),
@@ -251,6 +259,7 @@ impl ModelCapabilities {
 
             reasoning_effort: None,
             reasoning_efforts: None,
+            thinking_format: None,
             sampling: None,
             family: None,
             kind: Some(ModelKind::Reranker),
@@ -273,6 +282,7 @@ impl ModelCapabilities {
 
             reasoning_effort: None,
             reasoning_efforts: None,
+            thinking_format: None,
             sampling: None,
             family: None,
             kind: Some(ModelKind::ImageGeneration),
@@ -295,6 +305,7 @@ impl ModelCapabilities {
 
             reasoning_effort: None,
             reasoning_efforts: None,
+            thinking_format: None,
             sampling: None,
             family: None,
             kind: Some(ModelKind::VideoGeneration),
@@ -318,6 +329,7 @@ impl ModelCapabilities {
 
             reasoning_effort: None,
             reasoning_efforts: None,
+            thinking_format: None,
             sampling: None,
             family: None,
             kind: Some(ModelKind::MusicGeneration),
@@ -340,6 +352,7 @@ impl ModelCapabilities {
 
             reasoning_effort: None,
             reasoning_efforts: None,
+            thinking_format: None,
             sampling: None,
             family: None,
             kind: Some(ModelKind::ThreeDGeneration),
@@ -362,6 +375,7 @@ impl ModelCapabilities {
 
             reasoning_effort: None,
             reasoning_efforts: None,
+            thinking_format: None,
             sampling: None,
             family: None,
             kind: Some(ModelKind::RealtimeChat),
@@ -384,6 +398,7 @@ impl ModelCapabilities {
 
             reasoning_effort: None,
             reasoning_efforts: None,
+            thinking_format: None,
             sampling: None,
             family: None,
             kind: Some(ModelKind::RealtimeAsr),
@@ -406,6 +421,7 @@ impl ModelCapabilities {
 
             reasoning_effort: None,
             reasoning_efforts: None,
+            thinking_format: None,
             sampling: None,
             family: None,
             kind: Some(ModelKind::RealtimeTts),
@@ -428,6 +444,7 @@ impl ModelCapabilities {
 
             reasoning_effort: None,
             reasoning_efforts: None,
+            thinking_format: None,
             sampling: None,
             family: None,
             kind: Some(ModelKind::RealtimeAudioTranslate),
@@ -450,6 +467,7 @@ impl ModelCapabilities {
 
             reasoning_effort: None,
             reasoning_efforts: None,
+            thinking_format: None,
             sampling: None,
             family: None,
             kind: Some(ModelKind::Asr),
@@ -473,6 +491,7 @@ impl ModelCapabilities {
 
             reasoning_effort: None,
             reasoning_efforts: None,
+            thinking_format: None,
             sampling: None,
             family: None,
             kind: Some(ModelKind::Tts),

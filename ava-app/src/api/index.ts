@@ -61,6 +61,14 @@ export type {
   ComfyRunResult,
 } from "./comfy";
 export { filesApi } from "./files";
+export { worktreesApi } from "./worktrees";
+export type {
+  PublishRequest,
+  PublishOutcome,
+  ReceiptRejection,
+  PublishReceipt,
+  PublishReceiptListResponse,
+} from "./worktrees";
 export { welcomeApi } from "./welcome";
 export { sttApi } from "./stt";
 export type { WelcomeCard, WelcomeData, WelcomeResponse } from "../types/welcome";

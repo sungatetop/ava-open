@@ -44,6 +44,14 @@ pub const TELEMETRY_AUTH_KEY: &str = "telemetry:otlp";
 /// ComfyUI 实例 API Token（可选 Bearer）在密钥存储中的键。
 pub const COMFY_TOKEN_KEY: &str = "comfy:api_token";
 
+/// git 远端 host 凭据在密钥存储中的键前缀（`git:{host}`，如 `git:github.com`）。
+pub const GIT_SECRET_PREFIX: &str = "git:";
+
+/// 构造 git 远端 host 凭据的密钥键（host 小写归一）。
+pub fn git_host_key(host: &str) -> String {
+    format!("{GIT_SECRET_PREFIX}{}", host.trim().to_ascii_lowercase())
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum SecretsError {
     #[error("io: {0}")]

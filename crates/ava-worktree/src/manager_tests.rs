@@ -166,3 +166,108 @@ async fn sparse_checkout_limits_checked_out_paths() {
     mgr.remove(&ws, false).await.unwrap();
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[tokio::test]
+async fn agents_layout_pools_gitignored() {
+    let dir = tmpdir("agents_layout");
+    init_repo(&dir);
+    let mgr = WorktreeManager::discover(&dir).await.unwrap();
+    assert_eq!(WORKTREES_DIR, ".agents/worktrees");
+    assert_eq!(mgr.worktrees_dir(), dir.join(".agents").join("worktrees"));
+
+    // 池目录与状态目录均自隐藏：各自 `.gitignore` 内容为 `*`。
+    for sub in [".agents/worktrees", ".agents/worktree-state"] {
+        let pool = dir.join(sub);
+        assert!(pool.is_dir(), "{sub} 应存在");
+        assert_eq!(
+            std::fs::read_to_string(pool.join(".gitignore")).unwrap().trim(),
+            "*"
+        );
+    }
+
+    // 创建/保存状态后，主仓 `git status --porcelain` 不含 `.agents/` 条目。
+    let ws = mgr.create_for_session("s1", "ignored-pool").await.unwrap();
+    assert_eq!(ws.worktree_path, dir.join(".agents").join("worktrees").join("ignored-pool"));
+    let status = Command::new("git")
+        .args(["status", "--porcelain"])
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    let status = String::from_utf8_lossy(&status.stdout);
+    assert!(
+        !status.contains(".agents/"),
+        "`.agents/` 不应出现在 git status：{status}"
+    );
+
+    mgr.remove(&ws, false).await.unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn legacy_claude_layout_is_detected_not_migrated() {
+    let dir = tmpdir("legacy_layout");
+    init_repo(&dir);
+    std::fs::create_dir_all(dir.join(".claude").join("worktrees")).unwrap();
+    std::fs::create_dir_all(dir.join(".claude").join("worktree-state")).unwrap();
+
+    let mgr = WorktreeManager::discover(&dir).await.unwrap();
+    // 新池仍初始化，旧目录原样保留（不自动迁移）。
+    assert!(dir.join(".agents/worktrees/.gitignore").is_file());
+    assert!(dir.join(".claude/worktrees").is_dir());
+    assert!(dir.join(".claude/worktree-state").is_dir());
+    let legacy = mgr.legacy_layout_present();
+    assert_eq!(legacy.len(), 2);
+    assert!(legacy.contains(&dir.join(".claude/worktrees")));
+    assert!(legacy.contains(&dir.join(".claude/worktree-state")));
+
+    // 旧池中无变更的 agent worktree 由 cleanup_stale 兜底清理（基线读旧状态）。
+    // 固定 autocrlf=false：pin 下的 `git status` 不读全局配置，避免换行转换误判为变更。
+    let _ = Command::new("git")
+        .args(["config", "core.autocrlf", "false"])
+        .current_dir(&dir)
+        .status()
+        .unwrap();
+    let legacy_pool = dir.join(".claude/worktrees");
+    let legacy_wt = legacy_pool.join("agent-legacy1");
+    let out = Command::new("git")
+        .args([
+            "worktree",
+            "add",
+            "-B",
+            "worktree/agent-legacy1",
+            legacy_wt.to_str().unwrap(),
+            "HEAD",
+        ])
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let head = Command::new("git")
+        .args(["rev-parse", "HEAD"])
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    let head = String::from_utf8_lossy(&head.stdout).trim().to_string();
+    std::fs::write(
+        dir.join(".claude/worktree-state/agent-legacy1.json"),
+        serde_json::to_vec(&WorktreeSession {
+            worktree_path: legacy_wt.clone(),
+            worktree_name: "agent-legacy1".into(),
+            worktree_branch: Some("worktree/agent-legacy1".into()),
+            original_head_commit: Some(head),
+            ..WorktreeSession::default()
+        })
+        .unwrap(),
+    )
+    .unwrap();
+
+    let removed = mgr.cleanup_stale(None).await.unwrap();
+    assert!(
+        removed.contains(&legacy_wt),
+        "旧池无变更 agent worktree 应被清理：{removed:?}"
+    );
+    assert!(!legacy_wt.exists());
+    assert!(!dir.join(".claude/worktree-state/agent-legacy1.json").exists());
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

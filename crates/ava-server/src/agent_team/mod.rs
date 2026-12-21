@@ -12,6 +12,7 @@
 
 mod board_cache;
 pub mod consensus;
+pub mod feed;
 pub mod formation;
 pub mod migrate;
 pub mod model;
@@ -21,6 +22,8 @@ pub mod service;
 pub mod store;
 pub mod team_session;
 pub mod tools;
+
+pub use feed::{ButlerFeed, FeedSink};
 
 pub use formation::{GeneratedMember, DEFAULT_COUNT, MAX_COUNT};
 pub use model::{

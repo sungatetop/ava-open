@@ -14,7 +14,7 @@ use serde_json::{json, Value};
 use crate::SharedState;
 use ava_harness::transcript::UserPartition;
 use ava_server::agent_team::model::{
-    CoordMode, MemberPhase, MemberRole, TeamMember, TeamMode, WorkdirMode,
+    CoordMode, MemberPhase, MemberRole, TeamMember, TeamMode, WorkdirMode, generate_member_ids,
 };
 use ava_server::middleware::Identity;
 
@@ -45,6 +45,9 @@ pub struct CreateMemberBody {
     pub background: String,
     #[serde(default)]
     pub agent_id: Option<String>,
+    /// 成员级模型覆盖（ADR-013 D2；空串按未指定处理）。
+    #[serde(default)]
+    pub model: Option<String>,
     #[serde(default)]
     pub is_leader: bool,
 }
@@ -121,15 +124,20 @@ pub async fn create_agent_team(
         Some(path) => PathBuf::from(path),
         None => active_ws(&state).await,
     };
+    // 成员 id 清洗去重（ADR-017 D2）：空名称/纯符号拒绝建团（400）。
+    let member_ids = generate_member_ids(body.members.iter().map(|m| m.name.as_str()))
+        .map_err(|e| (axum::http::StatusCode::BAD_REQUEST, e))?;
     let members = body
         .members
         .into_iter()
-        .map(|m| TeamMember {
-            member_id: format!("member-{}", m.name),
+        .zip(member_ids)
+        .map(|(m, member_id)| TeamMember {
+            member_id,
             name: m.name,
             role: m.role,
             background: m.background,
             agent_id: m.agent_id,
+            model: m.model.filter(|s| !s.trim().is_empty()),
             is_leader: m.is_leader,
             session_id: None,
             phase: MemberPhase::Active,

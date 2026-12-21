@@ -68,6 +68,7 @@ fn build_request(ctx: &LlmRequestContext) -> MessageRequest {
         thinking: ctx.thinking.clone(),
         reasoning_effort: ctx.reasoning_effort,
         reasoning_efforts: ctx.reasoning_efforts.clone(),
+        thinking_format: ctx.thinking_format,
         messages: ctx.messages.clone(),
         system: ctx.system_prompt.clone(),
         tools: if ctx.tools.is_empty() { None } else { Some(ctx.tools.clone()) },

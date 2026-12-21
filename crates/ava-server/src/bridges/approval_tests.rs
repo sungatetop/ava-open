@@ -5,7 +5,7 @@ use async_trait::async_trait;
 use std::sync::Mutex;
 
 use crate::approval::reviewer::{
-    AutoReview, AutoReviewer, IntentSnapshot, ReviewDecision, ReviewInput, ReviewRecord,
+    AutoReview, AutoReviewer, IntentSnapshot, ReviewDecision, ReviewInput, ReviewRecord, ReviewRisk,
 };
 use crate::sessions::{
     ApprovalTier, Capability, Rule, RuleBehavior, SessionModeState, SessionRuleSet, WorkflowState,
@@ -340,16 +340,17 @@ async fn cancel_race_returns_none() {
         .is_none());
 }
 
-/// 固定三态裁决的 fake 审核者（记录调用次数，验证门槛与短路）。
+/// 固定裁决的 fake 审核者（记录调用次数，验证闸门位次与免批短路）。
+/// `Ok` 变体携带 `ReviewDecision`；`Err` 变体模拟审核失败（ADR-020 D1 fail-safe）。
 struct StubReviewer {
-    decision: ReviewDecision,
+    outcome: Result<ReviewDecision, String>,
     calls: Mutex<usize>,
 }
 
 impl StubReviewer {
-    fn new(decision: ReviewDecision) -> Arc<Self> {
+    fn new(outcome: Result<ReviewDecision, String>) -> Arc<Self> {
         Arc::new(Self {
-            decision,
+            outcome,
             calls: Mutex::new(0),
         })
     }
@@ -363,13 +364,13 @@ impl StubReviewer {
 }
 
 impl AutoReviewer for StubReviewer {
-    fn review(&self, _input: ReviewInput) -> BoxFuture<'_, ReviewDecision> {
+    fn review(&self, _input: ReviewInput) -> BoxFuture<'_, Result<ReviewDecision, String>> {
         *self
             .calls
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) += 1;
-        let decision = self.decision.clone();
-        Box::pin(async move { decision })
+        let outcome = self.outcome.clone();
+        Box::pin(async move { outcome })
     }
 }
 
@@ -406,13 +407,13 @@ fn auto_bridge_with(
 }
 
 #[tokio::test]
-async fn auto_tier_reviewer_approve_only_suggests_on_card() {
+async fn auto_tier_reviewer_allow_passes_silently() {
     let emitted: Emitted = Arc::new(Mutex::new(Vec::new()));
     let records = Arc::new(Mutex::new(Vec::new()));
-    // 人工审批器固定 Once：审核若越权放行则不会弹卡，可反证「只建议不判定」（ADR-019 D2）。
-    let reviewer = StubReviewer::new(ReviewDecision::Approve {
-        reason: "与意图一致".into(),
-    });
+    // 闸门放行（ADR-020 D1）：low 风险静默执行，不弹审批卡、不经人工审批器。
+    let reviewer = StubReviewer::new(Ok(ReviewDecision::Allow {
+        risk: ReviewRisk::Low,
+    }));
     let bridge = auto_bridge_with(
         ApprovalTier::Auto,
         Arc::clone(&reviewer),
@@ -432,30 +433,24 @@ async fn auto_tier_reviewer_approve_only_suggests_on_card() {
     let emitted = emitted
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    assert_eq!(emitted.len(), 1, "Approve 仍必须弹卡");
-    assert_eq!(emitted[0].suggest.as_deref(), Some("approve"));
-    assert!(
-        emitted[0].reason.contains("AI 建议放行") && emitted[0].reason.contains("与意图一致"),
-        "reason={}",
-        emitted[0].reason
-    );
+    assert_eq!(emitted.len(), 0, "allow 必须静默放行，不弹卡");
     let records = records
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    assert_eq!(records.len(), 1);
-    assert_eq!(
-        (records[0].decision.as_str(), records[0].reason.as_str()),
-        ("approve", "与意图一致")
-    );
+    assert_eq!(records.len(), 1, "放行仍需下发审核记录（前端透出）");
+    assert_eq!(records[0].decision, "allow");
+    assert_eq!(records[0].risk.as_deref(), Some("low"));
+    assert_eq!(records[0].reason, "");
 }
 
 #[tokio::test]
-async fn auto_tier_reviewer_deny_only_suggests_on_card() {
+async fn auto_tier_reviewer_deny_suggests_on_card() {
     let emitted: Emitted = Arc::new(Mutex::new(Vec::new()));
-    let reviewer = StubReviewer::new(ReviewDecision::Deny {
+    let reviewer = StubReviewer::new(Ok(ReviewDecision::Deny {
+        risk: ReviewRisk::Medium,
         reason: "与用户意图无关的破坏性操作".into(),
-    });
-    // 人工审批器固定 Once：Deny 若仍阻断则 handle 返回 Some(block)（ADR-019 D2 已移除阻断）。
+    }));
+    // 人工审批器固定 Once：deny 弹卡由用户终审，AI 结论不直接阻断（ADR-020 D1）。
     let bridge = auto_bridge_with(
         ApprovalTier::Auto,
         reviewer,
@@ -473,7 +468,7 @@ async fn auto_tier_reviewer_deny_only_suggests_on_card() {
     let emitted = emitted
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    assert_eq!(emitted.len(), 1, "Deny 仍必须弹卡");
+    assert_eq!(emitted.len(), 1, "deny 弹卡建议拒绝");
     assert_eq!(emitted[0].suggest.as_deref(), Some("deny"));
     assert!(
         emitted[0].reason.contains("AI 建议拒绝")
@@ -484,11 +479,10 @@ async fn auto_tier_reviewer_deny_only_suggests_on_card() {
 }
 
 #[tokio::test]
-async fn auto_tier_reviewer_escalate_asks_user_with_review_reason() {
+async fn auto_tier_reviewer_failure_asks_user_with_incomplete_prefix() {
     let emitted: Emitted = Arc::new(Mutex::new(Vec::new()));
-    let reviewer = StubReviewer::new(ReviewDecision::Escalate {
-        reason: "意图不明确".into(),
-    });
+    // 审核失败 / 超时 / 无法解析：弹卡转人工，reason 前缀「AI 审核未完成：」（ADR-020 D1）。
+    let reviewer = StubReviewer::new(Err("审核超时（5000ms）".into()));
     let bridge = auto_bridge_with(
         ApprovalTier::Auto,
         reviewer,
@@ -506,15 +500,17 @@ async fn auto_tier_reviewer_escalate_asks_user_with_review_reason() {
     assert_eq!(emitted.len(), 1);
     let reason = &emitted[0].reason;
     assert!(
-        reason.contains("AI 审核") && reason.contains("意图不明确"),
+        reason.contains("AI 审核未完成") && reason.contains("审核超时"),
         "reason={reason}"
     );
 }
 
 #[tokio::test]
 async fn non_auto_tier_skips_reviewer() {
-    // Manual 档：Exec 走人工审批，不触发审核（审核只补 Auto 档缺口）。
-    let reviewer = StubReviewer::new(ReviewDecision::Approve { reason: "x".into() });
+    // Manual 档：走人工审批，不触发审核（用户显式要求逐次确认，ADR-020 D4）。
+    let reviewer = StubReviewer::new(Ok(ReviewDecision::Allow {
+        risk: ReviewRisk::Low,
+    }));
     let bridge = auto_bridge_with(
         ApprovalTier::Manual,
         Arc::clone(&reviewer),
