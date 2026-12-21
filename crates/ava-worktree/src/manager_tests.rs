@@ -32,6 +32,21 @@ fn tmpdir(name: &str) -> PathBuf {
     dir
 }
 
+/// 返回 git 认定的仓库根，与实现侧 `find_canonical_git_root` 同源。
+///
+/// CI 环境 temp 目录常带符号链接（macOS `/var` → `/private/var`）或 8.3 短名
+/// （Windows `RUNNER~1`），而 git 顶层输出为规范真实路径；路径相等断言必须
+/// 以 git 输出为基准，不能用 `std::env::temp_dir()` 的原始形式。
+fn git_toplevel(dir: &Path) -> PathBuf {
+    let out = Command::new("git")
+        .args(["rev-parse", "--show-toplevel"])
+        .current_dir(dir)
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "git rev-parse 失败于 {}", dir.display());
+    PathBuf::from(String::from_utf8_lossy(&out.stdout).trim())
+}
+
 #[tokio::test]
 async fn create_session_worktree() {
     let dir = tmpdir("session");
@@ -173,7 +188,8 @@ async fn agents_layout_pools_gitignored() {
     init_repo(&dir);
     let mgr = WorktreeManager::discover(&dir).await.unwrap();
     assert_eq!(WORKTREES_DIR, ".agents/worktrees");
-    assert_eq!(mgr.worktrees_dir(), dir.join(".agents").join("worktrees"));
+    let root = git_toplevel(&dir);
+    assert_eq!(mgr.worktrees_dir(), root.join(".agents").join("worktrees"));
 
     // 池目录与状态目录均自隐藏：各自 `.gitignore` 内容为 `*`。
     for sub in [".agents/worktrees", ".agents/worktree-state"] {
@@ -187,7 +203,10 @@ async fn agents_layout_pools_gitignored() {
 
     // 创建/保存状态后，主仓 `git status --porcelain` 不含 `.agents/` 条目。
     let ws = mgr.create_for_session("s1", "ignored-pool").await.unwrap();
-    assert_eq!(ws.worktree_path, dir.join(".agents").join("worktrees").join("ignored-pool"));
+    assert_eq!(
+        ws.worktree_path,
+        root.join(".agents").join("worktrees").join("ignored-pool")
+    );
     let status = Command::new("git")
         .args(["status", "--porcelain"])
         .current_dir(&dir)
@@ -217,8 +236,9 @@ async fn legacy_claude_layout_is_detected_not_migrated() {
     assert!(dir.join(".claude/worktree-state").is_dir());
     let legacy = mgr.legacy_layout_present();
     assert_eq!(legacy.len(), 2);
-    assert!(legacy.contains(&dir.join(".claude/worktrees")));
-    assert!(legacy.contains(&dir.join(".claude/worktree-state")));
+    let root = git_toplevel(&dir);
+    assert!(legacy.contains(&root.join(".claude/worktrees")));
+    assert!(legacy.contains(&root.join(".claude/worktree-state")));
 
     // 旧池中无变更的 agent worktree 由 cleanup_stale 兜底清理（基线读旧状态）。
     // 固定 autocrlf=false：pin 下的 `git status` 不读全局配置，避免换行转换误判为变更。
