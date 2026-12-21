@@ -247,7 +247,7 @@ async fn legacy_claude_layout_is_detected_not_migrated() {
         .current_dir(&dir)
         .status()
         .unwrap();
-    let legacy_pool = dir.join(".claude/worktrees");
+    let legacy_pool = root.join(".claude/worktrees");
     let legacy_wt = legacy_pool.join("agent-legacy1");
     let out = Command::new("git")
         .args([
